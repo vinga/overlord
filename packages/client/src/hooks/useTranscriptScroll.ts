@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+/** How long after an input gesture a scroll event still counts as user-driven.
+ *  Covers momentum/smooth scrolling that keeps firing after the wheel stops. */
+const USER_GESTURE_WINDOW_MS = 700;
+
+
+
 type JumpLabel = { label: string; depth: number } | null;
 type JumpAction = { label: string; depth: number; run: () => void };
 
@@ -18,6 +24,19 @@ interface UseTranscriptScrollArgs {
   onReachedBottomWithTarget?: () => void;
 }
 
+/** Content fingerprint of a feed array. The snapshot hands us a fresh array on
+ *  every WebSocket broadcast even when nothing changed, so depending on the
+ *  array *reference* re-fires auto-scroll every couple of seconds — including on
+ *  closed sessions whose transcript is frozen. Comparing a value signature means
+ *  the effect only runs when the feed actually gained or grew an item. */
+function feedSignature(f: unknown): string {
+  if (!Array.isArray(f)) return '-';
+  const last = f[f.length - 1] as { timestamp?: string; content?: string } | undefined;
+  // Length covers appends; the last item's timestamp and content length cover a
+  // streaming message growing in place without a new entry.
+  return `${f.length}|${last?.timestamp ?? ''}|${last?.content?.length ?? 0}`;
+}
+
 export function useTranscriptScroll({
   feed,
   extraFeed,
@@ -34,6 +53,11 @@ export function useTranscriptScroll({
   // few scroll frames would otherwise re-mark us as "at bottom" and let the feed
   // autoscroll effect hijack the scroll back to MAX_SAFE_INTEGER.
   const autoScrollLockUntilRef = useRef(0);
+  // Timestamp of the last real input gesture, and the scrollHeight seen on the
+  // previous scroll event — together they separate "user scrolled back down"
+  // from "the content resized and the browser clamped scrollTop".
+  const lastUserScrollRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
   const [scrollJumpLabels, setScrollJumpLabels] = useState<{ up: JumpLabel; down: JumpLabel }>({ up: null, down: null });
 
   const onReachedBottomRef = useRef(onReachedBottomWithTarget);
@@ -163,12 +187,45 @@ export function useTranscriptScroll({
     if (!el) return;
     const threshold = 40;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
-    if (!(atBottom && Date.now() < autoScrollLockUntilRef.current)) {
+
+    const heightChanged = el.scrollHeight !== lastScrollHeightRef.current;
+    lastScrollHeightRef.current = el.scrollHeight;
+    const userDriven = Date.now() - lastUserScrollRef.current < USER_GESTURE_WINDOW_MS;
+
+    // A scroll event the user did not cause, fired in the same frame the content
+    // resized, is the browser clamping scrollTop — not a decision to follow the
+    // tail. Re-arming auto-scroll here is what yanks a reader to the bottom while
+    // they are part-way through a long message. Detaching (atBottom false) is
+    // always honoured; only the re-arm is suppressed.
+    const layoutInducedReArm = atBottom && heightChanged && !userDriven;
+
+    if (!layoutInducedReArm && !(atBottom && Date.now() < autoScrollLockUntilRef.current)) {
+      if (atBottom && !isAtBottomRef.current) {
+      }
       isAtBottomRef.current = atBottom;
+    } else if (layoutInducedReArm) {
     }
     if (atBottom && hasScrollTargetRef.current) onReachedBottomRef.current?.();
     recomputeJump();
   }, [recomputeJump]);
+
+  // Real input gestures. Without these every scroll event looks identical, so a
+  // content resize is indistinguishable from the user scrolling back down.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el) return;
+    const mark = () => { lastUserScrollRef.current = Date.now(); };
+    el.addEventListener('wheel', mark, { passive: true });
+    el.addEventListener('touchmove', mark, { passive: true });
+    el.addEventListener('mousedown', mark, { passive: true });   // scrollbar drag
+    el.addEventListener('keydown', mark);
+    return () => {
+      el.removeEventListener('wheel', mark);
+      el.removeEventListener('touchmove', mark);
+      el.removeEventListener('mousedown', mark);
+      el.removeEventListener('keydown', mark);
+    };
+  }, [activeTab]);   // container remounts on tab switch
 
   const handleScrollJumpUp = useCallback(() => {
     const { up } = computeJumps();
@@ -200,7 +257,11 @@ export function useTranscriptScroll({
     return () => cancelAnimationFrame(raf1);
   }, []);
 
-  // Auto-scroll when feed changes, only if already at bottom
+  // Auto-scroll when the feed actually changes, only if already at bottom.
+  // Keyed on content signatures, never on the array references — see feedSignature.
+  const feedSig = feedSignature(feed);
+  const extraSig = feedSignature(extraFeed);
+  const subagentSig = feedSignature(subagentFeed);
   useEffect(() => {
     if (Date.now() < autoScrollLockUntilRef.current) return;
     if (!isAtBottomRef.current) return;
@@ -212,7 +273,7 @@ export function useTranscriptScroll({
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, [feed, extraFeed, subagentFeed, activeTab]);
+  }, [feedSig, extraSig, subagentSig, activeTab]);
 
   // Force scroll to bottom when user sends a message
   useEffect(() => {

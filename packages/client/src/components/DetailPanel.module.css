@@ -419,6 +419,63 @@
   font-style: normal;
 }
 
+.intentEmpty {
+  color: rgba(200, 200, 220, 0.38);
+  font-style: italic;
+}
+
+/* Manual intent regeneration. Hidden at rest so the header stays quiet;
+   revealed on hover of the Intent line, or whenever it is mid-refresh. */
+.intentRefresh {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: rgba(200, 200, 220, 0.45);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.currentTaskLine:hover .intentRefresh,
+.intentRefresh:focus-visible {
+  opacity: 1;
+}
+
+.intentRefresh:hover {
+  color: #d4af37;
+  background: rgba(212, 175, 55, 0.12);
+}
+
+.intentRefreshError {
+  color: rgba(224, 108, 117, 0.85);
+  opacity: 1;
+}
+
+.intentRefreshSpinning {
+  opacity: 1;
+  color: #d4af37;
+  cursor: default;
+  animation: intentSpin 900ms linear infinite;
+}
+
+.intentRefreshSpinning:hover {
+  background: transparent;
+}
+
+@keyframes intentSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .currentTaskRegenBtn {
   background: none;
   border: none;
@@ -1834,6 +1891,14 @@
   border-color: rgba(255,255,255,0.2);
 }
 
+.toolEntryRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .toolEntry {
   display: flex;
   flex-direction: column;
@@ -1968,10 +2033,10 @@
   display: flex;
   flex-direction: column;
   border-radius: 4px;
-  overflow: hidden;
 }
 
 .toolGroupHeader {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3528,27 +3593,36 @@
   margin-top: 4px;
 }
 
-.toolDuration {
-  font-size: 10px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.2);
-  background: none;
-  border: none;
-  border-radius: 3px;
-  padding: 1px 5px;
+/* Duration chip — floats above the row as a hover popover so it never
+   reserves space between the result badge and the tool description. */
+/* Per-tool timing lives in the expansion, not a hover popover: expand a tool and
+   the start → finish → duration line sits above its args. */
+.toolTiming {
+  display: flex;
+  align-items: center;
+  margin: 4px 0 2px;
   font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 500;
   letter-spacing: 0.02em;
+  color: rgba(167, 139, 250, 0.7);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Group headers have no expansion of their own, so their total stays inline. */
+.toolGroupTotal {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.toolEntry:hover .toolDuration {
-  opacity: 1;
-}
-
-.toolGroupHeader:hover .toolDuration {
-  opacity: 1;
+  margin-left: 6px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(167, 139, 250, 0.6);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .toolRunningSpinner {

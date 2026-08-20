@@ -425,7 +425,19 @@ interface DetailPanelProps {
   onNavigateRoom?: (cwd: string, open: boolean) => void;
   /** Global setting: pin the governing user message atop the Conversation feed. */
   showStickyUserMessage?: boolean;
+  /** Global setting: background AI intent queries are on. Gates the manual
+   *  "regenerate intent" button — off means no intent UI at all. */
+  intentEnabled?: boolean;
 }
+
+/** Reason codes from POST /api/sessions/:id/intent/refresh → button tooltip. */
+const INTENT_REFRESH_ERRORS: Record<string, string> = {
+  disabled: 'Background AI intent queries are turned off in Settings',
+  busy: 'A refresh is already running for this session',
+  'no-session': 'Session is no longer live',
+  'no-transcript': 'No transcript found for this session',
+  failed: 'Could not generate an intent — try again',
+};
 
 function isFilePath(s: string): boolean {
   return /^([A-Za-z]:[/\\]|\/[^\s])/.test(s);
@@ -806,6 +818,22 @@ type FeedSegment =
   | { type: 'compact'; item: ActivityItem }
   | { type: 'recap'; item: ActivityItem };
 
+/** Stable identity for a tool-group segment, used to key expansion state.
+ *  The array index cannot be used: the server feed is a sliding window of the
+ *  newest MAX_FEED_MESSAGES (100) messages, so once a session passes that cap
+ *  every new message drops one off the front and shifts every index. Index-keyed
+ *  state then lands on a different group — the expanded one appears to collapse
+ *  while some other group springs open.
+ *  Falls back to the index only for items with no timestamp, which cannot shift
+ *  meaningfully anyway (they are synthetic and rare). */
+function toolGroupKey(seg: Extract<FeedSegment, { type: 'toolGroup' }>, segIdx: number): string {
+  const first = seg.items[0];
+  if (!first?.timestamp) return `idx:${segIdx}`;
+  // Several tools can share one assistant timestamp; the tool name and its
+  // description separate sibling groups (an Agent call always starts a new one).
+  return `${first.timestamp}|${first.toolName ?? ''}|${(first.content ?? '').slice(0, 60)}`;
+}
+
 function buildSegments(feed: ActivityItem[]): FeedSegment[] {
   const segments: FeedSegment[] = [];
   for (const item of feed) {
@@ -981,6 +1009,25 @@ interface ToolEntryProps {
   onToggleInline?: () => void;
 }
 
+/** Start / finish / duration for one tool call. `tool.timestamp` is the assistant
+ *  message carrying the tool_use block, and `durationMs` is the gap to its
+ *  tool_result — so the finish time is exact, not an estimate. */
+function formatToolTiming(tool: { timestamp?: string; durationMs?: number }): { text: string; title: string } | null {
+  if (!tool.timestamp) return null;
+  const start = new Date(tool.timestamp);
+  if (isNaN(start.getTime())) return null;
+  const hms = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (tool.durationMs === undefined) {
+    return { text: `started ${hms(start)}`, title: `Started ${start.toLocaleString()}` };
+  }
+  const end = new Date(start.getTime() + tool.durationMs);
+  const dur = tool.durationMs < 100 ? '<0.1s' : `${(tool.durationMs / 1000).toFixed(1)}s`;
+  return {
+    text: `${hms(start)} → ${hms(end)} · ${dur}`,
+    title: `Started ${start.toLocaleString()}\nFinished ${end.toLocaleString()}`,
+  };
+}
+
 function ToolEntry({
   tool,
   diffKey,
@@ -1020,10 +1067,15 @@ function ToolEntry({
     [tool.resultJson, breakNewlines, isResultExpanded],
   );
   const showTextToggles = (isArgsExpanded && tool.inputJson) || (isResultExpanded && tool.resultJson);
+  const timing = showDuration ? formatToolTiming(tool) : null;
+  // Timing lives in the expansion now, so a tool with no args must still be
+  // expandable — otherwise its duration would be unreachable.
+  const canExpandArgs = !!tool.inputJson || timing !== null;
+  const anyExpanded = isArgsExpanded || isResultExpanded || isDiffExpanded;
   return (
     <div className={styles.toolEntry}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-        {tool.inputJson ? (
+      <div className={styles.toolEntryRow}>
+        {canExpandArgs ? (
           <button
             className={styles.toolNameClickable}
             onClick={() => setExpandedArgs(prev => {
@@ -1064,14 +1116,6 @@ function ToolEntry({
         {showRunning && sessionState === 'working' && tool.durationMs === undefined && (
           <span className={styles.toolRunningSpinner} />
         )}
-        {showDuration && tool.durationMs !== undefined && (
-          <span className={styles.toolDuration} title="Duration">
-            <svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 2, verticalAlign: -0.5 }}>
-              <path d="M6.5.5a.5.5 0 00 0 1h3a.5.5 0 000-1zM8 3a6 6 0 100 12A6 6 0 008 3zm0 1.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM8.25 5a.75.75 0 00-1.5 0v3.5c0 .414.336.75.75.75H10a.75.75 0 000-1.5H8.25z"/>
-            </svg>
-            took {tool.durationMs < 100 ? '<0.1' : (tool.durationMs / 1000).toFixed(1)}<span style={{ opacity: 0.6 }}>s</span>
-          </span>
-        )}
         {onAgentClick && (
           <button
             className={styles.agentViewLink}
@@ -1100,6 +1144,14 @@ function ToolEntry({
         )}
         {skillName && <span className={styles.toolDesc}>{skillName}</span>}
       </div>
+      {anyExpanded && timing && (
+        <div className={styles.toolTiming} title={timing.title}>
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 5, verticalAlign: -1, flexShrink: 0 }}>
+            <path d="M6.5.5a.5.5 0 00 0 1h3a.5.5 0 000-1zM8 3a6 6 0 100 12A6 6 0 008 3zm0 1.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM8.25 5a.75.75 0 00-1.5 0v3.5c0 .414.336.75.75.75H10a.75.75 0 000-1.5H8.25z"/>
+          </svg>
+          {timing.text}
+        </div>
+      )}
       {showTextToggles && (
         <div className={styles.argsViewToggles}>
           <button
@@ -1217,33 +1269,33 @@ function userMsgAttrs(item: ActivityItem, segIdx: number, isSkillDef: boolean): 
 
 function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, cwd, subagents, onSelectSubagent, scrollTargetTs, questionSessionId, questionStageRef, onQuestionDismissedToChat, questionStale, markUserMessages }: FeedSegmentsProps) {
   const segments = useMemo(() => buildSegments(feed), [feed]);
-  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<number>>(new Set());
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set());
 
   // Auto-expand any multi-tool group that contains the scroll target so its
   // children are in the DOM and the scroll handler can find them.
   useEffect(() => {
     if (!scrollTargetTs) return;
-    const toExpand: number[] = [];
+    const toExpand: string[] = [];
     segments.forEach((seg, idx) => {
       if (seg.type === 'toolGroup' && seg.items.length > 1 &&
           seg.items.some(t => t.timestamp === scrollTargetTs)) {
-        toExpand.push(idx);
+        toExpand.push(toolGroupKey(seg, idx));
       }
     });
     if (toExpand.length === 0) return;
     setExpandedToolGroups(prev => {
       const next = new Set(prev);
-      for (const idx of toExpand) next.add(idx);
+      for (const key of toExpand) next.add(key);
       return next;
     });
   }, [scrollTargetTs, segments]);
   const [expandedDiffs, setExpandedDiffs] = useState<Set<string>>(new Set());
-  const [rawSegments, setRawSegments] = useState<Set<number>>(new Set());
+  const [rawSegments, setRawSegments] = useState<Set<string>>(new Set());
   const [copiedBubble, setCopiedBubble] = useState<number | null>(null);
-  const [expandedThinking, setExpandedThinking] = useState<Set<number>>(new Set());
+  const [expandedThinking, setExpandedThinking] = useState<Set<string>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<string>>(new Set());
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set());
-  const [expandedInlineAgents, setExpandedInlineAgents] = useState<Set<number>>(new Set());
+  const [expandedInlineAgents, setExpandedInlineAgents] = useState<Set<string>>(new Set());
   // Keyed by message content so state survives UserMessageContent remounts
   const [expandedImagesMap, setExpandedImagesMap] = useState<Map<string, Set<number>>>(new Map());
   const toggleImage = useCallback((contentKey: string, idx: number) => {
@@ -1305,7 +1357,9 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
           );
         }
         if (seg.type === 'thinking') {
-          const isExpanded = expandedThinking.has(segIdx);
+          // Timestamp, not index — see toolGroupKey for why the index shifts.
+          const thinkKey = seg.item.timestamp ?? `idx:${segIdx}`;
+          const isExpanded = expandedThinking.has(thinkKey);
           if (seg.item.isRedacted) {
             return (
               <div key={segIdx} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
@@ -1319,7 +1373,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                 className={styles.thinkingToggle}
                 onClick={() => setExpandedThinking(prev => {
                   const next = new Set(prev);
-                  if (next.has(segIdx)) next.delete(segIdx); else next.add(segIdx);
+                  if (next.has(thinkKey)) next.delete(thinkKey); else next.add(thinkKey);
                   return next;
                 })}
               >
@@ -1346,7 +1400,8 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
               </div>
             );
           }
-          const isRaw = rawSegments.has(segIdx);
+          const msgKey = seg.item.timestamp ?? `idx:${segIdx}`;
+          const isRaw = rawSegments.has(msgKey);
           const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
           const isAfterTools = seg.item.role === 'user' && prevSeg?.type === 'toolGroup';
           const isSkillDef = seg.item.role === 'user' && seg.item.content?.startsWith('Base directory for this skill');
@@ -1418,7 +1473,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                       className={styles.rawToggle}
                       onClick={() => setRawSegments(prev => {
                         const next = new Set(prev);
-                        if (next.has(segIdx)) next.delete(segIdx); else next.add(segIdx);
+                        if (next.has(msgKey)) next.delete(msgKey); else next.add(msgKey);
                         return next;
                       })}
                       title={isRaw ? 'Show formatted' : 'Show raw text'}
@@ -1445,9 +1500,10 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
         // Single-tool group — show inline, no toggle
         if (seg.items.length === 1) {
           const tool = seg.items[0];
-          const diffKey = `${segIdx}-0`;
-          const argsKey = `${segIdx}-0-args`;
-          const resultKey = `${segIdx}-0-result`;
+          const soloKey = toolGroupKey(seg, segIdx);
+          const diffKey = `${soloKey}-0`;
+          const argsKey = `${soloKey}-0-args`;
+          const resultKey = `${soloKey}-0-result`;
           const isLastSegment = segIdx === segments.length - 1;
           // For Agent tool calls, resolve matching subagent by description
           let agentClickHandler: (() => void) | undefined;
@@ -1467,10 +1523,10 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
               }
             } catch { /* ignore parse errors */ }
           }
-          const isInlineExpanded = expandedInlineAgents.has(segIdx);
+          const isInlineExpanded = expandedInlineAgents.has(soloKey);
           const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
             const next = new Set(prev);
-            if (next.has(segIdx)) next.delete(segIdx); else next.add(segIdx);
+            if (next.has(soloKey)) next.delete(soloKey); else next.add(soloKey);
             return next;
           }) : undefined;
           return (
@@ -1515,7 +1571,8 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
           );
         }
         // Multi-tool group — collapsible, expanded only if in the set
-        const isExpanded = expandedToolGroups.has(segIdx);
+        const groupKey = toolGroupKey(seg, segIdx);
+        const isExpanded = expandedToolGroups.has(groupKey);
         const toolNames = seg.items.map(t => t.toolName ?? '').filter(Boolean);
         const summary = toolNames.length <= 3
           ? toolNames.join(', ')
@@ -1528,7 +1585,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
         const hasGroupDuration = seg.items.some(t => t.durationMs !== undefined);
         return (
           <div
-            key={segIdx}
+            key={groupKey}
             className={styles.toolGroup}
             data-ts={seg.items[0]?.timestamp}
             data-ts-list={seg.items.map(t => t.timestamp).filter(Boolean).join(' ')}
@@ -1538,7 +1595,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
               onClick={() => {
                 setExpandedToolGroups(prev => {
                   const next = new Set(prev);
-                  if (next.has(segIdx)) next.delete(segIdx); else next.add(segIdx);
+                  if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
                   return next;
                 });
               }}
@@ -1552,20 +1609,20 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                 {lastTool?.toolName}{activeDesc ? `: ${(trimPath(activeDesc, cwd)).length > 50 ? trimPath(activeDesc, cwd).slice(0, 50) + '…' : trimPath(activeDesc, cwd)}` : ''}
               </span>
               {hasGroupDuration && (
-                <span className={`${styles.toolDuration} ${styles.toolDescHoverOnly}`} title="Total duration">
-                  <svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 2, verticalAlign: -0.5 }}>
+                <span className={styles.toolGroupTotal}>
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 4, verticalAlign: -1 }}>
                     <path d="M6.5.5a.5.5 0 00 0 1h3a.5.5 0 000-1zM8 3a6 6 0 100 12A6 6 0 008 3zm0 1.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM8.25 5a.75.75 0 00-1.5 0v3.5c0 .414.336.75.75.75H10a.75.75 0 000-1.5H8.25z"/>
                   </svg>
-                  took {groupTotalMs < 100 ? '<0.1' : (groupTotalMs / 1000).toFixed(1)}<span style={{ opacity: 0.6 }}>s</span>
+                  total {groupTotalMs < 100 ? '<0.1' : (groupTotalMs / 1000).toFixed(1)}<span style={{ opacity: 0.6 }}>s</span>
                 </span>
               )}
               <span className={styles.toolGroupCount}>{seg.items.length}</span>
               <span className={styles.toolGroupChevron}>{isExpanded ? '▾' : '▸'}</span>
             </button>
             {isExpanded && seg.items.map((tool, ti) => {
-              const diffKey = `${segIdx}-${ti}`;
-              const argsKey = `${segIdx}-${ti}-args`;
-              const resultKey = `${segIdx}-${ti}-result`;
+              const diffKey = `${groupKey}-${ti}`;
+              const argsKey = `${groupKey}-${ti}-args`;
+              const resultKey = `${groupKey}-${ti}-result`;
               // Resolve agent-specific props for Agent tool entries inside multi-tool groups
               let agentClickHandler: (() => void) | undefined;
               let matchedSubagentType: string | undefined;
@@ -1584,7 +1641,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                   }
                 } catch { /* ignore */ }
               }
-              const inlineKey = segIdx * 1000 + ti;
+              const inlineKey = `${groupKey}-${ti}`;
               const isInlineExpanded = expandedInlineAgents.has(inlineKey);
               const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
                 const next = new Set(prev);
@@ -1780,6 +1837,7 @@ export function DetailPanel({
   onScrollTargetConsumed,
   onNavigateRoom,
   showStickyUserMessage = true,
+  intentEnabled = true,
 }: DetailPanelProps) {
   const { sendInput, injectText, resizePty, registerOutputHandler, exitedSessions, getError } = pty;
   const { onDeleteSession, onResumeSession, onResumeArchived, onCloneArchived, onCloneSession, onDeleteArchived, onOpenInTerminal, onOpenBridged, onFocusBridge } = actions;
@@ -1791,8 +1849,16 @@ export function DetailPanel({
   const isPendingPty = !selectedSession && !!effectiveSessionId && isPtySession(effectiveSessionId);
   const isOpen = selectedSession !== null || isPendingPty;
 
-  // Re-render every second to update duration / relative times — only when panel is open
-  useTick(selectedSession ? 1000 : null);
+  // Re-render to update running-tool duration and relative times. Only a live
+  // session needs second resolution: the running-duration counter and the
+  // spinner only move while the agent works. An idle, waiting or closed panel
+  // re-rendering this 4k-line tree every second is pure waste — its relative
+  // timestamps ("4m ago") change slowly enough for a 15s beat, and the
+  // transcript poll is 3s anyway, so nothing is missed.
+  const tickMs = !selectedSession ? null
+    : (selectedSession.state === 'working' || selectedSession.state === 'thinking') ? 1000
+    : 15_000;
+  useTick(tickMs);
 
   const jiraBaseUrl = useJiraBaseUrl();
 
@@ -1971,6 +2037,27 @@ export function DetailPanel({
   const notesSessionIdRef = useRef<string | undefined>(undefined);
   const [notesFirstEditing, setNotesFirstEditing] = useState(false);
   const [notesFirstDraft, setNotesFirstDraft] = useState('');
+  // Holds the sessionId being refreshed, not a bare boolean — switching sessions
+  // mid-flight must not leave the new session's button spinning.
+  const [refreshingIntent, setRefreshingIntent] = useState<string | null>(null);
+  const [intentError, setIntentError] = useState<string | null>(null);
+
+  const handleRefreshIntent = useCallback(async (sessionId: string) => {
+    setIntentError(null);
+    setRefreshingIntent(sessionId);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/intent/refresh`, { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        setIntentError(INTENT_REFRESH_ERRORS[body.error ?? ''] ?? `Refresh failed (${res.status})`);
+      }
+      // On success the new intent arrives via the snapshot broadcast — nothing to store here.
+    } catch {
+      setIntentError('Refresh failed — server unreachable');
+    } finally {
+      setRefreshingIntent(prev => (prev === sessionId ? null : prev));
+    }
+  }, []);
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -2555,7 +2642,10 @@ const currentDisplayName =
   const rawFeed = selectedSession?.activityFeed;
   // Stable reference when rawFeed is undefined — prevents downstream memos from busting every render.
   const realFeed = useMemo<ActivityItem[]>(() => rawFeed ?? [], [rawFeed]);
-  const currentUserCount = realFeed.filter(i => i.role === 'user').length;
+  const currentUserCount = useMemo(
+    () => realFeed.reduce((n, i) => i.role === 'user' ? n + 1 : n, 0),
+    [realFeed],
+  );
   const prevUserCount = realCountAtFirstSend.current ?? currentUserCount;
   // activityFeed is oldest-first — find the NEWEST user message by searching from the end
   const newestUserTs = [...realFeed].reverse().find(i => i.role === 'user')?.timestamp;
@@ -2590,20 +2680,23 @@ const currentDisplayName =
   // an unanswered AskUserQuestion (avoid double-showing).
   const lastRealItem = realFeed[realFeed.length - 1];
   const feedTrailsPendingQuestion = lastRealItem?.toolName === 'AskUserQuestion' && !lastRealItem.resultJson;
-  const pendingQuestionItem: ActivityItem | null = (selectedSession?.pendingQuestion && !feedTrailsPendingQuestion)
-    ? {
-        kind: 'tool',
-        toolName: 'AskUserQuestion',
-        content: selectedSession.pendingQuestion.questions.map(q => q.question).join(' · ').slice(0, 200),
-        inputJson: JSON.stringify({ questions: selectedSession.pendingQuestion.questions, kind: selectedSession.pendingQuestion.kind }),
-      }
-    : null;
+  const pendingQuestion = selectedSession?.pendingQuestion;
+  const pendingQuestionItem: ActivityItem | null = useMemo(() => (
+    (pendingQuestion && !feedTrailsPendingQuestion)
+      ? {
+          kind: 'tool',
+          toolName: 'AskUserQuestion',
+          content: pendingQuestion.questions.map(q => q.question).join(' · ').slice(0, 200),
+          inputJson: JSON.stringify({ questions: pendingQuestion.questions, kind: pendingQuestion.kind }),
+        }
+      : null
+  ), [pendingQuestion, feedTrailsPendingQuestion]);
   // The assistant text above the menu. Claude writes nothing of an AskUserQuestion
   // turn to the transcript until it is answered — the text block included — so while
   // the menu is up the screen-scraped preamble is the only copy. Dropped as soon as
   // the transcript catches up (guard below), which is when pendingQuestion clears.
   const questionPreamble = pendingQuestionItem ? selectedSession?.pendingQuestion?.preamble : undefined;
-  const preambleItem: ActivityItem | null = (() => {
+  const preambleItem: ActivityItem | null = useMemo(() => {
     if (!questionPreamble) return null;
     const head = questionPreamble.slice(0, 40);
     for (let i = realFeed.length - 1, seen = 0; i >= 0 && seen < 3; i--) {
@@ -2613,15 +2706,19 @@ const currentDisplayName =
       if (it.role === 'assistant' && it.content?.startsWith(head)) return null;
     }
     return { kind: 'message', role: 'assistant', content: questionPreamble };
-  })();
+  }, [questionPreamble, realFeed]);
 
-  const mergedFeed: ActivityItem[] = [
+  // Memoised so its identity survives the relative-time re-render: buildSegments
+  // downstream is keyed on this array, and an unstable reference rebuilt the whole
+  // segment tree on every tick. In the common case (no pending question) both item
+  // deps are null, so the memo actually hits.
+  const mergedFeed: ActivityItem[] = useMemo(() => [
     ...extraFeed,
     ...realFeed,
     ...(confirmed ? [] : localSent.map(t => ({ kind: 'message' as const, role: 'user' as const, content: t, pending: true }))),
     ...(preambleItem ? [preambleItem] : []),
     ...(pendingQuestionItem ? [pendingQuestionItem] : []),
-  ];
+  ], [extraFeed, realFeed, confirmed, localSent, preambleItem, pendingQuestionItem]);
 
   // Pinned user message atop the Conversation feed. One instance serves the
   // main and subagent feeds — they share `transcriptRef`, and only one is
@@ -2968,6 +3065,10 @@ const currentDisplayName =
                       so the subtitle can be written without opening the Notes tab. */}
                   {!selectedSession.isWorker && (!selectedSession.isArchived || notesContent.trim() || selectedSession.intent) && ((() => {
                     const noteFirst = getFirstLineInfo(notesContent).text;
+                    // Manual regeneration only makes sense for a live session whose
+                    // transcript the server can still read.
+                    const canRefreshIntent = intentEnabled && !selectedSession.isArchived;
+                    const isRefreshing = refreshingIntent === selectedSession.sessionId;
                     return (
                     <div className={styles.currentTaskCard}>
                       {(!selectedSession.isArchived || notesContent.trim()) && (
@@ -3022,10 +3123,23 @@ const currentDisplayName =
                           )}
                         </div>
                       )}
-                      {selectedSession.intent && (
+                      {(selectedSession.intent || canRefreshIntent) && (
                         <span className={styles.currentTaskLine}>
                           <span className={styles.currentTaskLabel}>Intent:</span>
-                          <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText}`}>{selectedSession.intent}</span>
+                          <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText} ${selectedSession.intent ? '' : styles.intentEmpty}`}>
+                            {selectedSession.intent || 'Not generated yet'}
+                          </span>
+                          {canRefreshIntent && (
+                            <button
+                              className={`${styles.intentRefresh} ${isRefreshing ? styles.intentRefreshSpinning : ''} ${intentError ? styles.intentRefreshError : ''}`}
+                              onClick={() => { void handleRefreshIntent(selectedSession.sessionId); }}
+                              disabled={isRefreshing}
+                              title={intentError ?? 'Regenerate intent now'}
+                              aria-label="Regenerate intent"
+                            >
+                              ⟳
+                            </button>
+                          )}
                         </span>
                       )}
                     </div>

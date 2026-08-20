@@ -634,6 +634,7 @@ export function App() {
         selectedSessionId={selectedSessionId}
         selectedSubagentId={selectedSubagentId}
         showStickyUserMessage={snapshot?.settings?.showStickyUserMessage !== false}
+        intentEnabled={snapshot?.settings?.disableBackgroundLLM !== true}
         customName={displayNames[selectedSession?.sessionId ?? '']}
         onRename={rename}
         onClose={handleClose}
