@@ -24,6 +24,7 @@ import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
 import { runClaudeQuery } from '../ai/claudeQuery.js';
+import type { IntentSummarizer } from '../ai/intentSummary.js';
 import { readGitStatus } from '../git/gitStatus.js';
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
 import { scratchpadStore } from '../session/scratchpadStore.js';
@@ -94,6 +95,7 @@ export function registerApiRoutes(
   ptyMaps: PtyMaps,
   deleteSession: (sessionId: string, pid?: number, reason?: string) => void,
   ptyOutputBuffer: Map<string, Buffer[]>,
+  intentSummarizer: IntentSummarizer,
   broadcastRaw?: (msg: object) => void,
 ): void {
   const { ovrToPty, ptyToOvr, linkageTracker } = ptyMaps;
@@ -678,6 +680,20 @@ export function registerApiRoutes(
     const next = stateManager.toggleReadByUser(sessionId);
     if (next === null) { res.status(404).json({ error: 'session not found or closed' }); return; }
     res.json(next);
+  });
+
+  // Manual intent regeneration — skips the 5-turn background threshold.
+  // The new intent also reaches clients through the snapshot broadcast that
+  // stateManager.setIntent triggers; the body is for immediate feedback.
+  app.post('/api/sessions/:sessionId/intent/refresh', async (req, res) => {
+    const { sessionId } = req.params;
+    const result = await intentSummarizer.refreshNow(sessionId);
+    if (result.ok) { res.json({ intent: result.intent }); return; }
+    const status = result.reason === 'disabled' ? 503
+      : result.reason === 'busy' ? 409
+      : result.reason === 'failed' ? 500
+      : 404;
+    res.status(status).json({ error: result.reason });
   });
 
   // Validate a Jira key against the configured project allowlist — prevents

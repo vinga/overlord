@@ -89,23 +89,27 @@ export class IntentSummarizer {
     this.debounceTimers.set(sessionId, timer);
   }
 
-  private async tryGenerate(sessionId: string, cwd: string): Promise<void> {
-    if (this.inFlight.has(sessionId)) return;
-    if (globalSettingsStore.get().disableBackgroundLLM) return;
+  /** Returns the intent it persisted, or null when it produced nothing.
+   *  `force` (user-initiated refresh) skips the turn-count threshold and the
+   *  closed-session guard — never the kill switch or the in-flight guard. */
+  private async tryGenerate(sessionId: string, cwd: string, force = false): Promise<string | null> {
+    if (this.inFlight.has(sessionId)) return null;
+    if (globalSettingsStore.get().disableBackgroundLLM) return null;
 
     const session = this.stateManager.getSession(sessionId);
-    if (!session || session.state === 'closed') return;
+    if (!session) return null;
+    if (!force && session.state === 'closed') return null;
 
     const transcriptPath = session.transcriptPath ?? findTranscriptPathAnywhere(sessionId);
-    if (!transcriptPath) return;
+    if (!transcriptPath) return null;
 
     const turns = readLastUserTurns(transcriptPath, TURN_MAX);
-    if (turns.length < 1) return;
+    if (turns.length < 1) return null;
 
     const turnCount = turns.length;
     const storeRec = sessionStore.getBySessionId(sessionId);
-    if (storeRec && typeof storeRec.intentTurnCount === 'number'
-        && turnCount - storeRec.intentTurnCount < REFRESH_THRESHOLD) return;
+    if (!force && storeRec && typeof storeRec.intentTurnCount === 'number'
+        && turnCount - storeRec.intentTurnCount < REFRESH_THRESHOLD) return null;
 
     const trimmed = turns
       .slice(-TURN_MAX)
@@ -120,7 +124,11 @@ export class IntentSummarizer {
       console.log(`[intent] ${sessionId.slice(0, 8)} generating (turns=${turnCount})...`);
       const raw = await runClaudeQuery(prompt, HAIKU_TIMEOUT_MS, () => {
         const s = this.stateManager.getSession(sessionId);
-        if (!s || s.state === 'closed') return false;
+        if (!s) return false;
+        if (!force && s.state === 'closed') return false;
+        // A forced run regenerates at the SAME turn count, so the staleness
+        // check would abort it immediately. Only the background path uses it.
+        if (force) return true;
         const fresher = sessionStore.getBySessionId(sessionId);
         if (fresher && typeof fresher.intentTurnCount === 'number' && fresher.intentTurnCount >= turnCount) return false;
         return true;
@@ -128,7 +136,7 @@ export class IntentSummarizer {
       const cleaned = raw.trim().replace(/^["']|["']$/g, '').replace(/\.$/, '');
       if (!cleaned || cleaned.length > OUTPUT_CHAR_CAP || /[\r\n]/.test(cleaned)) {
         console.warn(`[intent] ${sessionId.slice(0, 8)} rejected output: "${cleaned.slice(0, 80)}"`);
-        return;
+        return null;
       }
       const now = Date.now();
       const liveSession = this.stateManager.getSession(sessionId);
@@ -136,15 +144,46 @@ export class IntentSummarizer {
       sessionStore.patchBySessionId(sessionId, { intent: cleaned, intentTurnCount: turnCount, intentUpdatedAt: now });
       this.stateManager.setIntent(sessionId, cleaned);
       console.log(`[intent] ${sessionId.slice(0, 8)} → "${cleaned}"`);
+      return cleaned;
     } catch (err) {
       const msg = (err as Error).message;
       if (msg !== 'invalidated') console.warn(`[intent] ${sessionId.slice(0, 8)} failed:`, msg);
+      return null;
     } finally {
       this.inFlight.delete(sessionId);
     }
   }
 
+  /** User-initiated regeneration. Skips the turn-count threshold and the
+   *  pending debounce, but not the kill switch or the in-flight guard. */
+  async refreshNow(sessionId: string): Promise<RefreshResult> {
+    if (globalSettingsStore.get().disableBackgroundLLM) return { ok: false, reason: 'disabled' };
+    if (this.inFlight.has(sessionId)) return { ok: false, reason: 'busy' };
+
+    const session = this.stateManager.getSession(sessionId);
+    if (!session) return { ok: false, reason: 'no-session' };
+
+    const transcriptPath = session.transcriptPath ?? findTranscriptPathAnywhere(sessionId);
+    if (!transcriptPath) return { ok: false, reason: 'no-transcript' };
+
+    // Drop any scheduled run so the forced one is not chased by a debounced duplicate.
+    const pending = this.debounceTimers.get(sessionId);
+    if (pending) {
+      clearTimeout(pending);
+      this.debounceTimers.delete(sessionId);
+    }
+
+    console.log(`[intent] ${sessionId.slice(0, 8)} manual refresh requested`);
+    const intent = await this.tryGenerate(sessionId, session.cwd, true);
+    if (!intent) return { ok: false, reason: 'failed' };
+    return { ok: true, intent };
+  }
+
 }
+
+export type RefreshResult =
+  | { ok: true; intent: string }
+  | { ok: false; reason: 'disabled' | 'busy' | 'no-session' | 'no-transcript' | 'failed' };
 
 function readLastUserTurns(transcriptPath: string, max: number): string[] {
   try {
