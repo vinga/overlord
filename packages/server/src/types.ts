@@ -295,6 +295,9 @@ export interface Session {
   deskSpan?: DeskSpan;
   /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
   group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room above the
+   *  room chips, on every device. Unset = not starred. */
+  starred?: boolean;
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
   subagents: Subagent[];
@@ -454,6 +457,9 @@ export interface OverlordSession {
   deskSpan?: DeskSpan;
   /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
   group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room above the
+   *  room chips, on every device. Unset = not starred. */
+  starred?: boolean;
   proposedName?: string;
 
   /** Atomic unit — currentSessionId and history must stay in sync. */

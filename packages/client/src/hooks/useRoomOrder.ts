@@ -1,54 +1,27 @@
 import { useSyncExternalStore, useCallback } from 'react';
+import { createSyncedStore } from '../lib/syncedLayoutStore';
 
 const STORAGE_KEY = 'overlord:roomOrder';
 
 type RoomOrderMap = Record<string, string[]>;
 
-// Shared store — all useRoomOrder() instances see the same state
-let currentMap: RoomOrderMap = readStorage();
-const listeners = new Set<() => void>();
-
-function readStorage(): RoomOrderMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as RoomOrderMap;
-  } catch {
-    return {};
-  }
-}
-
-function writeStorage(map: RoomOrderMap): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-function notify(): void {
-  for (const fn of listeners) fn();
-}
-
-function subscribe(cb: () => void): () => void {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
-}
-
-function getSnapshot(): RoomOrderMap {
-  return currentMap;
-}
+// Shared store — all useRoomOrder() instances see the same state, and every
+// device sees the same order through the server's settings.
+export const roomSessionOrderStore = createSyncedStore<RoomOrderMap>({
+  storageKey: STORAGE_KEY,
+  settingsKey: 'roomSessionOrder',
+  empty: {},
+  isEmpty: map => Object.keys(map).length === 0,
+});
 
 function updateMap(fn: (prev: RoomOrderMap) => RoomOrderMap): void {
-  const next = fn(currentMap);
-  if (next === currentMap) return;
-  currentMap = next;
-  writeStorage(next);
-  notify();
+  const prev = roomSessionOrderStore.get();
+  const next = fn(prev);
+  if (next !== prev) roomSessionOrderStore.set(next);
 }
 
 export function useRoomOrder() {
-  const orderMap = useSyncExternalStore(subscribe, getSnapshot);
+  const orderMap = useSyncExternalStore(roomSessionOrderStore.subscribe, roomSessionOrderStore.get);
 
   const getOrder = useCallback(
     (roomSlug: string): string[] => orderMap[roomSlug] ?? [],

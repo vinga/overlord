@@ -117,6 +117,43 @@ export interface GlobalSettings {
   /** Default mode for new claude sessions. Absent ⇒ embedded. Non-claude
    *  providers always spawn embedded — clients enforce that on read. */
   defaultMode?: DefaultMode;
+  /** Room order, shared by every device that opens the UI. The browser's
+   *  localStorage is per origin, so a phone on the tailnet hostname would
+   *  otherwise order rooms differently from the laptop. Absent until a
+   *  loopback client seeds it. */
+  roomsListOrder?: string[];
+  /** Session order per room slug, shared the same way. */
+  roomSessionOrder?: Record<string, string[]>;
+}
+
+const MAX_ORDER_ENTRIES = 500;
+const MAX_ORDER_ID_LENGTH = 300;
+
+function sanitizeIdList(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of input) {
+    if (typeof id !== 'string' || id === '' || id.length > MAX_ORDER_ID_LENGTH || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MAX_ORDER_ENTRIES) break;
+  }
+  return out;
+}
+
+function sanitizeOrderMap(input: unknown): Record<string, string[]> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, string[]> = {};
+  let count = 0;
+  for (const [slug, ids] of Object.entries(input as Record<string, unknown>)) {
+    if (slug === '' || slug.length > MAX_ORDER_ID_LENGTH || slug === '__proto__') continue;
+    const list = sanitizeIdList(ids);
+    if (!list) continue;
+    out[slug] = list;
+    if (++count >= MAX_ORDER_ENTRIES) break;
+  }
+  return out;
 }
 
 export type DefaultProvider = 'claude' | 'codex' | 'opencode';
@@ -227,6 +264,10 @@ export function sanitize(input: Partial<GlobalSettings>): Partial<GlobalSettings
   if (input.defaultMode === 'embedded' || input.defaultMode === 'bridge' || input.defaultMode === 'plain') {
     out.defaultMode = input.defaultMode;
   }
+  const roomsListOrder = sanitizeIdList(input.roomsListOrder);
+  if (roomsListOrder) out.roomsListOrder = roomsListOrder;
+  const roomSessionOrder = sanitizeOrderMap(input.roomSessionOrder);
+  if (roomSessionOrder) out.roomSessionOrder = roomSessionOrder;
   return out;
 }
 
@@ -376,7 +417,10 @@ function shallowEqual(a: GlobalSettings, b: GlobalSettings): boolean {
     && a.defaultProvider === b.defaultProvider
     && a.defaultMode === b.defaultMode
     && voiceEqual(a.voiceInput, b.voiceInput)
-    && JSON.stringify(a.lazyMcp ?? {}) === JSON.stringify(b.lazyMcp ?? {});
+    && JSON.stringify(a.lazyMcp ?? {}) === JSON.stringify(b.lazyMcp ?? {})
+    // `undefined` and `[]` differ on purpose: absent means "never seeded".
+    && JSON.stringify(a.roomsListOrder) === JSON.stringify(b.roomsListOrder)
+    && JSON.stringify(a.roomSessionOrder) === JSON.stringify(b.roomSessionOrder);
 }
 
 function voiceEqual(a: Partial<VoiceInputConfig> | undefined, b: Partial<VoiceInputConfig> | undefined): boolean {

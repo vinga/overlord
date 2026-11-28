@@ -5,6 +5,7 @@ import { ColorPicker } from './ColorPicker';
 import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { fetchShellHistoryLines, trimShellHistory, SHELL_HISTORY_KEEP_LINES } from '../lib/shellHistory';
 import { groupNames, putGroup, renameGroup } from '../lib/sessionGroups';
+import { putStar } from '../lib/sessionStar';
 
 /** Session burger menu — shared by the desk card (Room) and the detail panel header. */
 export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNewSession, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
@@ -183,6 +184,9 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
               onClick={(e) => copy(e, 'conv', getConversationText())}
             />
           )}
+          <MenuItem icon={ICONS.star} label={session.starred ? 'Unstar' : 'Star'}
+            title="Starred sessions are also listed in the Starred room at the top of the room list"
+            onClick={act(() => { void putStar(session.sessionId, !session.starred); })} />
           <MenuItem icon={ICONS.palette} label="Icon & color…" onClick={act(() => setAppearanceOpen(true))} />
           {roomId && roomSessions && (
             <MenuItem icon={ICONS.group} label="Group…" hint={session.group}
@@ -243,6 +247,7 @@ const svg = (d: React.ReactNode) => (
 );
 
 const ICONS = {
+  star: svg(<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />),
   close: svg(<><circle cx="12" cy="12" r="9" /><path d="M15 9l-6 6M9 9l6 6" /></>),
   archive: svg(<><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" /></>),
   copy: svg(<><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></>),

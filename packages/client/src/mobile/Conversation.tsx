@@ -1,0 +1,324 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { renderMarkdown } from '../lib/renderMarkdown';
+import { QuestionPrompt } from '../components/QuestionPrompt';
+import { isBusy } from '../lib/sessionAttention';
+import { putStar } from '../lib/sessionStar';
+import type { MobileSessionRow } from './groupSessions';
+import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
+import { StatusBadge } from './StatusBadge';
+import { Composer } from './Composer';
+import styles from './mobile.module.css';
+import questionStyles from './question.module.css';
+
+/** Distance from the bottom, in px, that still counts as "reading the end". */
+const STICK_THRESHOLD = 120;
+/** How long the jump-to-latest button stays after scrolling stops. */
+const JUMP_VISIBLE_MS = 2500;
+/** A sent message not echoed by the feed within this time is dropped. */
+const PENDING_TTL_MS = 90_000;
+
+interface PendingSend { text: string; at: number }
+
+async function inject(sessionId: string, text: string, raw = false): Promise<boolean> {
+  try {
+    const r = await fetch(`/api/sessions/${sessionId}/inject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, raw }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+const Markdown = React.memo(function Markdown({ text }: { text: string }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return <div className={styles.markdown} dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+const Steps = React.memo(function Steps({ block }: { block: Extract<FeedBlock, { kind: 'steps' }> }) {
+  const [open, setOpen] = useState(false);
+  const failed = block.steps.filter(s => s.isError).length;
+  return (
+    <div className={styles.steps}>
+      <button className={styles.stepsToggle} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span>{stepsLabel(block.steps.length)}</span>
+        {failed > 0 && <span className={styles.stepsFailed}>{failed} failed</span>}
+      </button>
+      {open && (
+        <ol className={styles.stepList}>
+          {block.steps.map((step, i) => (
+            <li key={i} className={`${styles.step} ${step.isError ? styles.stepError : ''}`}>
+              <span className={styles.stepTool}>{step.tool}</span>
+              <span className={styles.stepText}>{step.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+});
+
+const Block = React.memo(function Block({ block, assistantName }: { block: FeedBlock; assistantName: string }) {
+  if (block.kind === 'steps') return <Steps block={block} />;
+  if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
+  const mine = block.kind === 'user';
+  return (
+    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant}`}>
+      <div className={styles.messageAuthor}>
+        {mine ? 'You' : assistantName}
+        {mine && block.pending && <span className={styles.messagePending}> · sending…</span>}
+      </div>
+      {mine ? <div className={styles.userText}>{block.text}</div> : <Markdown text={block.text} />}
+    </article>
+  );
+});
+
+function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
+  sessionId: string;
+  promptText?: string;
+  isLimitPrompt?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const respond = async (keys: string) => {
+    setBusy(true);
+    setFailed(false);
+    const ok = await inject(sessionId, keys);
+    setFailed(!ok);
+    setBusy(false);
+  };
+  return (
+    <section className={styles.card} aria-label="Permission request">
+      <div className={styles.cardTitle}>{isLimitPrompt ? 'Limit reached' : 'The agent asks for permission'}</div>
+      {promptText && <pre className={styles.cardText}>{promptText}</pre>}
+      {failed && <div className={styles.cardError}>Could not send. Try again.</div>}
+      {isLimitPrompt ? (
+        <>
+          <button className={styles.primaryBtn} disabled={busy} onClick={() => void respond('\r')}>Continue</button>
+          <button className={styles.secondaryBtn} disabled={busy} onClick={() => void respond('\x03')}>Exit</button>
+        </>
+      ) : (
+        <>
+          <button className={styles.primaryBtn} disabled={busy} onClick={() => void respond('\r')}>Allow</button>
+          <button className={styles.secondaryBtn} disabled={busy} onClick={() => void respond('\x1b[B\r')}>
+            Allow for this session
+          </button>
+          <button className={styles.dangerBtn} disabled={busy} onClick={() => void respond('\x1b')}>Deny</button>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function Conversation({ row, loading, connected, sendMessage, onBack, onShowEarlier }: {
+  row: MobileSessionRow | null;
+  loading: boolean;
+  connected: boolean;
+  sendMessage: (msg: object) => boolean;
+  onBack: () => void;
+  /** Ask the server for an older stretch of the feed. */
+  onShowEarlier: () => void;
+}) {
+  const session = row?.session;
+  const routeId = row?.id ?? '';
+  const feed = session?.activityFeed;
+  // The server sends only the tail of the feed; this is where that tail starts.
+  const offset = session?.feedOffset ?? 0;
+
+  const [pending, setPending] = useState<PendingSend[]>([]);
+  const [atBottom, setAtBottom] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  /** Distance from the bottom to restore once older items have loaded. */
+  const restoreRef = useRef<number | null>(null);
+  const questionStage = useRef(0);
+
+  // A different session: back to the newest messages, nothing carried over.
+  useEffect(() => {
+    setPending([]);
+    stickRef.current = true;
+    setAtBottom(true);
+    questionStage.current = 0;
+    setMenuOpen(false);
+  }, [routeId]);
+
+  const blocks = useMemo(() => buildFeed(feed ?? [], offset), [feed, offset]);
+
+  // A locally sent message shows at once and leaves when the feed echoes it.
+  const userTexts = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of blocks) if (b.kind === 'user') set.add(b.text.trim());
+    return set;
+  }, [blocks]);
+  const pendingBlocks = useMemo<FeedBlock[]>(() => {
+    const now = Date.now();
+    return pending
+      .filter(p => !userTexts.has(p.text.trim()) && now - p.at < PENDING_TTL_MS)
+      .map(p => ({ kind: 'user', key: `p${p.at}`, text: p.text, pending: true }));
+  }, [pending, userTexts]);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stickRef.current = true;
+    setAtBottom(true);
+  }, []);
+
+  // New content keeps the view pinned to the end only while the reader is
+  // already there — scrolling back to read must not be yanked away.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (restoreRef.current !== null) {
+      // Older items just arrived above: keep what was on screen where it was.
+      el.scrollTop = el.scrollHeight - restoreRef.current;
+      restoreRef.current = null;
+      return;
+    }
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [blocks, pendingBlocks, session?.needsPermission, session?.pendingQuestion]);
+
+  // The jump button shows only while the reader is scrolling away from the
+  // end, and leaves shortly after they stop — it sits on top of the text.
+  const [jumpVisible, setJumpVisible] = useState(false);
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (jumpTimer.current) clearTimeout(jumpTimer.current); }, []);
+
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD;
+    stickRef.current = near;
+    setAtBottom(near);
+    if (jumpTimer.current) clearTimeout(jumpTimer.current);
+    setJumpVisible(!near);
+    if (!near) jumpTimer.current = setTimeout(() => setJumpVisible(false), JUMP_VISIBLE_MS);
+  }, []);
+
+  // Revealing older items must not move what is on screen.
+  const showOlder = useCallback(() => {
+    const el = scrollRef.current;
+    restoreRef.current = el ? el.scrollHeight - el.scrollTop : null;
+    stickRef.current = false;
+    onShowEarlier();
+  }, [onShowEarlier]);
+
+  const send = useCallback((text: string): boolean => {
+    if (!session) return false;
+    const sent = sendMessage({ type: 'terminal:inject', sessionId: routeId, text, extraEnter: text.includes('@') });
+    if (sent) {
+      setPending(prev => [...prev, { text, at: Date.now() }]);
+      stickRef.current = true;
+    }
+    return sent;
+  }, [session, routeId, sendMessage]);
+
+  const stop = useCallback(() => {
+    if (session) void inject(session.sessionId, '\x1b', true);
+  }, [session]);
+
+  if (!row || !session) {
+    return (
+      <>
+        <header className={styles.topBar}>
+          <button className={styles.backBtn} onClick={onBack} aria-label="Back to sessions"><svg width="14" height="22" viewBox="0 0 14 22" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="11 2 3 11 11 20" /></svg></button>
+        </header>
+        <p className={styles.empty}>{loading ? 'Loading session…' : 'This session no longer exists.'}</p>
+      </>
+    );
+  }
+
+  const assistantName = session.provider === 'codex' ? 'Codex' : session.provider === 'opencode' ? 'OpenCode' : 'Claude';
+  const question = session.pendingQuestion && !session.questionStale ? session.pendingQuestion : null;
+  const busy = isBusy(session);
+
+  return (
+    // The role and label are what useMarkSeenOnOpen watches for interaction.
+    <div className={styles.conversation} role="dialog" aria-label="Session details">
+      <header className={styles.topBar}>
+        <button className={styles.backBtn} onClick={onBack} aria-label="Back to sessions"><svg width="14" height="22" viewBox="0 0 14 22" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="11 2 3 11 11 20" /></svg></button>
+        <div className={styles.convTitle}>
+          <span className={styles.convName}>{session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
+          <span className={styles.rowRoom}>{row.roomName}</span>
+          <StatusBadge status={row.status} />
+        </div>
+        <button className={styles.menuBtn} aria-label="More actions" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+          <span aria-hidden="true">⋯</span>
+        </button>
+      </header>
+
+      <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
+        {offset > 0 && (
+          <button className={styles.olderBtn} onClick={showOlder}>Show earlier</button>
+        )}
+        {feed === undefined && <p className={styles.empty}>Loading conversation…</p>}
+        {feed !== undefined && blocks.length === 0 && pendingBlocks.length === 0 && (
+          <p className={styles.empty}>No messages in this session yet.</p>
+        )}
+        {blocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
+        {pendingBlocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
+        {question?.preamble && (
+          <article className={`${styles.message} ${styles.messageAssistant}`}>
+            <div className={styles.messageAuthor}>{assistantName}</div>
+            <Markdown text={question.preamble} />
+          </article>
+        )}
+        {question && (
+          <section className={styles.card} aria-label="Question">
+            <div className={styles.cardTitle}>Question for you</div>
+            <QuestionPrompt
+              key={`${session.sessionId}-q`}
+              sessionId={session.sessionId}
+              questionSet={question}
+              initialStage={questionStage.current}
+              onStageChange={stage => { questionStage.current = stage; }}
+              styles={questionStyles}
+            />
+          </section>
+        )}
+        {session.needsPermission && (
+          <PermissionCard
+            sessionId={session.sessionId}
+            promptText={session.permissionPromptText}
+            isLimitPrompt={session.isLimitPrompt}
+          />
+        )}
+      </div>
+
+      {!atBottom && jumpVisible && (
+        <button className={styles.toBottom} onClick={scrollToBottom} aria-label="Jump to the latest message">↓</button>
+      )}
+
+      {/* Rarely used actions live here, off the composer row. */}
+      {menuOpen && (
+        <div className={styles.sheetBackdrop} onClick={() => setMenuOpen(false)}>
+          <div className={styles.sheet} role="menu" aria-label="More actions" onClick={e => e.stopPropagation()}>
+            <button className={styles.secondaryBtn} role="menuitem"
+              onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
+              {session.starred ? '★ Remove star' : '☆ Star this session'}
+            </button>
+            <button className={styles.dangerBtn} role="menuitem" disabled={!busy}
+              onClick={() => { stop(); setMenuOpen(false); }}>
+              {busy ? 'Stop the agent' : 'Stop the agent (not working now)'}
+            </button>
+            <a className={styles.sheetLink} role="menuitem" href="/?desktop=1">Open the full desktop view</a>
+            <button className={styles.secondaryBtn} onClick={() => setMenuOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
+
+      <Composer
+        key={routeId}
+        draftKey={routeId}
+        connected={connected}
+        compacting={session.isCompacting === true}
+        onSend={send}
+      />
+    </div>
+  );
+}

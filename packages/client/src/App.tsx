@@ -4,6 +4,7 @@ import { useOfficeData } from './hooks/useOfficeData';
 import { useTerminal } from './hooks/useTerminal';
 import { useCustomNames } from './hooks/useCustomNames';
 import { useRoomOrder } from './hooks/useRoomOrder';
+import { useLayoutSync } from './hooks/useLayoutSync';
 import { useOrientation, useDockMode } from './hooks/useOrientation';
 import { setJiraBaseUrl } from './hooks/useJiraBaseUrl';
 import { setJiraMeta } from './hooks/useJiraMeta';
@@ -131,6 +132,7 @@ export function App() {
   }, [migrateNames, migrateRoomOrder]);
 
   const { snapshot, connected, connecting, sendMessage } = useOfficeData(handleTerminalMessageStable, { onSessionReplaced: handleSessionReplaced, focusOvrId: selectedSessionId });
+  useLayoutSync(snapshot?.settings);
   const terminal = useTerminal(sendMessage, (id) => setActivePtySessionId(id));
 
   useEffect(() => {

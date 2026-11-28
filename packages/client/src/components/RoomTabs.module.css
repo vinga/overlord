@@ -470,3 +470,46 @@
 .groupMenuItem:hover, .groupMenuItem:focus-visible { background: rgba(255, 255, 255, 0.08); color: #fff; outline: none; }
 .groupMenuMuted { color: #9a9aa8; }
 .groupMenuInput { margin: 2px 2px 4px; height: 26px; }
+
+/* ── Starred: the virtual room above the real ones ───────────────────── */
+.starredTab {
+  cursor: default;
+}
+
+.starredTab .name {
+  color: #f2c94c;
+}
+
+.star {
+  color: #f2c94c;
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+/* One-click star at the end of a session row. */
+.starToggle {
+  margin-left: auto;
+  padding: 0 2px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.session:hover .starToggle,
+.session:focus-visible .starToggle {
+  opacity: 1;
+}
+
+.starToggle:hover {
+  color: #f2c94c;
+}
+
+.starToggleOn {
+  color: #f2c94c;
+  opacity: 1;
+}
+

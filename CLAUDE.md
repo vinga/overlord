@@ -47,6 +47,12 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 ## Bridge Binary
 
+**Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.
+
+**Mobile shell:** viewport ≤ 820 px mounts `packages/client/src/mobile/` (session list + conversation); `?desktop=1` / `?mobile=1` force a shell. Room and session order are shared across devices via `GlobalSettings`. See `docs/architecture.md#mobile-shell`, `#shared-room-order`.
+
+**Starred sessions:** `OverlordSession.starred` via `PUT /api/sessions/:id/star`; listed in a virtual "Starred" room above the chips (desktop + phone) and still in their own room. See `docs/architecture.md#starred-sessions`.
+
 Source: `packages/bridge/` (Go). Binary resolved via `getBridgePath()` in `packages/server/src/pty/pipeInjector.ts` → **`bridge/overlord-bridge`** at project root.
 
 After any Go change:

@@ -5,6 +5,12 @@ import type { OfficeSnapshot, Session } from '../types';
  *  going; without this the badge flickers WORKING → WAITING → WORKING. */
 export const WAITING_HOLD_MS = 4000;
 
+/** The hold for the phone shell. Its snapshots arrive at most every 2 s, so it
+ *  samples the state instead of following it: a burst of work between two
+ *  samples is never seen, the hold is not renewed, and a 4 s hold lapses in the
+ *  middle of a turn. Showing "done" a few seconds late is the cheaper error. */
+export const WAITING_HOLD_LITE_MS = 12_000;
+
 type Active = 'working' | 'thinking';
 
 /** Display hysteresis for session state. `lastActive` maps a session key to when
@@ -18,6 +24,7 @@ export function settleStates(
   next: OfficeSnapshot,
   lastActive: Map<string, { at: number; state: Active }>,
   now: number,
+  holdMs: number = WAITING_HOLD_MS,
 ): { snapshot: OfficeSnapshot; recheckAt?: number } {
   let recheckAt: number | undefined;
   let roomsChanged = false;
@@ -31,7 +38,7 @@ export function settleStates(
       }
       const seen = lastActive.get(key);
       if (s.state !== 'waiting' || !seen) return s;
-      const until = seen.at + WAITING_HOLD_MS;
+      const until = seen.at + holdMs;
       if (now >= until || asksUser(s)) { lastActive.delete(key); return s; }
       recheckAt = recheckAt === undefined ? until : Math.min(recheckAt, until);
       changed = true;

@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { isLocalOrigin } from '../lib/syncedLayoutStore';
 
 const STORAGE_KEY = 'overlord:roomHidden';
 
@@ -107,8 +108,20 @@ export function unhideAll(rooms?: ReadonlyArray<{ id: string; cwd: string }>): v
  * that the local store is authoritative and syncs back via syncToServer, so a
  * locally-unhidden room never gets re-hidden by a later snapshot.
  */
-export function seedFromServer(rooms: ReadonlyArray<{ id: string; hidden?: boolean }>): void {
+export function seedFromServer(rooms: ReadonlyArray<{ id: string; hidden?: boolean; cwd?: string }>): void {
   const additions = rooms.filter(r => !seededRooms.has(r.id) && r.hidden === true && !hiddenMap[r.id]);
+  // The other direction: hidden here, not on the server. The POST in hideRoom is
+  // fire-and-forget and older hides predate it, so the server can lack rooms
+  // this browser hides — and a phone, which has only the server's copy, would
+  // show them. Backfill once per room, from the server's own machine only: a
+  // remote device's stale store must not re-hide what the laptop unhid.
+  if (isLocalOrigin()) {
+    for (const room of rooms) {
+      if (!seededRooms.has(room.id) && hiddenMap[room.id] && room.hidden !== true && room.cwd) {
+        syncToServer(room.cwd, true);
+      }
+    }
+  }
   for (const room of rooms) seededRooms.add(room.id);
   if (additions.length === 0) return;
   const next = { ...hiddenMap };

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { OfficeSnapshot, TerminalMessage } from '../types';
 import { shareSnapshot } from '../lib/shareSnapshot';
-import { settleStates } from '../lib/settleStates';
+import { settleStates, WAITING_HOLD_MS, WAITING_HOLD_LITE_MS } from '../lib/settleStates';
+import { wsUrl } from '../lib/wsUrl';
 
 interface UseOfficeDataOptions {
   onTerminalMessage?: (msg: TerminalMessage) => void;
@@ -10,6 +11,11 @@ interface UseOfficeDataOptions {
    *  activityFeed/sessionHistory only for this one — 75% of the payload — so it
    *  is declared on every change AND re-declared on reconnect. */
   focusOvrId?: string | null;
+  /** Phone shell: ask the server for the small snapshot (see the server's
+   *  `liteSnapshot.ts`). Fixed for the life of the hook. */
+  lite?: boolean;
+  /** Lite only: how many trailing feed items of the focused session to send. */
+  feedLimit?: number;
 }
 
 interface UseOfficeDataResult {
@@ -35,16 +41,21 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
   // focus rather than whatever it was when the effect first ran.
   const focusRef = useRef(options?.focusOvrId ?? null);
   focusRef.current = options?.focusOvrId ?? null;
+  const lite = options?.lite === true;
+  const feedLimit = lite ? options?.feedLimit : undefined;
+  const feedLimitRef = useRef(feedLimit);
+  feedLimitRef.current = feedLimit;
   // WORKING → WAITING display hold (see settleStates): the latest raw snapshot,
   // when each session was last active, and a timer to re-apply when a hold ends.
   const rawRef = useRef<OfficeSnapshot | null>(null);
   const lastActiveRef = useRef(new Map<string, { at: number; state: 'working' | 'thinking' }>());
+  const liteRef = useRef(options?.lite === true);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applySnapshot = useCallback(() => {
     const raw = rawRef.current;
     if (!raw) return;
     if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
-    const { snapshot: settled, recheckAt } = settleStates(raw, lastActiveRef.current, Date.now());
+    const { snapshot: settled, recheckAt } = settleStates(raw, lastActiveRef.current, Date.now(), liteRef.current ? WAITING_HOLD_LITE_MS : WAITING_HOLD_MS);
     setSnapshot(prev => shareSnapshot(prev, settled));
     if (recheckAt !== undefined) {
       settleTimer.current = setTimeout(applySnapshot, Math.max(0, recheckAt - Date.now()) + 20);
@@ -65,7 +76,7 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     function connect() {
       if (!mountedRef.current) return;
 
-      const ws = new WebSocket('ws://localhost:3173');
+      const ws = new WebSocket(wsUrl(window.location, { lite }));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -82,7 +93,7 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
             // Re-declare focus BEFORE the first snapshot arrives. Without this a
             // reconnect leaves the server with no focus for this client and the
             // detail panel comes back permanently empty.
-            ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focusRef.current ?? '' }));
+            ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focusRef.current ?? '', feedLimit: feedLimitRef.current }));
           } catch { /* ignore */ }
           // Server-side subscriptions (macOS speech) die with the old socket.
           window.dispatchEvent(new CustomEvent('overlord:ws-open'));
@@ -183,9 +194,9 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
-      ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focus ?? '' }));
+      ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focus ?? '', feedLimit }));
     } catch { /* ignore */ }
-  }, [focus, connected]);
+  }, [focus, connected, feedLimit]);
 
   return { snapshot, connected, connecting, sendMessage };
 }

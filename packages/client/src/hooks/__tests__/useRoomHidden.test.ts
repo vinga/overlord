@@ -163,4 +163,38 @@ describe('server sync', () => {
     mod.seedFromServer([{ id: 'r1', hidden: true }]);
     expect(mod.isRoomHidden('r1')).toBe(true);
   });
+
+  describe('backfill of rooms hidden only in this browser', () => {
+    const stored = { [STORAGE_KEY]: JSON.stringify({ local: true }) };
+    const bodies = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.map(c => JSON.parse((c[1] as { body: string }).body));
+
+    it('tells the server once, from the server\'s own machine', async () => {
+      const { mod } = await loadStore(stored);
+      const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubGlobal('location', { hostname: 'localhost' });
+      mod.seedFromServer([{ id: 'local', cwd: '/repo/local' }, { id: 'other', cwd: '/repo/other' }]);
+      mod.seedFromServer([{ id: 'local', cwd: '/repo/local' }]);
+      expect(bodies(fetchMock)).toEqual([{ cwd: '/repo/local', hidden: true }]);
+    });
+
+    it('does nothing when the server already has it hidden', async () => {
+      const { mod } = await loadStore(stored);
+      const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubGlobal('location', { hostname: 'localhost' });
+      mod.seedFromServer([{ id: 'local', cwd: '/repo/local', hidden: true }]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('never backfills from a remote device', async () => {
+      const { mod } = await loadStore(stored);
+      const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubGlobal('location', { hostname: 'mac.tail.ts.net' });
+      mod.seedFromServer([{ id: 'local', cwd: '/repo/local' }]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
 });

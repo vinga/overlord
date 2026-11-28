@@ -208,6 +208,11 @@ export function registerApiRoutes(
     if (typeof body.defaultProvider === 'string') partial.defaultProvider = body.defaultProvider;
     if (typeof body.defaultMode === 'string') partial.defaultMode = body.defaultMode;
     const next = globalSettingsStore.patch(partial);
+    // Shared room / session order; entries validated and capped by sanitize().
+    if (Array.isArray(body.roomsListOrder)) partial.roomsListOrder = body.roomsListOrder;
+    if (body.roomSessionOrder && typeof body.roomSessionOrder === 'object' && !Array.isArray(body.roomSessionOrder)) {
+      partial.roomSessionOrder = body.roomSessionOrder;
+    }
     res.json({
       ...next,
       jiraApiToken: next.jiraApiToken ? '***' : '',
@@ -1717,6 +1722,15 @@ export function registerApiRoutes(
   });
 
   // Icon: PUT /api/sessions/:sessionId/icon — set avatar glyph for a session (persisted by ovrId)
+  // Star: PUT /api/sessions/:sessionId/star — { starred: boolean }
+  app.put('/api/sessions/:sessionId/star', express.json(), (req, res) => {
+    const starred = req.body?.starred;
+    if (typeof starred !== 'boolean') { res.status(400).json({ error: 'starred must be a boolean' }); return; }
+    const ok = stateManager.setSessionStarred(req.params.sessionId, starred);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+
   app.put('/api/sessions/:sessionId/icon', express.json(), (req, res) => {
     const { sessionId } = req.params;
     const icon = req.body?.icon;

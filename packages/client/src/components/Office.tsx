@@ -427,9 +427,10 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
 
   const hasRooms = visibleRooms.length > 0;
 
-  const roomTabs = hasRooms && (
+  const roomTabs = (hasRooms || rooms.some(r => r.sessions.some(s => s.starred))) && (
     <RoomTabs
       rooms={visibleRooms}
+      allRooms={rooms}
       archiveCounts={archiveCounts}
       sessionCounts={Object.fromEntries(rooms.map(r => [r.id, r.sessions.length]))}
       onHide={hide}

@@ -391,3 +391,57 @@ MacSpeechProvider (client) ──speech:start|stop|reset──▶ wsHandler ─�
 - macOS permissions (Microphone, Speech Recognition) go to the app that launched the server (Terminal, iTerm, IntelliJ). The Info.plist with the usage strings is embedded in the binary by `build.sh`; without it macOS kills the helper on first mic access.
 - `GET /api/speech/mac` → `{available, reason?}` (darwin + binary built). Settings disables the option when unavailable.
 - The voice agent (wake/stop words) still runs in the browser, so an Overlord tab must be open.
+
+## Remote access
+
+Overlord stays on the laptop; a phone reaches it over Tailscale. The server keeps its loopback bind and needs no token: only devices in the user's tailnet can connect.
+
+- `tailscale serve --bg "http://[::1]:5173"` publishes the Vite dev server at `https://<machine>.<tailnet>.ts.net` (needs MagicDNS and HTTPS certificates enabled in the Tailscale admin console). The bare `5173` form proxies to `127.0.0.1` and returns 502: Vite listens on the IPv6 loopback only. **Never `tailscale funnel`** — that is the public internet, and the API is a terminal with no login.
+- The client opens its WebSocket on the page's own origin (`lib/wsUrl.ts` → `/ws`, proxied by Vite), never `localhost:3173`.
+- Vite accepts the hostname through `server.allowedHosts: ['.ts.net']`.
+- `originGuard` rejects the tailnet name until it is listed in `~/.claude/overlord/remote-hosts` (one hostname per line, read at boot; restart the server after editing). A listed name is accepted as `Host` — the Vite proxy forwards the original one — and as an `https://` origin. `OVERLORD_ALLOWED_ORIGINS` / `OVERLORD_ALLOWED_HOSTS` still work, but a server restarted from a shell without them locks the phone out with 403, which is why the file exists.
+- Every device in the tailnet gets full terminal access. On a shared tailnet, restrict the machine with Tailscale ACLs.
+- The laptop must be awake. There is no mobile layout yet.
+
+## Shared room order
+
+Room order and per-room session order are the same on every device. They used to live only in localStorage, which is per origin: the laptop (`localhost:5173`) and a phone (tailnet hostname) each kept their own.
+
+- Stored in `GlobalSettings.roomsListOrder` / `roomSessionOrder` (`globalSettingsStore.ts`), validated by `sanitize()` (strings, 500 entries max), sent to clients in `snapshot.settings`.
+- Client: `lib/syncedLayoutStore.ts` backs `useRoomsListOrder` and `useRoomOrder`; `useLayoutSync(snapshot.settings)` feeds the server value in. Mounted by both app shells.
+- Server value present → the client adopts it and never pushes in response. Absent → only a loopback origin seeds it, so a phone cannot win that race with an order it built from the snapshot.
+- A local change PATCHes `/api/settings` after 300 ms. Until that lands (plus 1 s), incoming values are ignored — a snapshot built before the PATCH would undo the change.
+- Still per device: hidden rooms' local overlay, collapsed groups, panel sizes.
+
+## Mobile shell
+
+A phone gets its own interface, `packages/client/src/mobile/`: a session list and one conversation. `main.tsx` picks the shell with `useShell()` and lazy-loads it, so a phone never downloads the office (terminal, editors, speech).
+
+- **When:** viewport ≤ 820 px. `?desktop=1` / `?mobile=1` force a shell and are remembered in `overlord:shellOverride`; `?shell=auto` forgets.
+- **Shared with the desktop:** `useOfficeData` (same WebSocket, in lite mode — below), `useMarkSeenOnOpen`, `QuestionPrompt` (restyled through its `styles` prop by `question.module.css`), `renderMarkdown`. Sending uses the desktop's `terminal:inject`; permission answers and Stop use `POST /api/sessions/:id/inject`.
+- **List** (`groupSessions.ts`): rooms in the shared order, sessions in desk order, plus a pinned "waiting for you" section (permission prompt or live question). Shells, notes, closed sessions and rooms hidden on the desktop are left out; search reaches into hidden rooms.
+- **Feed** (`feedModel.ts`): user and assistant messages; tool calls, thinking and harness-authored user content collapse into one "N steps" row per stretch. The server sends only the last 60 items; "Show earlier" raises the limit by 60.
+- **Readability:** sizes are `rem` of the 16 px root. Nothing under 0.83rem, state shown by glyph + word + colour, touch targets ≥ 48 px, no shadows or animation.
+- **Composer:** Enter is a new line, only the button sends. Drafts are kept per session in sessionStorage. The viewport meta sets `interactive-widget=resizes-content` so the composer stays above the keyboard.
+
+### Lite snapshot (phone data use)
+
+The full snapshot is 250–600 KB re-sent several times a second — about 190 kB/s measured, 680 MB an hour. A phone connects to `/ws?lite=1` and gets a different stream:
+
+- **Payload:** `toLiteSnapshot()` (`session/liteSnapshot.ts`) — a strict subset of the full snapshot, same field names. Live agent sessions only (no closed, raw or note), ~12 fields each, a 140-char preview; rooms with none are dropped. The focused session carries the last `feedLimit` feed items (default 60, `snapshot:focus {feedLimit}`), without tool input/result payloads, plus `feedOffset` so the client keys rows by absolute index. Settings shrink to the shared order, filtered to the rooms sent.
+- **No timestamp** in the payload, so unchanged state serializes identically and is not re-sent (`LiteClient.lastPayload`).
+- **Rate:** at most one snapshot per `LITE_MIN_INTERVAL_MS` (2 s) per client; a change inside the interval is sent when it ends, from the state at that moment.
+- **Nothing else:** no `terminal:*` links, no archive/artifact events. `broadcastRaw` passes only `session:replaced` and `server:shutdown` to lite clients.
+- **Compression:** `permessage-deflate` for remote clients. An `upgrade` listener registered ahead of ws's own drops the extension offer for loopback hosts, so local tabs stay uncompressed (ws reads the offer before `verifyClient`).
+- The phone sorts with the order from the snapshot and never feeds it into the synced stores — a filtered order written back would truncate the real one.
+
+**Server logs are on demand for every client:** `log:history` and `log:entry` go only to sockets that sent `logs:subscribe` (the LogsPage). They used to be pushed to every tab, 100 KB of history per connect.
+
+## Starred sessions
+
+A session can be starred; starred sessions are listed in a virtual "Starred" room above the room chips and stay in their own room as well.
+
+- **Data:** `OverlordSession.starred` (same path as `group`: `stateManager.setSessionStarred` → `sessionStore.patch`), so it follows the lineage across /clear, resume and restart and is shared by every device. `PUT /api/sessions/:sessionId/star` with `{starred: boolean}`. Sent in the full and the lite snapshot.
+- **Desktop** (`RoomTabs.tsx`): the virtual tab `STARRED_ROOM_ID` is drawn before the real ones, only when something is starred. Not draggable or hideable; folds like a room. Rows come from `roomsForStarred(rooms, allRooms)` — listed rooms in order, then the rest — so a starred session in a hidden room is reachable. A starred session stays listed after it closes (like a grouped one). Toggle: session menu (`DeskMenu`) or right-click on a row. Needs `showRoomTabSessions` on, like every session row.
+- **Phone:** a "Starred" section at the top of the list (`groupSessions().starred`), and a star button in the conversation header. Live sessions only.
+

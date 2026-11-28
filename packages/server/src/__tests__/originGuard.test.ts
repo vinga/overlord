@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { IncomingMessage } from 'http';
-import { initOriginGuard, verifyRequest, verifyWsClient, isLoopbackBind } from '../api/originGuard.js';
+import { initOriginGuard, verifyRequest, verifyWsClient, isLoopbackBind, parseRemoteHosts } from '../api/originGuard.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 function req(headers: Record<string, string>, url = '/api/stats'): IncomingMessage {
   return { headers, url, method: 'GET' } as unknown as IncomingMessage;
@@ -84,5 +87,33 @@ describe('isLoopbackBind', () => {
     expect(isLoopbackBind('::1')).toBe(true);
     expect(isLoopbackBind('0.0.0.0')).toBe(false);
     expect(isLoopbackBind('192.168.1.5')).toBe(false);
+  });
+});
+
+describe('remote hosts file', () => {
+  const req = (headers: Record<string, string>) => ({ headers, url: '/api/info' } as unknown as IncomingMessage);
+  const file = path.join(os.tmpdir(), `overlord-remote-hosts-${process.pid}`);
+  afterEach(() => {
+    fs.rmSync(file, { force: true });
+    initOriginGuard({ port: 3173, bindHost: '127.0.0.1', token: '' });
+  });
+
+  it('parses one hostname per line, skipping comments and junk', () => {
+    expect(parseRemoteHosts('# phone\nMac.Tail.ts.net\n\nmac.tail.ts.net\nbad host!\nother.ts.net # note\n'))
+      .toEqual(['mac.tail.ts.net', 'other.ts.net']);
+  });
+
+  it('allows a listed host and its https origin, and nothing else', () => {
+    fs.writeFileSync(file, 'mac.tail.ts.net\n');
+    initOriginGuard({ port: 3173, bindHost: '127.0.0.1', token: '', remoteHostsFile: file });
+    expect(verifyRequest(req({ host: 'mac.tail.ts.net', origin: 'https://mac.tail.ts.net' })).ok).toBe(true);
+    expect(verifyRequest(req({ host: 'mac.tail.ts.net', origin: 'http://mac.tail.ts.net' })).ok).toBe(false);
+    expect(verifyRequest(req({ host: 'evil.ts.net', origin: 'https://evil.ts.net' })).ok).toBe(false);
+  });
+
+  it('stays loopback-only when the file is missing', () => {
+    initOriginGuard({ port: 3173, bindHost: '127.0.0.1', token: '', remoteHostsFile: file });
+    expect(verifyRequest(req({ host: 'mac.tail.ts.net' })).ok).toBe(false);
+    expect(verifyRequest(req({ host: 'localhost:3173' })).ok).toBe(true);
   });
 });

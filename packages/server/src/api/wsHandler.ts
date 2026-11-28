@@ -18,7 +18,8 @@ import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog
 import { renderShellHistory } from '../pty/shellHistoryRender.js';
 import { archiveManager } from '../archive/archiveManager.js';
 import { macSpeechRelay } from '../speech/macSpeech.js';
-import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, subscribeTerminal, clearClientState } from './wsClientState.js';
+import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, wsLogSubs, wsLite, subscribeTerminal, clearClientState } from './wsClientState.js';
+import { toLiteSnapshot, clampFeedLimit, LITE_FEED_DEFAULT } from '../session/liteSnapshot.js';
 import { findTranscriptPath, findTranscriptPathAnywhere, resolveResumableSessionId } from '../session/transcriptReader.js';
 import { buildOpencodeResumeArgs, findLatestOpencodeSessionId } from '../session/opencodeSession.js';
 import {
@@ -204,7 +205,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     stateManager.getPrCache().setPollingEnabled(anyVisible);
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     // Trigger auto-resume on the first client connection. Defer to the next
     // tick so the snapshot/log:history sends below run first — otherwise the
     // synchronous prefix of autoResumePtySessions delays the first frames the
@@ -225,12 +226,29 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     wsVisible.set(ws, true);
     recomputePolling();
 
-    const snapshot = stateManager.getSnapshot();
-    ws.send(JSON.stringify({ type: 'snapshot', ...snapshot }));
-    ws.send(JSON.stringify({ type: 'log:history', entries: getLogBuffer() }));
+    // A phone declares itself in the URL, so even the first frame is the small
+    // snapshot rather than the full one.
+    const isLite = /[?&]lite=1(?:&|$)/.test(req.url ?? '');
+    if (isLite) wsLite.set(ws, { feedLimit: LITE_FEED_DEFAULT, lastSentAt: 0, lastPayload: '', timer: null });
+
+    /** The snapshot this client should get: lite for a phone, full otherwise. */
+    const sendSnapshot = (focusOvrId?: string): void => {
+      if (ws.readyState !== ws.OPEN) return;
+      const full = stateManager.getSnapshot(focusOvrId);
+      const lite = wsLite.get(ws);
+      if (!lite) { ws.send(JSON.stringify({ type: 'snapshot', ...full })); return; }
+      const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(full, lite.feedLimit) });
+      lite.lastPayload = payload;
+      lite.lastSentAt = Date.now();
+      ws.send(payload);
+    };
+
+    sendSnapshot();
 
     // Replay active PTY session links so the terminal tab shows on fresh connects / reloads.
     // Keyed by ovrId → ptyId; include claudeSessionId so client can route messages.
+    // A phone has no terminal: it still joins the session map (so injects
+    // route), but is not sent the link messages.
     const wsSessions = wsSessionMap.get(ws)!;
     for (const [ovrId, ptySessionId] of ovrToPty) {
       if (!ptyManager.has(ptySessionId)) continue; // skip dead PTYs
@@ -238,6 +256,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       const claudeSessionId = claudeSession?.sessionId ?? ovrId;
       wsSessions.add(ovrId);
       wsSessions.add(ptySessionId);
+      if (isLite) continue;
       sendToClient(ws, { type: 'terminal:linked', ovrId, ptySessionId, claudeSessionId, replay: true });
       // Intentionally do NOT dump the full ptyOutputBuffer here. The client
       // triggers `terminal:replay` when xterm mounts (useTerminal.registerOutputHandler),
@@ -247,6 +266,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     // Replay active bridge session links (bridge sessions don't use ptyManager).
     // Bridge ovrId is stored on the session's overlordId field.
     for (const [bridgeSessionId] of Object.entries(stateManager.deriveBridgeRegistry())) {
+      if (isLite) break;
       const bridgeSess = stateManager.getSession(bridgeSessionId);
       const bridgeOvrId = bridgeSess?.overlordId ?? bridgeSessionId;
       sendToClient(ws, { type: 'terminal:linked', ovrId: bridgeOvrId, ptySessionId: `bridge-${bridgeSessionId}`, claudeSessionId: bridgeSessionId, replay: true });
@@ -271,7 +291,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // Hidden tabs are skipped by snapshot broadcasts — push a fresh
         // snapshot on the hidden→visible flip so the tab never shows stale state.
         if (visible && !wasVisible && !wsSnapshotOptOut.has(ws)) {
-          sendToClient(ws, { type: 'snapshot', ...stateManager.getSnapshot(wsFocus.get(ws)) });
+          sendSnapshot(wsFocus.get(ws));
         }
         return;
       }
@@ -299,6 +319,13 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         return;
       }
 
+      // Server logs on demand: history now, entries from here on.
+      if (type === 'logs:subscribe') {
+        wsLogSubs.add(ws);
+        sendToClient(ws, { type: 'log:history', entries: getLogBuffer() });
+        return;
+      }
+
       // Which session this client has open in its detail panel. Only that
       // session's snapshot carries activityFeed/sessionHistory (71% + 4% of the
       // payload), so the client must send this on selection AND on reconnect.
@@ -308,8 +335,16 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const ovrId = typeof msg.ovrId === 'string' && msg.ovrId ? msg.ovrId : undefined;
         const prev = wsFocus.get(ws);
         if (ovrId) wsFocus.set(ws, ovrId); else wsFocus.delete(ws);
-        if (prev !== ovrId && !wsSnapshotOptOut.has(ws)) {
-          sendToClient(ws, { type: 'snapshot', ...stateManager.getSnapshot(ovrId) });
+        // A phone also says how much of the feed it wants ("Show earlier").
+        const lite = wsLite.get(ws);
+        let limitChanged = false;
+        if (lite && msg.feedLimit !== undefined) {
+          const feedLimit = clampFeedLimit(msg.feedLimit);
+          limitChanged = feedLimit !== lite.feedLimit;
+          lite.feedLimit = feedLimit;
+        }
+        if ((prev !== ovrId || limitChanged) && !wsSnapshotOptOut.has(ws)) {
+          sendSnapshot(ovrId);
         }
         return;
       }

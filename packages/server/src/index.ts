@@ -40,7 +40,8 @@ import { setRoomCwdProvider } from './api/pathGuard.js';
 import { registerSessionEventHandlers, closeOrRemoveReplaced } from './session/sessionEventHandlers.js';
 import type { SessionEventContext } from './session/sessionEventHandlers.js';
 import { setupWebSocketHandler } from './api/wsHandler.js';
-import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus } from './api/wsClientState.js';
+import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus, wsLogSubs, wsLite, LITE_MIN_INTERVAL_MS } from './api/wsClientState.js';
+import { toLiteSnapshot } from './session/liteSnapshot.js';
 import { startTranscriptWatcher } from './session/transcriptWatcher.js';
 import { syncCodexAgentsMd } from './session/agentInstructions.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
@@ -66,11 +67,31 @@ if (!isLoopbackBind(BIND_HOST) && !AUTH_TOKEN) {
   );
   process.exit(1);
 }
-initOriginGuard({ port: PORT, bindHost: BIND_HOST, token: AUTH_TOKEN });
+initOriginGuard({
+  port: PORT,
+  bindHost: BIND_HOST,
+  token: AUTH_TOKEN,
+  remoteHostsFile: join(os.homedir(), '.claude', 'overlord', 'remote-hosts'),
+});
 
 const app = express();
 const httpServer = createServer(app);
-const wss = new WebSocketServer({ server: httpServer, verifyClient: verifyWsClient });
+// Compress frames for remote clients only (a phone over the tailnet): JSON
+// snapshots shrink ~10x. Loopback tabs skip it — the bytes never leave the
+// machine and deflating 300 KB at 5 Hz per tab is CPU the server needs.
+// ws reads the extension offer before verifyClient runs, so the offer is
+// dropped in an 'upgrade' listener that is registered ahead of ws's own.
+const LOOPBACK_WS_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+httpServer.prependListener('upgrade', (req) => {
+  const host = String(req.headers.host ?? '').toLowerCase();
+  const hostname = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  if (LOOPBACK_WS_HOSTS.has(hostname)) delete req.headers['sec-websocket-extensions'];
+});
+const wss = new WebSocketServer({
+  server: httpServer,
+  verifyClient: verifyWsClient,
+  perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 }, concurrencyLimit: 4 },
+});
 
 // Guard runs ahead of every route *and* the static client — a rebound hostname
 // must not even be served the app shell.
@@ -563,6 +584,7 @@ function broadcast(): number {
   for (const client of wss.clients) {
     if (client.readyState !== WebSocket.OPEN) continue;
     if (wsVisible.get(client) === false || wsSnapshotOptOut.has(client)) continue;
+    if (wsLite.has(client)) { scheduleLiteSnapshot(client); continue; }
     const key = wsFocus.get(client) ?? NO_FOCUS;
     const list = targets.get(key);
     if (list) list.push(client); else targets.set(key, [client]);
@@ -595,15 +617,54 @@ function broadcast(): number {
   return bytes;
 }
 
+/** Send a phone its snapshot now, unless it already has this exact state. */
+function sendLiteSnapshot(client: WebSocket): void {
+  const lite = wsLite.get(client);
+  if (!lite || client.readyState !== WebSocket.OPEN || wsVisible.get(client) === false) return;
+  const snap = stateManager.getSnapshot(wsFocus.get(client));
+  const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(snap, lite.feedLimit) });
+  if (payload === lite.lastPayload) return;
+  lite.lastPayload = payload;
+  lite.lastSentAt = Date.now();
+  client.send(payload);
+}
+
+/** Rate limit for phones: a change inside the interval is sent once the
+ *  interval ends, built from the state at that moment — the last state wins. */
+function scheduleLiteSnapshot(client: WebSocket): void {
+  const lite = wsLite.get(client);
+  if (!lite || lite.timer) return;
+  const wait = lite.lastSentAt + LITE_MIN_INTERVAL_MS - Date.now();
+  if (wait <= 0) { sendLiteSnapshot(client); return; }
+  lite.timer = setTimeout(() => {
+    lite.timer = null;
+    sendLiteSnapshot(client);
+  }, wait);
+}
+
+/** Message types a phone acts on. Everything else broadcast to all clients
+ *  (terminal links, archive and artifact events) is for desktop panels. */
+const LITE_BROADCAST_TYPES = new Set(['session:replaced', 'server:shutdown']);
+
 // Broadcast an arbitrary typed message to all connected WS clients
 function broadcastRaw(msg: object): number {
   const payload = JSON.stringify(msg);
+  const liteWanted = LITE_BROADCAST_TYPES.has((msg as { type?: string }).type ?? '');
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
-    }
+    if (client.readyState !== WebSocket.OPEN) continue;
+    if (!liteWanted && wsLite.has(client)) continue;
+    client.send(payload);
   }
   return payload.length;
+}
+
+/** Server log entries go only to sockets that subscribed (the LogsPage). */
+function broadcastLogEntry(entry: unknown): void {
+  if (wsLogSubs.size === 0) return;
+  const payload = JSON.stringify({ type: 'log:entry', entry });
+  for (const client of wsLogSubs) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload);
+  }
 }
 
 // Send a terminal:output-style message only to clients subscribed to this
@@ -621,7 +682,7 @@ function broadcastTerminalOutput(termId: string, msg: object): number {
 }
 
 // Wire up logger so it can broadcast log entries to all clients
-initLogger((entry) => broadcastRaw({ type: 'log:entry', entry }));
+initLogger(broadcastLogEntry);
 
 // Hydrate in-memory mirrors from disk.
 globalSettingsStore.load();

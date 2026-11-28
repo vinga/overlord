@@ -208,6 +208,11 @@ interface Session {
   lastMessage?: string;   // last assistant message, max 300 chars
   activityFeed?: ActivityItem[];
   feedTruncated?: boolean;
+  /** Lite snapshot only (phone): index of `activityFeed[0]` in the full feed. */
+  feedOffset?: number;
+  /** Lite snapshot only: background task, monitor or wakeup in flight — the
+   *  lists themselves are not sent. */
+  liteBackground?: boolean;
   /** Per-session voice-control override, merged over the global voiceInput. */
   voiceOverride?: Partial<VoiceInputConfig>;
   /** True when this session has any activity at all. Sent for EVERY session;
@@ -221,6 +226,8 @@ interface Session {
   deskSpan?: DeskSpan;
   /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
   group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room. Unset = not starred. */
+  starred?: boolean;
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;
@@ -354,6 +361,11 @@ interface GlobalSettings {
   jiraApiToken?: string;
   /** Hands-free voice control. Absent keys read as VOICE_DEFAULTS; see
    *  `lib/voiceConfig.ts`. */
+  /** Room order shared by every device. Absent until a loopback client seeds
+   *  it; see `lib/syncedLayoutStore.ts`. */
+  roomsListOrder?: string[];
+  /** Session order per room slug, shared the same way. */
+  roomSessionOrder?: Record<string, string[]>;
   voiceInput?: Partial<VoiceInputConfig>;
   /** Lazy MCP stand-in for spawned sessions; partial, see LazyMcpSettings. */
   lazyMcp?: LazyMcpStored;

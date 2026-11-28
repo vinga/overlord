@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Room, Session } from '../types';
 import { expandRoom } from '../hooks/useRoomCollapsed';
+import { putStar, roomsForStarred, STARRED_ROOM_ID } from '../lib/sessionStar';
 import { useRoomOrder } from '../hooks/useRoomOrder';
 import { sortRoomSessions } from '../lib/roomSessionOrder';
 import { hasBackground, isAgent, isBusy, turnEnded } from '../lib/sessionAttention';
@@ -34,6 +35,9 @@ interface RoomTabsProps {
   includeClosed?: boolean;
   /** While searching: where the query matched per sessionId (labels under the name). */
   matchSources?: Record<string, SearchSource[]> | null;
+  /** Every room, hidden ones included — starred sessions are listed in the
+   *  virtual "Starred" room even when their own room is not in `rooms`. */
+  allRooms?: Room[];
 }
 
 /** `unseen` = waiting on you and not opened since; `seen` = waiting, already opened (or marked read);
@@ -54,7 +58,11 @@ interface SessionDot {
   sources?: SearchSource[];
   /** Group (tag) it is filed under in this list. */
   group?: string;
+  starred?: boolean;
 }
+
+/** A row of the virtual "Starred" room: a dot plus the room it lives in. */
+interface StarredDot extends SessionDot { roomId: string; roomName: string }
 
 interface TabInfo {
   id: string;
@@ -77,7 +85,8 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
   const out: SessionDot[] = [];
   for (const s of sessions) {
     // A grouped session stays listed (dimmed) once closed, so its group keeps showing.
-    if (s.state === 'closed' && !includeClosed && !s.group) continue;
+    // So does a starred one: the star is how it is found again to resume.
+    if (s.state === 'closed' && !includeClosed && !s.group && !s.starred) continue;
     const id = dotId(s);
     if (seen.has(id)) continue;
     seen.add(id);
@@ -98,6 +107,7 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
       tint: customTint(s.color),
       ...(matchSources?.[s.sessionId]?.length ? { sources: matchSources[s.sessionId] } : {}),
       ...(s.group ? { group: s.group } : {}),
+      ...(s.starred ? { starred: true } : {}),
     });
   }
   return out;
@@ -129,7 +139,7 @@ export function splitGroups(dots: SessionDot[]): { loose: SessionDot[]; groups: 
   return { loose, groups: [...groups] };
 }
 
-interface GroupMenuState { x: number; y: number; roomId: string; sessionId: string; current?: string; naming?: 'new' | 'rename' }
+interface GroupMenuState { x: number; y: number; roomId: string; sessionId: string; current?: string; starred?: boolean; naming?: 'new' | 'rename' }
 
 /** Rooms whose session list is folded in the side list; per browser. */
 const COLLAPSED_KEY = 'overlord:roomTabsCollapsed';
@@ -143,7 +153,7 @@ function readCollapsed(key = COLLAPSED_KEY): Set<string> {
 }
 
 export const RoomTabs = React.memo(function RoomTabs({
-  rooms, archiveCounts, sessionCounts, onHide, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources,
+  rooms, archiveCounts, sessionCounts, onHide, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms,
 }: RoomTabsProps) {
   // Session dots follow the desk order inside each room (drag order, then oldest first).
   const { getOrder } = useRoomOrder();
@@ -163,11 +173,25 @@ export const RoomTabs = React.memo(function RoomTabs({
     [tabsKey],
   );
 
+  // The virtual "Starred" room: starred sessions of every room, the listed
+  // rooms first. Same string-key memo as the tabs, so a snapshot tick that
+  // changes nothing here re-renders nothing.
+  const starredKey = showSessions
+    ? JSON.stringify(roomsForStarred(rooms, allRooms).flatMap(r =>
+      sessionDots(sortRoomSessions(r.sessions, getOrder(r.id)), customNames, includeClosed)
+        .filter(d => d.starred)
+        .map(d => ({ ...d, roomId: r.id, roomName: r.name }))))
+    : '[]';
+  const starred = useMemo<StarredDot[]>(() => JSON.parse(starredKey) as StarredDot[], [starredKey]);
+
   // The click handler needs the live Session object, not the memoized dot.
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
+  const allRoomsRef = useRef(allRooms);
+  allRoomsRef.current = allRooms;
   const openSession = (roomId: string, sessionId: string) => {
-    const session = roomsRef.current.find(r => r.id === roomId)?.sessions.find(s => s.sessionId === sessionId);
+    const room = roomsRef.current.find(r => r.id === roomId) ?? allRoomsRef.current?.find(r => r.id === roomId);
+    const session = room?.sessions.find(s => s.sessionId === sessionId);
     if (session) onSelectSession?.(session);
   };
 
@@ -205,6 +229,7 @@ export const RoomTabs = React.memo(function RoomTabs({
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [menu]);
   const fileUnder = (sessionId: string, group: string | null) => { setMenu(null); void putGroup(sessionId, group); };
+  const setStar = (sessionId: string, on: boolean) => { setMenu(null); void putStar(sessionId, on); };
 
   // Double-click on a group head renames it — every session in it moves along.
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -246,7 +271,24 @@ export const RoomTabs = React.memo(function RoomTabs({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const endDrag = () => { setDraggedId(null); setDropTargetId(null); };
 
-  if (tabs.length === 0) return null;
+  // One click to star: an outline star at the end of every session row, shown
+  // on hover; solid and always visible once the session is starred. A span, not
+  // a button — the row itself is one.
+  const starToggle = (d: SessionDot) => (
+    <span
+      role="button"
+      tabIndex={-1}
+      className={`${styles.starToggle} ${d.starred ? styles.starToggleOn : ''}`}
+      title={d.starred ? 'Unstar' : 'Star — also list it in Starred at the top'}
+      aria-label={d.starred ? `Unstar ${d.name}` : `Star ${d.name}`}
+      aria-pressed={d.starred === true}
+      onClick={(e) => { e.stopPropagation(); void putStar(d.sessionId, !d.starred); }}
+    >
+      {d.starred ? '★' : '☆'}
+    </span>
+  );
+
+  if (tabs.length === 0 && starred.length === 0) return null;
 
   const jump = (id: string) => {
     const container = scrollRef.current;
@@ -264,6 +306,57 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   return (
     <nav className={`${styles.strip} ${side ? styles.side : ''}`} aria-label="Rooms">
+      {starred.length > 0 && (() => {
+        const folded = collapsed.has(STARRED_ROOM_ID);
+        return (
+          <div className={[styles.tab, styles.starredTab, folded ? '' : styles.withSessions].filter(Boolean).join(' ')}
+            data-room-tab={STARRED_ROOM_ID}>
+            <button type="button" className={styles.foldBtn}
+              aria-expanded={!folded}
+              aria-label={`${folded ? 'Expand' : 'Collapse'} Starred`}
+              title={folded ? 'Show sessions' : 'Hide sessions'}
+              onClick={() => toggleCollapsed(STARRED_ROOM_ID)}>
+              <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+                style={{ transform: folded ? 'rotate(-90deg)' : undefined }}>
+                <polyline points="2 3.5 5 6.5 8 3.5" />
+              </svg>
+            </button>
+            <button type="button" className={styles.tabBtn} title="Starred sessions from every room"
+              onClick={() => toggleCollapsed(STARRED_ROOM_ID)}>
+              <span className={styles.name}><span className={styles.star} aria-hidden="true">★</span> Starred</span>
+              {folded && <span className={styles.foldCount}>{starred.length}</span>}
+            </button>
+            {!folded && (
+              <span className={styles.sessions}>
+                {starred.map(d => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={[
+                      styles.session,
+                      styles[d.status],
+                      selectedSessionId === d.id || selectedSessionId === d.sessionId ? styles.selected : '',
+                      d.tint ? styles.tinted : '',
+                    ].filter(Boolean).join(' ')}
+                    style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
+                    title={`${d.name} — ${d.roomName} — ${STATUS_LABEL[d.status]}${d.background ? ' · background task running' : ''}`}
+                    onClick={() => openSession(d.roomId, d.sessionId)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenu({ x: e.clientX, y: e.clientY, roomId: d.roomId, sessionId: d.sessionId, current: d.group, starred: true });
+                    }}
+                  >
+                    <span className={styles.statusDot} aria-hidden="true" />
+                    <span className={styles.sessionName}>{d.name}</span>
+                    {d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                    {starToggle(d)}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+        );
+      })()}
       {tabs.map(t => {
         const hasSessions = showSessions && t.sessions.length > 0;
         const folded = hasSessions && collapsed.has(t.id);
@@ -343,12 +436,13 @@ export const RoomTabs = React.memo(function RoomTabs({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setMenu({ x: e.clientX, y: e.clientY, roomId: t.id, sessionId: d.sessionId, current: d.group });
+                    setMenu({ x: e.clientX, y: e.clientY, roomId: t.id, sessionId: d.sessionId, current: d.group, starred: d.starred });
                   }}
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
                   <span className={styles.sessionName}>{d.name}</span>
                   {d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                  {starToggle(d)}
                 </button>
                 {d.sources && (
                   <span className={styles.matchSources} aria-label={`Matched in: ${d.sources.map(x => SOURCE_LABEL[x]).join(', ')}`}>
@@ -406,6 +500,10 @@ export const RoomTabs = React.memo(function RoomTabs({
       })}
       {menu && createPortal(
         <div ref={menuRef} className={styles.groupMenu} role="menu" style={{ left: menu.x, top: menu.y }}>
+          <button type="button" role="menuitem" className={styles.groupMenuItem}
+            onClick={() => setStar(menu.sessionId, !menu.starred)}>
+            <span className={styles.star} aria-hidden="true">★</span> {menu.starred ? 'Unstar' : 'Star'}
+          </button>
           <div className={styles.groupMenuTitle}>Move to group</div>
           {(() => {
             const room = tabs.find(x => x.id === menu.roomId);

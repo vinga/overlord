@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'crypto';
+import fs from 'fs';
 import type { IncomingMessage } from 'http';
 import type { Request, Response, NextFunction } from 'express';
 import { log } from '../logger.js';
@@ -26,8 +27,33 @@ let config = {
   token: '',
 };
 
-export function initOriginGuard(opts: { port: number; bindHost: string; token: string }): void {
-  config = { ...opts };
+/** Hostnames from the remote-hosts file — see initOriginGuard. */
+let fileHosts: string[] = [];
+
+/** One hostname per line; blank lines and `#` comments ignored. Exported for tests. */
+export function parseRemoteHosts(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    const host = line.replace(/#.*$/, '').trim().toLowerCase();
+    if (host && /^[a-z0-9.-]+$/.test(host) && !out.includes(host)) out.push(host);
+  }
+  return out;
+}
+
+/**
+ * `remoteHostsFile` lists hostnames this server may be reached under besides
+ * loopback (a tailnet name behind `tailscale serve`). Each is allowed as a Host
+ * and, over https, as an Origin. A file rather than only the env vars: the
+ * server is restarted from many shells, and one without the variables would
+ * silently lock the phone out.
+ */
+export function initOriginGuard(opts: { port: number; bindHost: string; token: string; remoteHostsFile?: string }): void {
+  const { remoteHostsFile, ...rest } = opts;
+  config = { ...rest };
+  fileHosts = [];
+  if (remoteHostsFile) {
+    try { fileHosts = parseRemoteHosts(fs.readFileSync(remoteHostsFile, 'utf-8')); } catch { /* no file — loopback only */ }
+  }
 }
 
 export function isLoopbackBind(host: string): boolean {
@@ -41,6 +67,7 @@ function allowedOrigins(): Set<string> {
       set.add(`http://${host}:${port}`);
     }
   }
+  for (const host of fileHosts) set.add(`https://${host}`);
   for (const extra of (process.env.OVERLORD_ALLOWED_ORIGINS ?? '').split(',')) {
     const trimmed = extra.trim();
     if (trimmed) set.add(trimmed.replace(/\/+$/, ''));
@@ -49,7 +76,7 @@ function allowedOrigins(): Set<string> {
 }
 
 function extraHosts(): Set<string> {
-  const set = new Set<string>();
+  const set = new Set<string>(fileHosts);
   for (const extra of (process.env.OVERLORD_ALLOWED_HOSTS ?? '').split(',')) {
     const trimmed = extra.trim().toLowerCase();
     if (trimmed) set.add(trimmed);

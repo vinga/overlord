@@ -3332,6 +3332,7 @@ export class StateManager {
       out.icon = overlord.icon ?? session.icon;
       out.deskSpan = overlord.deskSpan;
       out.group = overlord.group;
+      if (overlord.starred) out.starred = true;
       out.pins = overlord.pins;
       out.slug = overlord.slug ?? session.slug;
       out.model = overlord.model ?? session.model;
@@ -3527,6 +3528,18 @@ export class StateManager {
     if (!rec && live) rec = sessionStore.ensureFromLive(live);
     if (!rec) return false;
     sessionStore.patch(rec.overlordId, { group: group ?? undefined });
+    this.onChange();
+    return true;
+  }
+
+  /** Star or unstar a session. On the OverlordSession record, like `group`, so
+   *  it follows the lineage across /clear, resume and restart. */
+  setSessionStarred(sessionId: string, starred: boolean): boolean {
+    let rec = sessionStore.getBySessionId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    sessionStore.patch(rec.overlordId, { starred: starred || undefined });
     this.onChange();
     return true;
   }
