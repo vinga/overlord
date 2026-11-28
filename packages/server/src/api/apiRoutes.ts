@@ -2190,12 +2190,6 @@ export function registerApiRoutes(
     }
     try {
       const result = readActivityBefore(transcriptPath, timestamp, Number(limit) || 100);
-      res.json(result);
-    } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
-    }
-  });
-
       // Muted `say` lines live only in memory; add the ones in this page's window.
       const muted = stateManager.getSession(sessionId)?.mutedSpeechItems;
       if (muted?.length) {
@@ -2203,6 +2197,12 @@ export function registerApiRoutes(
         const inWindow = muted.filter(m => m.timestamp && m.timestamp < timestamp && (!from || m.timestamp >= from));
         if (inWindow.length) result.items = mergeByTime(result.items, inWindow);
       }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // ── Resolve session by PID ───────────────────────────────────────────────
 
   app.get('/api/resolve', (req, res) => {
