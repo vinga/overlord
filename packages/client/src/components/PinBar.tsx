@@ -326,13 +326,17 @@ export function deletePin(pinId: string, target: { overlordId?: string; cwd?: st
 }
 
 /** "+" that turns into a URL input; POSTs a pin to the session (overlordId) or room (cwd). */
-export function PinAdder({ overlordId, cwd }: { overlordId?: string; cwd?: string }) {
+export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl }: {
+  overlordId?: string; cwd?: string; kind?: 'ticket' | 'pr'; jiraBaseUrl?: string;
+}) {
   const [adding, setAdding] = useState(false);
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const targetKey = overlordId ?? cwd;
+  const label = kind === 'ticket' ? 'Add ticket' : kind === 'pr' ? 'Add PR' : 'Pin a link';
+  const inputLabel = kind === 'ticket' ? 'Ticket key or URL' : kind === 'pr' ? 'PR URL or owner/repo#123' : 'Pin URL';
 
   // A different session/room — drop any half-typed draft.
   useEffect(() => {
@@ -354,13 +358,25 @@ export function PinAdder({ overlordId, cwd }: { overlordId?: string; cwd?: strin
   const submit = async () => {
     const trimmed = url.trim();
     if (!trimmed || busy) return;
+    let pinUrl = trimmed;
+    if (kind === 'ticket' && /^[a-z][a-z0-9_]*-\d+$/i.test(trimmed)) {
+      if (!jiraBaseUrl?.trim()) {
+        setError('Paste the full ticket URL, or configure the Jira base URL to use a key.');
+        return;
+      }
+      pinUrl = `${jiraBaseUrl.trim().replace(/\/+$/, '')}/browse/${trimmed.toUpperCase()}`;
+    }
+    if (kind === 'pr') {
+      const ref = trimmed.match(/^([\w.-]+)\/([\w.-]+)#([1-9]\d*)$/);
+      if (ref) pinUrl = `https://github.com/${ref[1]}/${ref[2]}/pull/${ref[3]}`;
+    }
     setBusy(true);
     setError(null);
     try {
       const r = await fetch('/api/pins', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(overlordId !== undefined ? { overlordId } : { cwd }), url: trimmed }),
+        body: JSON.stringify({ ...(overlordId !== undefined ? { overlordId } : { cwd }), url: pinUrl, ...(kind ? { kind } : {}) }),
       });
       if (!r.ok) {
         const body = await r.json().catch(() => null) as { error?: string } | null;
@@ -382,7 +398,9 @@ export function PinAdder({ overlordId, cwd }: { overlordId?: string; cwd?: strin
           ref={inputRef}
           className={`${styles.input} ${error ? styles.inputError : ''}`}
           value={url}
-          placeholder="Paste a URL…"
+          placeholder={kind === 'ticket' ? 'ABC-123 or ticket URL…' : kind === 'pr' ? 'PR URL or owner/repo#123…' : 'Paste a URL…'}
+          aria-label={inputLabel}
+          aria-invalid={error ? true : undefined}
           disabled={busy}
           onChange={(e) => { setUrl(e.target.value); if (error) setError(null); }}
           onKeyDown={(e) => {
@@ -396,13 +414,13 @@ export function PinAdder({ overlordId, cwd }: { overlordId?: string; cwd?: strin
           type="button"
           className={styles.add}
           onClick={() => setAdding(true)}
-          title="Pin a link"
-          aria-label="Pin a link"
+          title={label}
+          aria-label={label}
         >
           +
         </button>
       )}
-      {error && <span className={styles.error}>{error}</span>}
+      {error && <span role="alert" className={styles.error}>{error}</span>}
     </>
   );
 }

@@ -135,7 +135,7 @@ import { syncSession as syncProgress, getProgressCards } from './progressStore.j
 import { ensureShadow } from './transcriptShadow.js';
 import { findCodexRolloutBySessionId } from './codexSession.js';
 import type { RawSession } from './sessionWatcher.js';
-import { saveReview, loadReview, readReview, type ReviewState } from '../ai/taskStorage.js';
+import { saveReview, loadReview, readReview, reviewAfterMessages, type ReviewState } from '../ai/taskStorage.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
 // Safe edge: archiveManager imports only sessionStore + types, never stateManager.
 import { archiveManager } from '../archive/archiveManager.js';
@@ -1288,19 +1288,16 @@ export class StateManager {
     const sessionHistory: Array<{ sessionId: string; attachedAt: number }> =
       existingSession?.sessionHistory ?? [{ sessionId, attachedAt: Date.now() }];
 
-    // Review marker. 'read' is waiting-only (the leave-waiting path below is
-    // what persists the clear).
+    // Read follows conversation content, not process/TUI state. A resumed
+    // terminal briefly reports working while repainting an already-read turn.
     const reviewState: ReviewState = (() => {
-      const carried: ReviewState = existingSession?.review
-        ? { review: existingSession.review }
-        : (isNew ? loadReview(sessionId) : {});
-      if (carried.review === 'read' && state !== 'waiting') {
-        // Persist the clear too: the snapshot reads review from sessionStore,
-        // so a stale on-disk 'read' would silence every later finished turn.
-        if (readReview(sessionStore.getBySessionId(sessionId)).review === 'read') saveReview(sessionId, {});
-        return {};
+      const record = sessionStore.getByOverlordId(overlordId);
+      const carried: ReviewState = record ? readReview(record) : existingSession?.review ? { review: existingSession.review } : loadReview(sessionId);
+      const next = reviewAfterMessages(carried, transcript?.activityFeed);
+      if (next.review !== carried.review || next.reviewMessageKey !== carried.reviewMessageKey) {
+        saveReview(record?.lineage.currentSessionId ?? sessionId, next);
       }
-      return carried;
+      return next;
     })();
 
     const session: Session = {
@@ -2170,7 +2167,13 @@ export class StateManager {
       ? mergePrRefs(undefined, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored)
       : mergePrRefs(session.prRefs, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored);
 
-    let changed =
+    const previousReview = loadReview(sessionId);
+    const nextReview = reviewAfterMessages(previousReview, result.activityFeed);
+    const reviewChanged = nextReview.review !== previousReview.review || nextReview.reviewMessageKey !== previousReview.reviewMessageKey;
+    if (reviewChanged) saveReview(sessionId, nextReview);
+    session.review = nextReview.review;
+
+    let changed = reviewChanged ||
       session.state !== result.state ||
       session.lastActivity !== result.lastActivity ||
       session.lastMessage !== result.lastMessage ||
@@ -2197,13 +2200,6 @@ export class StateManager {
       if (prevState === 'waiting' && result.state !== 'waiting') {
         // Leaving waiting = a real turn started; drop any stale unknown-command bubble.
         session.unknownCommand = undefined;
-        // 'read' is a per-turn silencer.
-        // Check the store too: the snapshot shows its value, and a live copy
-        // cleared without persisting left a stale on-disk 'read' behind.
-        if (session.review === 'read' || readReview(sessionStore.getBySessionId(sessionId)).review === 'read') {
-          session.review = undefined;
-          saveReview(sessionId, {});
-        }
       }
       // Log state transition
       if (prevState !== result.state) {
@@ -2569,7 +2565,7 @@ export class StateManager {
     const session = this.sessions.get(sessionId);
     if (!session || session.state === 'closed') return null;
 
-    const next: ReviewState = review === 'read' ? { review: 'read' } : {};
+    const next: ReviewState = review === 'read' ? reviewAfterMessages({ review: 'read' }, session.activityFeed) : {};
 
     session.review = next.review;
     saveReview(sessionId, next);
@@ -2588,12 +2584,8 @@ export class StateManager {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     let changed = false;
-    // Typing clears the 'read' marker.
-    if (session.review === 'read') {
-      session.review = undefined;
-      saveReview(sessionId, {});
-      changed = true;
-    }
+    // Terminal input includes automatic status replies during startup. Wait
+    // for an actual conversation message before clearing the read marker.
     // Only promote to 'working' if the session has prior activity — otherwise a
     // brand-new embedded session (which may emit spurious terminal input during
     // startup) would flip to 'working' before the user has actually typed anything.
@@ -3000,9 +2992,10 @@ export class StateManager {
     return current;
   }
 
-  getPtySessionsToResume(): Array<{ sessionId: string; cwd: string; provider?: Session['provider']; providerSessionId?: string }> {
+  getPtySessionsToResume(capturedIds?: ReadonlySet<string>): Array<{ sessionId: string; cwd: string; provider?: Session['provider']; providerSessionId?: string }> {
     return [...this.sessions.values()]
-      .filter(s => s.sessionType === 'embedded' && s.state === 'closed')
+      .filter(s => s.state === 'closed' && s.sessionType !== 'raw' && s.sessionType !== 'note'
+        && (s.sessionType === 'embedded' || capturedIds?.has(s.overlordId) || capturedIds?.has(s.sessionId)))
       .map(s => ({ sessionId: s.sessionId, cwd: s.cwd, provider: s.provider, providerSessionId: s.providerSessionId }));
   }
 
@@ -3362,6 +3355,7 @@ export class StateManager {
       out.intent = overlord.intent ?? session.intent;
       out.sessionType = overlord.sessionType ?? session.sessionType;
       out.provider = overlord.provider ?? session.provider;
+      out.claudeAuthMode = overlord.claudeAuthMode ?? session.claudeAuthMode;
       out.providerSessionId = overlord.providerSessionId ?? session.providerSessionId;
       out.resumedFrom = overlord.resumedFrom ?? session.resumedFrom;
       // Strip self-referential replacedBy (record claims it was replaced by

@@ -79,3 +79,9 @@ Claude billing is selected explicitly. Set `OVERLORD_ANTHROPIC_API_KEY` in the *
 
 
 Codex transcript capture uses the PTY process's open rollout file (`lsof` on macOS, `/proc/<pid>/fd` on Linux), or an already-known provider session id. It does not select the newest file in the project folder: concurrent/resumed workers can otherwise claim each other's conversations. Ambiguous process handles are retried rather than guessed.
+
+## Read markers and session context
+
+A read marker stores `reviewMessageKey`, a hash of the newest readable conversation message (role, timestamp and text). PTY redraws, status input, mtime changes and temporary working/waiting transitions during resume do not clear it. New conversation content clears it, including a new reply while the final state remains waiting. Existing read markers acquire a message key on their next transcript read. Explicitly marking a session unread still clears the marker.
+
+The Tickets & PRs context tab has its own add button for Ticket and PR, using the existing session pin API. Tickets accept a full URL or a Jira key when the Jira base URL is configured. PRs accept a full URL or `owner/repo#123`. The selected kind is saved explicitly. The Claude header and Details show the session's persisted explicit billing choice; older sessions without one show “Not recorded” in Details.

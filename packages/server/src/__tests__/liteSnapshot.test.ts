@@ -37,6 +37,9 @@ type Lite = { lite: boolean; rooms: Array<{ sessions: Array<Record<string, unkno
 const lite = (snap: OfficeSnapshot, limit?: number) => toLiteSnapshot(snap, limit) as unknown as Lite;
 
 describe('toLiteSnapshot', () => {
+  it.each(['api', 'subscription'] as const)('preserves the explicit Claude %s billing label', claudeAuthMode => {
+    expect(lite(snapshot([session({ provider: 'claude', claudeAuthMode })])).rooms[0].sessions[0].claudeAuthMode).toBe(claudeAuthMode);
+  });
   it('drops everything the phone does not render', () => {
     const out = lite(snapshot([session()]));
     expect(Object.keys(out).sort()).toEqual(['lite', 'rooms', 'settings']);

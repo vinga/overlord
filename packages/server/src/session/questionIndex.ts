@@ -38,6 +38,8 @@ const SYNTHETIC_USER_PREFIXES = [
   'Continue from where you left off.',
   'Another Claude session sent a message:',
   'Base directory for this skill:',
+  '# AGENTS.md instructions',
+  '<environment_context',
 ];
 
 export function isSyntheticUserText(text: string): boolean {
@@ -130,6 +132,12 @@ interface RawLine {
   timestamp?: string;
   attachment?: { type?: string; prompt?: string; timestamp?: string; origin?: { kind?: string } };
   message?: { content?: string | Array<{ type?: string; text?: string }> };
+  payload?: {
+    type?: string;
+    role?: string;
+    phase?: string;
+    content?: string | Array<{ type?: string; text?: string }>;
+  };
 }
 
 function firstText(content: string | Array<{ type?: string; text?: string }> | undefined): string | undefined {
@@ -143,6 +151,14 @@ function firstText(content: string | Array<{ type?: string; text?: string }> | u
 export function parseEntry(line: string): ConversationEntry | null {
   let p: RawLine;
   try { p = JSON.parse(line) as RawLine; } catch { return null; }
+  if (p.type === 'response_item' && p.payload?.type === 'message' && p.timestamp) {
+    const { role, phase, content } = p.payload;
+    if ((role !== 'user' && role !== 'assistant') || phase === 'analysis') return null;
+    const text = typeof content === 'string' ? content : (content ?? [])
+      .filter(block => block.type === 'input_text' || block.type === 'output_text' || block.type === 'text')
+      .map(block => block.text ?? '').join('\n');
+    return text.trim() ? { role, text, timestamp: p.timestamp } : null;
+  }
   if (p.type === 'attachment' && p.attachment?.type === 'queued_command' && p.attachment.origin?.kind === 'human') {
     const prompt = p.attachment.prompt;
     const ts = p.attachment.timestamp ?? p.timestamp;

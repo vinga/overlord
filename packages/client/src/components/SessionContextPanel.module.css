@@ -47,7 +47,7 @@
 
 /* Section heading with its own + (add a pin), shown on hover of the section. */
 .sectionHead { display: flex; align-items: center; gap: 8px; min-height: 22px; }
-.headAdder { display: inline-flex; opacity: 0; transition: opacity .12s; text-transform: none; letter-spacing: normal; font-weight: 400; }
+.headAdder { display: inline-flex; flex: 1; flex-wrap: wrap; min-width: 0; opacity: 0; transition: opacity .12s; text-transform: none; letter-spacing: normal; font-weight: 400; }
 .card:hover .headAdder,
 .headAdder:focus-within { opacity: 1; }
 

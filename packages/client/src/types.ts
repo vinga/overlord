@@ -197,6 +197,8 @@ interface Session {
   overlordId?: string;       // stable identity across /clear and compaction
   sessionHistory?: Array<{ sessionId: string; attachedAt: number }>;  // all Claude UUIDs ever attached
   provider?: SessionProvider;
+  /** Explicit Claude billing selected for this session; absent on older sessions. */
+  claudeAuthMode?: 'subscription' | 'api';
   providerSessionId?: string;
   slug?: string;
   proposedName?: string;

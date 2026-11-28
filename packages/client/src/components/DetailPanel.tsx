@@ -22,6 +22,7 @@ import type { VoiceInputConfig } from '../lib/voiceConfig';
 import { Worker } from './Worker';
 import { ConsolePreview } from './ConsolePreview';
 import { SessionNotesEditor } from './SessionNotesEditor';
+import { HeaderTooltip } from './HeaderTooltip';
 import styles from './DetailPanel.module.css';
 import { SessionCommands } from './SessionCommands';
 import { searchFeed, BoldExcerpt } from '../lib/search';
@@ -3304,6 +3305,11 @@ const currentDisplayName =
                     >
                       {assistantDisplayName(selectedSession.provider)}
                     </span>
+                    {(!selectedSession.provider || selectedSession.provider === 'claude') && selectedSession.claudeAuthMode && (
+                      <HeaderTooltip className={styles.modelChip} text={`Claude billing: ${selectedSession.claudeAuthMode === 'api' ? 'API (pay-as-you-go)' : 'Subscription'}`}>
+                        {selectedSession.claudeAuthMode === 'api' ? 'API' : 'Subscription'}
+                      </HeaderTooltip>
+                    )}
                     {selectedSession.model && <span className={styles.modelChip} data-tooltip={`Model: ${selectedSession.model}`}>{formatModel(selectedSession.model)}</span>}
                   </div>
   ) : null;
@@ -4499,6 +4505,14 @@ const currentDisplayName =
                             className={`${styles.assistantPill} ${assistantPillClass(selectedSession.provider, styles)}`}
                           >
                             {assistantDisplayName(selectedSession.provider)}
+                          </span>
+                        </div>
+                      )}
+                      {(!selectedSession.provider || selectedSession.provider === 'claude') && (
+                        <div className={styles.field}>
+                          <span className={styles.fieldLabel}>Claude billing</span>
+                          <span className={styles.fieldValue}>
+                            {selectedSession.claudeAuthMode === 'api' ? 'API (pay-as-you-go)' : selectedSession.claudeAuthMode === 'subscription' ? 'Subscription' : 'Not recorded'}
                           </span>
                         </div>
                       )}

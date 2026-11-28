@@ -253,6 +253,7 @@ export interface Session {
   overlordId: string;   // stable identifier across /clear and compaction; assigned once per lineage
   sessionHistory?: Array<{ sessionId: string; attachedAt: number }>;  // all Claude UUIDs ever attached to this ovrId
   provider?: SessionProvider;   // 'claude' | 'codex' | 'aider' | 'opencode'
+  claudeAuthMode?: 'subscription' | 'api';
   providerSessionId?: string;   // provider-native session ID (eg. OpenCode ses_...)
   slug?: string;
   proposedName?: string;
@@ -546,6 +547,8 @@ export interface OverlordSession {
   completionSummaries?: Task[];
   /** @see Session.review — persisted so 'read' survives a restart. */
   review?: SessionReview;
+  /** Last seen conversation message; terminal redraws must not clear read state. */
+  reviewMessageKey?: string;
   /** Room override: the session is grouped under this folder's room instead of
    *  `cwd`. Display only — spawn, resume and transcripts keep using `cwd`.
    *  Absent = home room. Read it through `sessionRoomCwd()`. */

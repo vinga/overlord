@@ -27,6 +27,43 @@ afterEach(() => {
 });
 
 describe('workspace context', () => {
+  const fill = (input: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  it.each([
+    ['Add ticket', 'Ticket key or URL', 'abc-123', 'https://jira.example.com/browse/ABC-123', 'ticket'],
+    ['Add ticket', 'Ticket key or URL', 'https://jira.example.com/browse/ABC-456', 'https://jira.example.com/browse/ABC-456', 'ticket'],
+    ['Add PR', 'PR URL or owner/repo#123', 'org/repo#42', 'https://github.com/org/repo/pull/42', 'pr'],
+    ['Add PR', 'PR URL or owner/repo#123', 'https://github.com/org/repo/pull/43', 'https://github.com/org/repo/pull/43', 'pr'],
+  ])('manually pins %s from %s input %s', async (label, inputLabel, value, url, kind) => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, json: async () => ({ questions: [], starred: [] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root.render(<SessionContextPanel session={{ ...session, latestPlan: undefined }} room={room} jiraBaseUrl="https://jira.example.com/" />));
+    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+    const input = container.querySelector<HTMLInputElement>(`input[aria-label="${inputLabel}"]`)!;
+    fill(input, value);
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/pins', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url, kind }),
+    }));
+    expect(container.querySelector(`input[aria-label="${inputLabel}"]`)).toBeNull();
+  });
+
+  it('explains how to pin a ticket key when no Jira base URL is configured', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, json: async () => ({ questions: [], starred: [] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root.render(<SessionContextPanel session={{ ...session, latestPlan: undefined }} room={room} />));
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Add ticket"]')!.click());
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Ticket key or URL"]')!;
+    fill(input, 'ABC-123');
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('full ticket URL');
+    expect(fetchMock.mock.calls.some(call => String(call[0]) === '/api/pins')).toBe(false);
+    expect(input.value).toBe('ABC-123');
+  });
+
   it('shows the selected session ticket, PR, plan card and pins; the plan body opens in a dialog', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ artifact: { body: '# Steps\nBuild the feature. <script>bad()</script>' } }) })));
     await act(async () => root.render(<SessionContextPanel session={session} room={room} jiraBaseUrl="https://jira.example.com" />));

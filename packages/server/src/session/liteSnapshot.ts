@@ -81,6 +81,7 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.proposedName) out.proposedName = session.proposedName;
   if (session.slug) out.slug = session.slug;
   if (session.provider) out.provider = session.provider;
+  if (session.claudeAuthMode) out.claudeAuthMode = session.claudeAuthMode;
   if (session.sessionType) out.sessionType = session.sessionType;
   if (session.lastMessage) out.lastMessage = cut(session.lastMessage, PREVIEW_MAX);
   if (session.review != null) out.review = session.review;

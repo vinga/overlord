@@ -60,7 +60,9 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
   }
   const capturedSids = new Set(captured.map(e => e.sessionId));
   const capturedOvrs = new Set(captured.map(e => e.ovrId));
-  const sessions = stateManager.getPtySessionsToResume().filter(({ sessionId }) =>
+  // The shutdown capture proves PTY ownership even when an older spawn was
+  // mistakenly persisted as plain before its name/PID linkage completed.
+  const sessions = stateManager.getPtySessionsToResume(new Set([...capturedOvrs, ...capturedSids])).filter(({ sessionId }) =>
     capturedSids.has(sessionId) || capturedOvrs.has(sessionStore.resolveOverlordId(sessionId) ?? ''));
   if (sessions.length === 0) {
     console.log('[auto-resume] no live-at-shutdown sessions to resume');

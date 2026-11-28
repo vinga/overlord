@@ -140,8 +140,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       {view === 'context' && <>
       <section ref={setTicketSection} className={styles.card} aria-label="Ticket">
         <JiraHoverCard container={ticketSection} baseUrl={jiraBaseUrl} />
-        {/* No "+" here: a detected ticket pins from its own pin icon. */}
-        <h3>Ticket</h3>
+        <h3 className={styles.sectionHead}>Ticket<span className={styles.headAdder}><PinAdder overlordId={id} kind="ticket" jiraBaseUrl={jiraBaseUrl} /></span></h3>
         {orderedKeys.map((k, i) => {
           const pin = sessionTicketPin(k);
           return (
@@ -164,7 +163,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       </section>
       <section ref={setPrSection} className={styles.card} aria-label="Pull requests">
         <PrHoverCard container={prSection} />
-        <h3>PR</h3>
+        <h3 className={styles.sectionHead}>PR<span className={styles.headAdder}><PinAdder overlordId={id} kind="pr" /></span></h3>
         <PrChips refs={prs} card sessionId={session.sessionId} hoverCard pinned={prPinned} pinTo={id} />
         {pinsOfKind('pr')}
         {/* The room's branch PR, drawn as the same card as PrChips. */}

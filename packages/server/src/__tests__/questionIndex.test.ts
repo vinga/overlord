@@ -93,6 +93,19 @@ describe('extractQuestions', () => {
 });
 
 describe('parseEntry', () => {
+  it('reads Codex messages, joining text blocks while ignoring tool events and instruction roles', () => {
+    const line = (role: string, content: unknown, phase?: string) => JSON.stringify({
+      type: 'response_item', timestamp: 't1', payload: { type: 'message', role, content, phase },
+    });
+    expect(parseEntry(line('user', [{ type: 'input_text', text: 'Move the diagrams' }, { type: 'input_text', text: 'to an ignored folder?' }])))
+      .toEqual({ role: 'user', text: 'Move the diagrams\nto an ignored folder?', timestamp: 't1' });
+    expect(parseEntry(line('assistant', [{ type: 'output_text', text: 'Moved and ignored.' }], 'final_answer')))
+      .toEqual({ role: 'assistant', text: 'Moved and ignored.', timestamp: 't1' });
+    expect(parseEntry(line('developer', [{ type: 'input_text', text: 'Internal instructions?' }]))).toBeNull();
+    expect(parseEntry(line('assistant', [{ type: 'output_text', text: 'Private reasoning' }], 'analysis'))).toBeNull();
+    expect(parseEntry(JSON.stringify({ type: 'event_msg', timestamp: 't1', payload: { type: 'user_message', message: 'Duplicate question?' } }))).toBeNull();
+    expect(parseEntry(JSON.stringify({ type: 'response_item', timestamp: 't1', payload: { type: 'function_call_output', output: 'Tool output?' } }))).toBeNull();
+  });
   it('reads user, assistant and queued human prompts; drops meta and tool results', () => {
     expect(parseEntry(JSON.stringify({ type: 'user', timestamp: 't', message: { content: 'hi?' } }))).toEqual({ role: 'user', text: 'hi?', timestamp: 't' });
     expect(parseEntry(JSON.stringify({ type: 'user', isMeta: true, timestamp: 't', message: { content: 'skill?' } }))).toBeNull();
@@ -141,6 +154,31 @@ describe('question stars', () => {
 });
 
 describe('sessionQuestions', () => {
+  it('indexes older Codex questions and retrieves the final answer through the same API as Claude', () => {
+    const file = path.join(HOME, 'codex.jsonl');
+    const message = (role: string, text: string, timestamp: string, phase?: string) => ({
+      type: 'response_item', timestamp,
+      payload: { type: 'message', role, phase, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] },
+    });
+    const question = 'a mozesz to docs/diagrams gdzies przeniesc zeby bylo ignorowane przez gitignora?';
+    fs.writeFileSync(file, [
+      { type: 'session_meta', payload: { id: 'codex-native', cwd: '/workspace' } },
+      message('user', '# AGENTS.md instructions\nShould this be indexed?', 't0'),
+      message('user', question, 't1'),
+      message('assistant', 'Checking the folder.', 't2', 'commentary'),
+      message('assistant', 'Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.', 't3', 'final_answer'),
+    ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
+    const deps = {
+      stateManager: { getSession: () => ({ sessionId: 'codex-test', overlordId: 'ovr-codex' }), getActiveClaudeByOvr: () => undefined } as never,
+      transcriptPathFor: () => file,
+    };
+    expect(sessionQuestions(deps, 'codex-test').questions).toEqual([
+      { id: 't1', question, isQuestion: true, answerAt: 't3', answer: 'Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.' },
+    ]);
+    expect(answerText(deps, 'codex-test', 't3')).toBe('Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.');
+    fs.appendFileSync(file, JSON.stringify(message('user', 'And the existing session?', 't4')) + '\n');
+    expect(sessionQuestions(deps, 'codex-test').questions.map(q => q.id)).toEqual(['t1', 't4']);
+  });
   it('merges transcript questions with stars; unknown session → empty', () => {
     const f = path.join(HOME, 's.jsonl');
     fs.writeFileSync(f, [

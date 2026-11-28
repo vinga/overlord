@@ -260,9 +260,17 @@ export function registerSessionEventHandlers(sessionWatcher: SessionSource, ctx:
           applyPendingCloneInfo(entry.ptySessionId, raw.sessionId);
           log('clear:detected', 'Compaction detected in PTY (PID path, added)', { sessionId: raw.sessionId, sessionName: raw.proposedName ?? raw.sessionId.slice(0, 8), extra: `ovrId=${inheritedOvrId} ${existingSession.sessionId.slice(0, 8)}→${raw.sessionId.slice(0, 8)}` });
         } else {
-          // Same session re-appearing (shouldn't normally happen) — just consume the entry
+          // Fresh spawns pre-register their ovr↔PTY maps. The first watcher
+          // event can therefore already resolve to this same session, before
+          // Claude has written its name marker. It still needs to be persisted
+          // as embedded or it disappears from the next auto-resume queue.
           ctx.linkageTracker.consumePid(raw.pid);
           linkedToPty = true;
+          ctx.stateManager.setSessionType(raw.sessionId, 'embedded');
+          const ptyPid = ctx.ptyManager.getPid(entry.ptySessionId);
+          if (ptyPid) ctx.stateManager.setPid(raw.sessionId, ptyPid);
+          broadcastPtyLinked(entry.ptySessionId, raw.sessionId, existingOvrId, entry.ws ?? null);
+          applyPendingCloneInfo(entry.ptySessionId, raw.sessionId);
         }
       } else {
         // Normal new spawn — link PTY to this session's ovrId

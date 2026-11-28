@@ -75,7 +75,7 @@ interface OfficeProps {
   contextPanel?: React.ReactNode;
 }
 
-function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSession?: (kind?: 'session' | 'note' | 'raw') => void; onLogs?: () => void; onSettings?: () => void; onStats?: () => void }) {
+export function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSession?: (kind?: 'session' | 'note' | 'raw') => void; onLogs?: () => void; onSettings?: () => void; onStats?: () => void }) {
   const [open, setOpen] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -91,11 +91,17 @@ function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSessio
       setOpen(false);
     }
     function onResize() { setOpen(false); }
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') { setOpen(false); btnRef.current?.focus(); } }
+    function onScroll(e: Event) { if (!(e.target instanceof Node) || !menuRef.current?.contains(e.target)) setOpen(false); }
     document.addEventListener('mousedown', handler);
     window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', handler);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
 
@@ -104,7 +110,7 @@ function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSessio
   useLayoutEffect(() => {
     if (!open || !btnRef.current) { setMenuPos(null); return; }
     const r = btnRef.current.getBoundingClientRect();
-    setMenuPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    setMenuPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
   }, [open]);
 
   return (

@@ -86,6 +86,22 @@ async function makeCtx() {
 const CWD = '/tmp/fork-test-cwd';
 
 describe('relinkForkByOwnedPid — --fork-session clone split', () => {
+  it('persists an already-mapped fresh Claude PTY as embedded when its name marker is absent', async () => {
+    const { ctx, watcher, ptyManager, stateManager, linkageTracker } = await makeCtx();
+    const raw = { sessionId: 'fresh-api-session', pid: 50003, cwd: CWD, startedAt: Date.now() };
+    stateManager.addOrUpdate(raw);
+    const ovrId = stateManager.getSession(raw.sessionId)!.overlordId;
+    stateManager.setSessionType(raw.sessionId, 'plain');
+    const marker = 'pty-fresh-api';
+    ptyManager.add(marker, raw.pid);
+    ctx.ovrToPty.set(ovrId, marker);
+    ctx.ptyToOvr.set(marker, ovrId);
+    linkageTracker.trackPid(raw.pid, { ptySessionId: marker, ws: null as never });
+    watcher.emit('added', raw);
+    expect(stateManager.getSession(raw.sessionId)?.sessionType).toBe('embedded');
+    stateManager.markClosed(raw.sessionId);
+    expect(stateManager.getPtySessionsToResume().some(s => s.sessionId === raw.sessionId)).toBe(true);
+  });
   it('folds the nameless fork back into the clone lineage (no orphan, no "Session exited")', async () => {
     const { ctx, watcher, ptyManager, broadcasts, stateManager, linkageTracker } = await makeCtx();
     const PID = 50001;
