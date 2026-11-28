@@ -25,68 +25,27 @@ Treat `server:200` as the single source of truth. Bridge `ENOENT` spam in the lo
 
 ## macOS
 
-The entire kill+start sequence runs in a **fully detached script** launched via
-`python3 subprocess.Popen(start_new_session=True)`. This is critical: if the caller is an
-embedded Overlord PTY session, the server's shutdown runs `killProcessTree` over the whole
-ppid tree under that PTY — a plain `nohup … &` child of the calling shell is still in that
-tree and dies before it can start anything (symptom: server never comes back, no
-`/tmp/overlord-server.log` is written). `start_new_session` + the python parent exiting
-immediately reparents the script to launchd (ppid 1), outside the kill tree. macOS has no
-`setsid` binary, hence python.
+Run the one script — do not copy it, inline it, or write a variant:
 
 ```bash
-# Write the restart script to a temp file so it runs detached from this shell.
-# This survives embedded PTY session death (server kill = session kill).
-# Repo root, resolved here and inherited by the detached script below.
-export OVERLORD_ROOT="$(git rev-parse --show-toplevel)"
-cat > /tmp/overlord-restart.sh << 'SCRIPT'
-#!/bin/bash
-cd "$OVERLORD_ROOT" || exit 1
-
-# Graceful shutdown: SIGTERM first, escalate to SIGKILL after 2s.
-srv_pids=$(lsof -ti:3173 2>/dev/null); cli_pids=$(lsof -ti:5173 2>/dev/null)
-[ -n "$srv_pids" ] && kill $srv_pids 2>/dev/null
-[ -n "$cli_pids" ] && kill $cli_pids 2>/dev/null
-sleep 2
-srv_pids=$(lsof -ti:3173 2>/dev/null); cli_pids=$(lsof -ti:5173 2>/dev/null)
-[ -n "$srv_pids" ] && kill -9 $srv_pids 2>/dev/null
-[ -n "$cli_pids" ] && kill -9 $cli_pids 2>/dev/null
-
-# Start server + client
-nohup npm run dev --workspace=packages/server > /tmp/overlord-server.log 2>&1 &
-nohup npm run dev --workspace=packages/client > /tmp/overlord-client.log 2>&1 &
-
-# Write result for the caller to read
-code=000
-for i in $(seq 1 150); do
-  code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 1 http://localhost:3173/api/info 2>/dev/null)
-  [ "$code" = "200" ] && break
-  sleep 0.1
-done
-client=$(lsof -nP -iTCP:5173 -sTCP:LISTEN 2>/dev/null | tail -n +2 | wc -l | tr -d ' ')
-echo "server:$code  client:$client" > /tmp/overlord-restart-result.txt
-SCRIPT
-chmod +x /tmp/overlord-restart.sh
-
-# Launch detached in a NEW SESSION — reparents to launchd, so the server's
-# process-tree kill of this PTY cannot reach it. Verify: ps -o ppid= on the
-# printed pid must be 1 before the kill runs.
-python3 - <<'PY'
-import subprocess
-p = subprocess.Popen(['/tmp/overlord-restart.sh'], start_new_session=True,
-    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-print('restart script pid', p.pid)
-PY
-
-# Poll for the result file (written by the detached script)
-rm -f /tmp/overlord-restart-result.txt
-for i in $(seq 1 200); do
-  [ -f /tmp/overlord-restart-result.txt ] && break
-  sleep 0.1
-done
-cat /tmp/overlord-restart-result.txt 2>/dev/null || echo "server:pending (check /tmp/overlord-server.log)"
-echo "Logs: /tmp/overlord-server.log and /tmp/overlord-client.log"
+bin/ovr-restart            # server only (3173); Vite keeps running
+bin/ovr-restart --client   # also the client (vite.config / VITE_* changes)
 ```
+
+It prints `server:200` when the new server answers.
+
+- **It survives the server's death.** Stopping the server kills every embedded PTY and its whole
+  process tree, so the script hands the work to a copy of itself in a new session (reparented to
+  launchd). If you are an embedded session, your shell dies mid-wait: expected. The restart still
+  finishes and writes `/tmp/overlord-restart-result.txt`. You are auto-resumed; read that file then.
+- **It refuses a second restart** (exit 3) while one is running or within 90 s of the last one.
+  Sessions come back two at a time, and another stop mid-way interrupts that. Wait and retry;
+  `--force` is for the user, not for agents.
+- **Batch your server changes** and restart once. Every restart closes and resumes every session.
+- **Need something after the restart** (a measurement, a check)? Run it as a separate step once
+  `server:200` is in the result file — do not fold it into a private restart script.
+- Logs are appended: `/tmp/overlord-server.log`, `/tmp/overlord-client.log`, each restart starting
+  at a `==== restart <date> ====` line.
 
 ## Windows
 

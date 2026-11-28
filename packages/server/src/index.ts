@@ -19,7 +19,7 @@ import { normalizePipeName, derivePipeNameFromMarker, resolvePipeName, computeIs
 import { startPermissionChecker } from './session/permissionChecker.js';
 import { detectModeFromText } from './session/modeDetect.js';
 import { findTranscriptPath } from './session/transcriptReader.js';
-import { autoResumePtySessions as autoResumePtySessionsImpl } from './session/autoResumeBootstrap.js';
+import { autoResumePtySessions as autoResumePtySessionsImpl, pendingResumeEntries } from './session/autoResumeBootstrap.js';
 import { PtyLinkageTracker } from './session/ptyLinkageTracker.js';
 import { initLogger, log, getBuffer } from './logger.js';
 import { AiClassifier } from './ai/aiClassifier.js';
@@ -27,7 +27,7 @@ import { IntentSummarizer } from './ai/intentSummary.js';
 import { killClaudeWorker } from './ai/claudeQuery.js';
 import { sessionStore } from './session/sessionStore.js';
 import { globalSettingsStore } from './session/globalSettingsStore.js';
-import { writeLiveAtShutdown, consumeLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
+import { writeLiveAtShutdown, mergeForShutdown, consumeLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
 import { reapPreviousInstance } from './session/bootReaper.js';
 import { clearJiraTitleCache } from './session/jiraTitleCache.js';
 import { artifactStore } from './artifacts/artifactStore.js';
@@ -1022,8 +1022,13 @@ async function shutdown(signal: string) {
   //    end mid-shutdown, and a lost capture means nothing auto-resumes.
   try {
     const live: LiveAtShutdownEntry[] = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
-    writeLiveAtShutdown(live);
-    console.log(`[shutdown] captured ${live.length} live PTY session(s) for auto-resume`);
+    // Plus the sessions the previous capture listed that auto-resume has not
+    // brought back yet — a restart mid-resume must not drop them. Only with
+    // auto-resume on: off, a capture stays good for exactly one boot.
+    const autoResumeOn = globalSettingsStore.get().autoResumeOnRestart || process.env.OVERLORD_AUTO_RESUME === '1';
+    const merged = mergeForShutdown(live, autoResumeOn ? pendingResumeEntries(liveAtShutdown) : []);
+    writeLiveAtShutdown(merged);
+    console.log(`[shutdown] captured ${live.length} live + ${merged.length - live.length} pending PTY session(s) for auto-resume`);
     // The clean capture supersedes the heartbeat mirror.
     clearLivePtyHeartbeat();
   } catch { /* ignore */ }

@@ -58,7 +58,42 @@ describe('liveAtShutdownStore', () => {
       { ovrId: 'ovr-b', sessionId: 'sid-b' },
     ];
     writeLiveAtShutdown(entries);
-    expect(consumeLiveAtShutdown()).toEqual(entries);
+    const read = consumeLiveAtShutdown();
+    expect(read).toMatchObject(entries);
+    // Every entry read back carries a timestamp — the capture's own by default.
+    expect(read!.every(e => !Number.isNaN(Date.parse(e.capturedAt!)))).toBe(true);
+  });
+
+  it('mergeForShutdown: live first, pending appended, deduped by ovrId', async () => {
+    const { mergeForShutdown } = await loadStore();
+    const merged = mergeForShutdown(
+      [{ ovrId: 'ovr-a', sessionId: 'sid-a2', capturedAt: 'ignored' }],
+      [
+        { ovrId: 'ovr-a', sessionId: 'sid-a', capturedAt: '2026-01-01T00:00:00.000Z' },
+        { ovrId: 'ovr-b', sessionId: 'sid-b', capturedAt: '2026-01-01T00:00:00.000Z' },
+        { ovrId: 'ovr-c', sessionId: 'sid-c' },
+      ],
+      '2026-02-02T00:00:00.000Z',
+    );
+    expect(merged).toEqual([
+      { ovrId: 'ovr-a', sessionId: 'sid-a2' },
+      { ovrId: 'ovr-b', sessionId: 'sid-b', capturedAt: '2026-01-01T00:00:00.000Z' },
+      { ovrId: 'ovr-c', sessionId: 'sid-c', capturedAt: '2026-02-02T00:00:00.000Z' },
+    ]);
+  });
+
+  it('a carried entry keeps its timestamp across boots and expires after 24h', async () => {
+    const { writeLiveAtShutdown, consumeLiveAtShutdown } = await loadStore();
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const recent = hoursAgo(1);
+    writeLiveAtShutdown([
+      { ovrId: 'ovr-live', sessionId: 'sid-live' },
+      { ovrId: 'ovr-recent', sessionId: 'sid-recent', capturedAt: recent },
+      { ovrId: 'ovr-stale', sessionId: 'sid-stale', capturedAt: hoursAgo(25) },
+    ]);
+    const read = consumeLiveAtShutdown()!;
+    expect(read.map(e => e.ovrId)).toEqual(['ovr-live', 'ovr-recent']);
+    expect(read[1].capturedAt).toBe(recent);
   });
 
   it('consumes once — a second read returns null', async () => {
@@ -91,7 +126,7 @@ describe('liveAtShutdownStore', () => {
     fs.writeFileSync(file, JSON.stringify({
       entries: [{ ovrId: 'ovr-a', sessionId: 'sid-a' }, { ovrId: 'ovr-b' }, null, 'nope'],
     }));
-    expect(consumeLiveAtShutdown()).toEqual([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
+    expect(consumeLiveAtShutdown()).toMatchObject([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
 
     fs.writeFileSync(file, '{ not json');
     expect(consumeLiveAtShutdown()).toBeNull();

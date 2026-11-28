@@ -18,6 +18,13 @@ Session: `$OVERLORD_PTY_ID`, else the nearest ancestor pid `GET /api/resolve` kn
 `2` server unreachable or session unknown. Backed by `GET|POST /api/pins`, `DELETE /api/pins/:id`.
 `install-agent-defaults --apply` links it to `~/.local/bin/ovr`.
 
+## ovr-restart
+
+`ovr-restart [--client] [--force]` restarts the dev server (and, with `--client`, Vite). It detaches
+into its own session first, so it finishes even when the caller is an Overlord-embedded session
+that dies with the server. Refuses within 90 s of the previous restart unless `--force`. Result:
+`/tmp/overlord-restart-result.txt`; logs are appended to `/tmp/overlord-server.log`.
+
 ## ovr-watch
 
 Polling wrapper for long waits (deploys, CI). It runs a check command every N

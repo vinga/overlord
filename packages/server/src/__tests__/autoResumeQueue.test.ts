@@ -13,10 +13,39 @@ vi.mock('../session/transcriptReader.js', () => ({
   resolveResumableSessionId: (sid: string) => (transcripts.has(sid) ? { sessionId: sid, transcriptPath: transcripts.get(sid)! } : null),
 }));
 
-import { runResumeQueue, waitForQuiet, orderByRecency } from '../session/autoResumeBootstrap.js';
+import { runResumeQueue, waitForQuiet, orderByRecency, pendingResumeEntries, setResumeProgressForTest, RESUME_LINK_GRACE_MS } from '../session/autoResumeBootstrap.js';
 import type { AutoResumeDeps } from '../session/autoResumeBootstrap.js';
 
-afterEach(() => { vi.useRealTimers(); transcripts.clear(); });
+afterEach(() => { vi.useRealTimers(); transcripts.clear(); setResumeProgressForTest(null); });
+
+describe('pendingResumeEntries', () => {
+  const captured = ['a', 'b', 'c', 'd'].map(k => ({ ovrId: `ovr-${k}`, sessionId: `sid-${k}` }));
+
+  it('is empty without a capture', () => {
+    expect(pendingResumeEntries(null)).toEqual([]);
+  });
+
+  it('is the whole capture before auto-resume starts (no client connected yet)', () => {
+    expect(pendingResumeEntries(captured)).toEqual(captured);
+  });
+
+  it('mid-queue: still-queued and just-spawned sessions only', () => {
+    const now = 1_000_000;
+    setResumeProgressForTest(new Map<string, 'queued' | number>([
+      ['ovr-a', now - RESUME_LINK_GRACE_MS - 1], // spawned long ago — live set covers it
+      ['ovr-b', now - 1_000],                    // just spawned, maybe not linked yet
+      ['ovr-c', 'queued'],
+      // ovr-d absent: failed, skipped or never resumable
+    ]));
+    expect(pendingResumeEntries(captured, now).map(e => e.ovrId)).toEqual(['ovr-b', 'ovr-c']);
+  });
+
+  it('is empty once the queue has drained and the grace window passed', () => {
+    const now = 1_000_000;
+    setResumeProgressForTest(new Map<string, 'queued' | number>([['ovr-a', now - RESUME_LINK_GRACE_MS - 1]]));
+    expect(pendingResumeEntries(captured, now)).toEqual([]);
+  });
+});
 
 describe('orderByRecency', () => {
   it('puts the newest transcript first and sessions without one last', () => {

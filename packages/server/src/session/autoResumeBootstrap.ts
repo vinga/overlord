@@ -69,20 +69,66 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
   console.log(`[auto-resume] resuming ${sessions.length} of ${captured.length} live-at-shutdown session(s), ${RESUME_CONCURRENCY} at a time, most recent first`);
   const started = Date.now();
   const ordered = orderByRecency(sessions, deps);
+  const ovrOf = (item: ResumeItem): string => sessionStore.resolveOverlordId(item.sessionId) ?? item.sessionId;
+  resumeProgress = new Map(ordered.map(item => [ovrOf(item), 'queued' as const]));
   let n = 0;
   await runResumeQueue(ordered, {
     concurrency: RESUME_CONCURRENCY,
     // The user may have resumed it by hand while it waited in the queue.
-    alreadyLive: (item) => hasLivePty(item.sessionId, deps),
+    alreadyLive: (item) => {
+      const live = hasLivePty(item.sessionId, deps);
+      if (live) resumeProgress?.delete(ovrOf(item));
+      return live;
+    },
     resume: async (item) => {
       await new Promise<void>(resolve => setImmediate(resolve));
       n++;
       console.log(`[auto-resume] ${n}/${ordered.length} resuming ${item.sessionId.slice(0, 8)}`);
-      return resumeOne(item, deps);
+      const ptyId = await resumeOne(item, deps);
+      // Failed or skipped: not carried to the next boot, or it would be
+      // retried on every restart.
+      if (ptyId) resumeProgress?.set(ovrOf(item), Date.now());
+      else resumeProgress?.delete(ovrOf(item));
+      return ptyId;
     },
     settle: (ptyId) => waitForQuiet(ptyId, deps.ptyManager, RESUME_QUIET_MS, RESUME_CAP_MS),
   });
   console.log(`[auto-resume] done: ${ordered.length} session(s) in ${Math.round((Date.now() - started) / 1000)}s`);
+}
+
+/** A spawned `claude --resume` links to its ovrId only once the child reports
+ *  in; until then it is missing from the live PTY set. Within this window a
+ *  spawned session still counts as pending. */
+export const RESUME_LINK_GRACE_MS = 20_000;
+
+/** Per-ovrId progress of the running/finished queue: `'queued'` = not started,
+ *  a number = spawn time. Absent = settled (already live, failed, skipped) or
+ *  never resumable. `null` until auto-resume starts. */
+let resumeProgress: Map<string, 'queued' | number> | null = null;
+
+/** Test hook. */
+export function setResumeProgressForTest(progress: Map<string, 'queued' | number> | null): void {
+  resumeProgress = progress;
+}
+
+/**
+ * Captured sessions auto-resume has not brought back yet — what `shutdown()`
+ * must carry into the next capture besides the live PTY set:
+ *  - auto-resume never started (no client connected yet): the whole capture;
+ *  - started: sessions still queued, plus ones spawned under
+ *    `RESUME_LINK_GRACE_MS` ago (possibly not linked, so not yet "live").
+ */
+export function pendingResumeEntries(
+  captured: LiveAtShutdownEntry[] | null,
+  now: number = Date.now(),
+): LiveAtShutdownEntry[] {
+  if (!captured) return [];
+  if (!resumeProgress) return captured;
+  const progress = resumeProgress;
+  return captured.filter(e => {
+    const state = progress.get(e.ovrId);
+    return state === 'queued' || (typeof state === 'number' && now - state < RESUME_LINK_GRACE_MS);
+  });
 }
 
 /** Newest transcript first (transcript mtime — the freshness source, not
