@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { OfficeSnapshot, TerminalMessage } from '../types';
 import { shareSnapshot } from '../lib/shareSnapshot';
-import { settleStates, WAITING_HOLD_MS, WAITING_HOLD_LITE_MS } from '../lib/settleStates';
+import { settleStates } from '../lib/settleStates';
 import { wsUrl } from '../lib/wsUrl';
 
 interface UseOfficeDataOptions {
@@ -49,13 +49,12 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
   // when each session was last active, and a timer to re-apply when a hold ends.
   const rawRef = useRef<OfficeSnapshot | null>(null);
   const lastActiveRef = useRef(new Map<string, { at: number; state: 'working' | 'thinking' }>());
-  const liteRef = useRef(options?.lite === true);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applySnapshot = useCallback(() => {
     const raw = rawRef.current;
     if (!raw) return;
     if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
-    const { snapshot: settled, recheckAt } = settleStates(raw, lastActiveRef.current, Date.now(), liteRef.current ? WAITING_HOLD_LITE_MS : WAITING_HOLD_MS);
+    const { snapshot: settled, recheckAt } = settleStates(raw, lastActiveRef.current, Date.now());
     setSnapshot(prev => shareSnapshot(prev, settled));
     if (recheckAt !== undefined) {
       settleTimer.current = setTimeout(applySnapshot, Math.max(0, recheckAt - Date.now()) + 20);

@@ -11,8 +11,6 @@ import styles from './mobile.module.css';
 const NO_ROOMS: Room[] = [];
 const NO_ORDER: string[] = [];
 const NO_SESSION_ORDER: Record<string, string[]> = {};
-/** Feed items per request. A phone pays for every byte and every DOM node. */
-const FEED_PAGE = 60;
 
 function sessionIdFromHash(): string | null {
   const m = window.location.hash.match(/^#session\/([^/]+)/);
@@ -28,12 +26,8 @@ export default function MobileApp() {
   const [selectedId, setSelectedId] = useState<string | null>(sessionIdFromHash);
   const [query, setQuery] = useState('');
 
-  // How much of the open conversation the server sends; "Show earlier" raises it.
-  const [feedLimit, setFeedLimit] = useState(FEED_PAGE);
-  useEffect(() => { setFeedLimit(FEED_PAGE); }, [selectedId]);
-  const showEarlier = useCallback(() => setFeedLimit(n => n + FEED_PAGE), []);
 
-  const { snapshot, connected, connecting, sendMessage } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true, feedLimit });
+  const { snapshot, connected, connecting, sendMessage } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true });
 
   const rooms = snapshot?.rooms ?? NO_ROOMS;
   // Order comes straight from the snapshot. The lite snapshot carries only the
@@ -93,7 +87,6 @@ export default function MobileApp() {
           connected={connected}
           sendMessage={sendMessage}
           onBack={closeSession}
-          onShowEarlier={showEarlier}
         />
       ) : (
         <SessionList

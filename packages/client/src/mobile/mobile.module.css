@@ -209,13 +209,23 @@
 }
 
 .sectionStarred {
-  padding: 0.3rem 0.6rem 0.6rem;
+  padding: 0.1rem 0.6rem 0.3rem;
   border: 2px solid var(--m-accent);
   border-radius: 0.9rem;
 }
 
 .starredHeader {
-  padding: 0.5rem 0.2rem;
+  width: 100%;
+  min-height: var(--m-tap);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.2rem;
+  text-align: left;
+}
+
+.starredTitle {
+  flex: 1;
   font-size: 0.94rem;
   font-weight: 600;
   color: var(--m-accent);
@@ -519,20 +529,19 @@
 
 /* ── Steps (collapsed tool calls) ────────────────────── */
 .steps {
-  margin-top: 0.7rem;
+  margin-top: 0.35rem;
 }
 
+/* A quiet text row, not a button box: there is one after almost every reply. */
 .stepsToggle {
-  min-height: var(--m-tap);
+  min-height: 2rem;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0 0.8rem;
-  font-size: 0.89rem;
-  font-weight: 600;
+  gap: 0.4rem;
+  padding: 0 0.2rem;
+  font-size: 0.83rem;
+  font-weight: 500;
   color: var(--m-text-2) !important;
-  border: 1px solid var(--m-border) !important;
-  border-radius: 0.6rem;
 }
 
 .stepsFailed {

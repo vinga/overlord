@@ -45,6 +45,17 @@ function scheduleResult(id: string, tsMs: number, isError = false): string {
   });
 }
 
+
+/** The reply that closes a turn. A real transcript always has one after the
+ *  last tool result; without it the turn reads as still running. */
+function endTurn(tsMs: number): string {
+  return JSON.stringify({
+    type: 'assistant',
+    timestamp: new Date(tsMs).toISOString(),
+    message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done for now.' }] },
+  });
+}
+
 describe('scheduledWakeupAt detection', () => {
   let tmpDir: string;
   let fp: string;
@@ -73,6 +84,7 @@ describe('scheduledWakeupAt detection', () => {
       userMsg('please babysit the PR', BASE - 120_000),
       scheduleCall('tu-1', callTs, { delaySeconds: 600, prompt: '/loop x', reason: 'waiting for CI' }),
       scheduleResult('tu-1', callTs + 1000),
+      endTurn(callTs + 2000),
     ]);
     const r = readTranscriptState(fp);
     expect(r.state).toBe('waiting');

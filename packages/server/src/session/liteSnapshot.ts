@@ -36,16 +36,21 @@ const cut = (text: string | undefined, max: number): string => {
 };
 
 function liteItem(item: ActivityItem): Record<string, unknown> {
-  const isMessage = item.kind === 'message' || item.kind === 'speech';
+  // Visible thinking is the agent's narration between tool calls — read as
+  // text on every client, so it keeps its length like a message.
+  const isProse = item.kind === 'message' || item.kind === 'speech' || (item.kind === 'thinking' && item.visible === true);
   const out: Record<string, unknown> = {
     kind: item.kind,
-    content: cut(item.content, isMessage ? MESSAGE_MAX : STEP_MAX),
+    content: cut(item.content, isProse ? MESSAGE_MAX : STEP_MAX),
   };
+  if (item.visible) out.visible = true;
   if (item.role) out.role = item.role;
   if (item.toolName) out.toolName = item.toolName;
   if (item.isError) out.isError = true;
   if (item.isRedacted) out.isRedacted = true;
-  if (isMessage && item.timestamp) out.timestamp = item.timestamp;
+  // On every item: the client keeps rows that slide out of this tail, and
+  // matches them by timestamp.
+  if (item.timestamp) out.timestamp = item.timestamp;
   return out;
 }
 

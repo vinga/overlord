@@ -39,13 +39,18 @@ function oneLine(text: string): string {
   return flat.length > STEP_TEXT_MAX ? `${flat.slice(0, STEP_TEXT_MAX - 1)}…` : flat;
 }
 
+/** Identity of a feed item that survives the feed growing at either end —
+ *  not its index, which shifts whenever an older item is loaded in front. */
+function identity(item: ActivityItem): string {
+  return `${item.timestamp ?? ''}|${item.kind}|${item.role ?? ''}|${item.toolName ?? ''}`;
+}
+
 /**
  * The activity feed as a phone reads it: what the user said, what the agent
- * answered, and — collapsed into one row per stretch — the tool calls, thinking
- * and harness chatter in between. `offset` is the index of `items[0]` in the
- * full feed, so keys stay stable when older items are revealed.
+ * answered or narrated, and — collapsed into one row per stretch — the tool
+ * calls, hidden thinking and harness chatter in between.
  */
-export function buildFeed(items: ActivityItem[], offset = 0): FeedBlock[] {
+export function buildFeed(items: ActivityItem[]): FeedBlock[] {
   const blocks: FeedBlock[] = [];
   let steps: FeedStep[] | null = null;
   let stepsKey = '';
@@ -59,8 +64,13 @@ export function buildFeed(items: ActivityItem[], offset = 0): FeedBlock[] {
     steps.push(step);
   };
 
-  items.forEach((item, i) => {
-    const key = `i${offset + i}`;
+  const seen = new Map<string, number>();
+  items.forEach((item) => {
+    // Parallel tool calls share a timestamp; number the repeats.
+    const id = identity(item);
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    const key = n === 0 ? id : `${id}#${n}`;
     if (item.kind === 'message' && item.role === 'user') {
       if (!item.content.trim()) return;
       if (isSyntheticUser(item.content)) {
@@ -90,6 +100,12 @@ export function buildFeed(items: ActivityItem[], offset = 0): FeedBlock[] {
     if (item.kind === 'thinking') {
       // Redacted or empty thinking carries nothing readable.
       if (item.isRedacted || !item.content.trim()) return;
+      // Narration between tool calls is said to the user: show it as text.
+      if (item.visible) {
+        flush();
+        blocks.push({ kind: 'assistant', key, text: item.content, timestamp: item.timestamp });
+        return;
+      }
       addStep(key, { tool: 'Thinking', text: oneLine(item.content), isError: false });
       return;
     }

@@ -50,6 +50,16 @@ function launchResult(id: string, tsMs: number, taskId: string, opts: { isError?
   });
 }
 
+/** The reply that closes a turn. A real transcript always has one after the
+ *  last tool result; without it the turn reads as still running. */
+function endTurn(tsMs: number): string {
+  return JSON.stringify({
+    type: 'assistant',
+    timestamp: new Date(tsMs).toISOString(),
+    message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done for now.' }] },
+  });
+}
+
 function notificationXml(toolUseId: string, taskId: string, status: string): string {
   return [
     '<task-notification>',
@@ -144,6 +154,7 @@ describe('backgroundTasks detection', () => {
       userMsg('watch the deploy', BASE - 120_000),
       bashCall('tu-1', callTs, { description: 'Run dev-deploy watcher' }),
       launchResult('tu-1', callTs + 500, 'bw5hy60h4'),
+      endTurn(callTs + 1000),
     ]);
     const r = readTranscriptState(fp);
     expect(r.state).toBe('waiting');

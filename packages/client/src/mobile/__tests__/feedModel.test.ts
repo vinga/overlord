@@ -51,9 +51,24 @@ describe('buildFeed', () => {
     expect(text.length).toBeLessThanOrEqual(160);
   });
 
-  it('keys blocks by position in the full feed', () => {
-    const [block] = buildFeed([assistant('x')], 40);
-    expect(block.key).toBe('i40');
+  it('keeps a block key when older items are loaded in front', () => {
+    const late: ActivityItem = { ...assistant('x'), timestamp: '2026-11-28T10:00:05Z' };
+    const early: ActivityItem = { ...assistant('y'), timestamp: '2026-11-28T10:00:01Z' };
+    const [alone] = buildFeed([late]);
+    const withOlder = buildFeed([early, late]);
+    expect(withOlder[1].key).toBe(alone.key);
+    expect(withOlder[0].key).not.toBe(alone.key);
+  });
+
+  it('gives parallel tool calls with one timestamp distinct keys', () => {
+    const t = '2026-11-28T10:00:00Z';
+    const blocks = buildFeed([{ ...assistant('a'), timestamp: t }, { ...assistant('b'), timestamp: t }]);
+    expect(new Set(blocks.map(b => b.key)).size).toBe(2);
+  });
+
+  it('shows visible narration as text, not as a step', () => {
+    const blocks = buildFeed([{ kind: 'thinking', content: 'Checking the build.', visible: true }, tool('Bash', 'npm test')]);
+    expect(blocks.map(b => b.kind)).toEqual(['assistant', 'steps']);
   });
 
   it('marks compaction as a note', () => {

@@ -103,8 +103,20 @@ describe('toLiteSnapshot', () => {
     } as ActivityItem;
     const s = lite(snapshot([session({ activityFeed: [tool] })])).rooms[0].sessions[0];
     const [item] = s.activityFeed as Array<Record<string, unknown>>;
-    expect(Object.keys(item).sort()).toEqual(['content', 'kind', 'toolName']);
+    expect(Object.keys(item).sort()).toEqual(['content', 'kind', 'timestamp', 'toolName']);
     expect((item.content as string).length).toBe(200);
+  });
+
+  it('keeps visible narration whole and flagged', () => {
+    const long = 'step '.repeat(200);
+    const narration = { kind: 'thinking', content: long, visible: true, timestamp: 't' } as ActivityItem;
+    const hidden = { kind: 'thinking', content: long, timestamp: 't' } as ActivityItem;
+    const s = lite(snapshot([session({ activityFeed: [narration, hidden] })])).rooms[0].sessions[0];
+    const [a, b] = s.activityFeed as Array<{ content: string; visible?: boolean }>;
+    expect(a.content).toBe(long);
+    expect(a.visible).toBe(true);
+    expect(b.content.length).toBe(200);
+    expect(b.visible).toBeUndefined();
   });
 
   it('keeps message text readable in full', () => {

@@ -3,6 +3,8 @@ import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { putStar } from '../lib/sessionStar';
+import { useRetainedFeed } from '../hooks/useRetainedFeed';
+import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
 import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
 import { StatusBadge } from './StatusBadge';
@@ -12,6 +14,10 @@ import questionStyles from './question.module.css';
 
 /** Distance from the bottom, in px, that still counts as "reading the end". */
 const STICK_THRESHOLD = 120;
+/** Feed items rendered at once; a phone pays for every DOM node. */
+const RENDER_WINDOW = 80;
+/** Items fetched per "Show earlier" once the local ones run out. */
+const OLDER_PAGE = 20;
 /** How long the jump-to-latest button stays after scrolling stops. */
 const JUMP_VISIBLE_MS = 2500;
 /** A sent message not echoed by the feed within this time is dropped. */
@@ -113,21 +119,26 @@ function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
   );
 }
 
-export function Conversation({ row, loading, connected, sendMessage, onBack, onShowEarlier }: {
+export function Conversation({ row, loading, connected, sendMessage, onBack }: {
   row: MobileSessionRow | null;
   loading: boolean;
   connected: boolean;
   sendMessage: (msg: object) => boolean;
   onBack: () => void;
-  /** Ask the server for an older stretch of the feed. */
-  onShowEarlier: () => void;
 }) {
   const session = row?.session;
   const routeId = row?.id ?? '';
   const feed = session?.activityFeed;
-  // The server sends only the tail of the feed; this is where that tail starts.
-  const offset = session?.feedOffset ?? 0;
 
+  // The snapshot carries only the last ~10 items. `retained` keeps what slides
+  // out of that tail while the conversation is open; `older` is what was
+  // fetched from before it. Without them a long turn loses its earlier
+  // messages as new tool calls arrive.
+  const retained = useRetainedFeed(session?.sessionId, feed);
+  const [older, setOlder] = useState<ActivityItem[]>([]);
+  const [olderDone, setOlderDone] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [shown, setShown] = useState(RENDER_WINDOW);
   const [pending, setPending] = useState<PendingSend[]>([]);
   const [atBottom, setAtBottom] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -140,13 +151,49 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onS
   // A different session: back to the newest messages, nothing carried over.
   useEffect(() => {
     setPending([]);
+    setOlder([]);
+    setOlderDone(false);
+    setShown(RENDER_WINDOW);
     stickRef.current = true;
     setAtBottom(true);
     questionStage.current = 0;
     setMenuOpen(false);
   }, [routeId]);
 
-  const blocks = useMemo(() => buildFeed(feed ?? [], offset), [feed, offset]);
+  const all = useMemo(() => [...older, ...retained, ...(feed ?? [])], [older, retained, feed]);
+  const hiddenCount = Math.max(0, all.length - shown);
+  const blocks = useMemo(() => buildFeed(hiddenCount > 0 ? all.slice(hiddenCount) : all), [all, hiddenCount]);
+
+  const sessionIdForFetch = session?.sessionId;
+  const oldestTimestamp = all.find(it => it.timestamp)?.timestamp;
+  const fetchOlder = useCallback(async (): Promise<void> => {
+    if (!sessionIdForFetch || !oldestTimestamp || olderLoading || olderDone) return;
+    setOlderLoading(true);
+    try {
+      const r = await fetch(`/api/sessions/${sessionIdForFetch}/activity-before?timestamp=${encodeURIComponent(oldestTimestamp)}&limit=${OLDER_PAGE}`);
+      const data = await r.json() as { items?: ActivityItem[]; hasMore?: boolean };
+      const items = data.items ?? [];
+      if (items.length > 0) {
+        setOlder(prev => [...items, ...prev]);
+        setShown(n => n + items.length);
+      }
+      if (items.length === 0 || data.hasMore === false) setOlderDone(true);
+    } catch {
+      // Offline: the button stays, to try again.
+    } finally {
+      setOlderLoading(false);
+    }
+  }, [sessionIdForFetch, oldestTimestamp, olderLoading, olderDone]);
+
+  // Opening a conversation with only the tail is too little to read: bring in
+  // one page of what came before, once.
+  const autoLoadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionIdForFetch || !oldestTimestamp || autoLoadedFor.current === sessionIdForFetch) return;
+    autoLoadedFor.current = sessionIdForFetch;
+    restoreRef.current = null;
+    void fetchOlder();
+  }, [sessionIdForFetch, oldestTimestamp, fetchOlder]);
 
   // A locally sent message shows at once and leaves when the feed echoes it.
   const userTexts = useMemo(() => {
@@ -205,8 +252,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onS
     const el = scrollRef.current;
     restoreRef.current = el ? el.scrollHeight - el.scrollTop : null;
     stickRef.current = false;
-    onShowEarlier();
-  }, [onShowEarlier]);
+    // Items already here but not rendered come first; then the server.
+    if (hiddenCount > 0) setShown(n => n + RENDER_WINDOW);
+    else void fetchOlder();
+  }, [hiddenCount, fetchOlder]);
 
   const send = useCallback((text: string): boolean => {
     if (!session) return false;
@@ -253,8 +302,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onS
       </header>
 
       <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
-        {offset > 0 && (
-          <button className={styles.olderBtn} onClick={showOlder}>Show earlier</button>
+        {(hiddenCount > 0 || (!olderDone && oldestTimestamp !== undefined)) && (
+          <button className={styles.olderBtn} onClick={showOlder} disabled={olderLoading}>
+            {olderLoading ? 'Loading…' : 'Show earlier'}
+          </button>
         )}
         {feed === undefined && <p className={styles.empty}>Loading conversation…</p>}
         {feed !== undefined && blocks.length === 0 && pendingBlocks.length === 0 && (

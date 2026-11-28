@@ -46,3 +46,17 @@ A clean shutdown deletes the heartbeat — record 1 wins whenever it exists. Nod
 4. **UI-injected** (`transcriptWatcher.ts`): explicit pending clear via `consumePendingClearReplacement()`
 
 **Do NOT add** new /clear detection paths. CWD matching, transcript scanning, orphan scans, bridge marker suffix — all removed (raced and caused cascading bugs). Fix existing 4 paths instead.
+
+## Working vs waiting: read from the turn
+
+A Claude session's `working` / `waiting` comes from where its transcript stands in the turn (`session/turnState.ts`), not from how long the file has been quiet.
+
+- Claude Code records the boundaries: an assistant entry has `stop_reason: "tool_use"` while the turn continues and `"end_turn"` (or another terminal reason) when it ends, followed by a `system` entry with subtype `turn_duration`.
+- `scanTurn()` finds the last entry that belongs to the conversation. Bookkeeping entries (`api-request`, `attachment`, `mode`, …), sidechain entries and `isMeta` user entries are stepped over — taking whichever entry was written last made a running turn read as idle.
+- `turnPhase()`: `ended` → `waiting` at once; `open` (a tool call is out, a tool result or the user's message is waiting for the model) → `working` with no timer; `unknown` (no `stop_reason`, local commands, compaction summaries) → the old age-based rules.
+- Unchanged: `AskUserQuestion`, the permission heuristic for a pending non-long-running tool outside bypass mode, and the screen-based permission check.
+- Dead turns: an open turn with no transcript write for `OPEN_TURN_MAX_SEC` (600 s) reads as `waiting`. And an open turn older than the process (`turnOpenSince` < `raw.startedAt`) is ignored in `addOrUpdate` — a session killed mid-turn and resumed starts idle.
+- Codex and OpenCode keep their own path.
+
+Replaying real transcripts line by line, the raw state changed 711 times under the old rule and 65 times under this one (32 turns).
+

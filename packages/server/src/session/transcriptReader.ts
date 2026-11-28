@@ -9,6 +9,7 @@ import { globalSettingsStore } from './globalSettingsStore.js';
 import { parsePrUrl, prRefKey } from '../git/prRef.js';
 import { parseGitPushOutput } from '../git/pushRef.js';
 import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
+import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
 
 const JIRA_MAX_KEYS = 5;
 
@@ -356,7 +357,10 @@ interface TranscriptCache {
   fileModifiedMs: number; // raw mtime for age calculation
   lastCheckedAt: number; // wall-clock time of last stat() call
   /** Which state-determination branch to use when re-evaluating from time alone */
-  stateHint: 'tool_use' | 'ask_user_question' | 'assistant_text' | 'tool_result' | 'user_input' | 'none' | 'codex_reasoning';
+  stateHint: 'tool_use' | 'ask_user_question' | 'assistant_text' | 'tool_result' | 'user_input' | 'none' | 'codex_reasoning'
+    /** The transcript itself says the turn is over / still running — see turnState.ts.
+     *  Neither is timed, apart from the dead-turn cap on an open one. */
+    | 'turn_ended' | 'turn_open';
   result: ReturnType<typeof readTranscriptState>;
   dirty: boolean; // set by markDirty() when chokidar fires
   // Incremental-tail state (claude path only). parsedTailLines is exactly what
@@ -685,6 +689,10 @@ export function parseMonitorNotification(xml: string, timestamp?: string): Monit
 function reEvalStateFromCache(cached: TranscriptCache): { state: WorkerState; needsPermission?: boolean } {
   const ageSec = (Date.now() - cached.fileModifiedMs) / 1000;
   const isBypass = cached.result.permissionMode === 'bypassPermissions';
+  // Turn boundaries read from the transcript are not a matter of timing. Ahead
+  // of the 2-minute rule below: a tool can run, and a model can think, longer.
+  if (cached.stateHint === 'turn_ended') return { state: 'waiting' };
+  if (cached.stateHint === 'turn_open') return { state: ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting' };
   // After 2 minutes of no file updates, assume the session/subagent is stale
   // But still check for pending tool_use → permission prompt
   if (ageSec > 120) {
@@ -1525,6 +1533,14 @@ export function readTranscriptState(filePath: string): {
       }
     }
 
+    // The state is decided by the last entry of the conversation. Claude writes
+    // bookkeeping entries (api-request, attachment, mode, …) after almost every
+    // event; taking whichever entry came last made a running turn read as idle.
+    const turnScan = scanTurn(last30);
+    const phase = turnPhase(turnScan);
+    if (turnScan.last) lastTypedEvent = turnScan.last;
+    const openState = (): WorkerState => (ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting');
+
     // Pre-pass: build tool_use_id → duration map
     const toolDurations = buildToolDurations(last30);
     // Pre-pass: build tool_use_id → result map
@@ -1923,10 +1939,16 @@ export function readTranscriptState(filePath: string): {
             const desc = toolInput ? describeInput(toolInput) : '';
             permissionPromptText = desc ? `${toolName}: ${desc}` : toolName;
           }
-          if (isMcpTool || isLongRunning) {
-            // MCP tools and known long-running tools — show working until idle, never flag as permission.
-            // Real permission prompts are detected by the screen-based permissionChecker.
-            state = ageSec < 8 ? 'working' : 'waiting';
+          if (phase === 'ended') {
+            // The turn was closed with the call still on record (interrupted).
+            stateHint = 'turn_ended';
+            state = 'waiting';
+          } else if (isMcpTool || isLongRunning || permissionMode === 'bypassPermissions') {
+            // The tool is running: no permission prompt is possible in bypass
+            // mode, and for MCP / long-running tools the screen-based
+            // permissionChecker is the detector. Working until the result lands.
+            stateHint = 'turn_open';
+            state = openState();
           } else if (ageSec < 5) {
             state = 'working';
           } else {
@@ -1938,6 +1960,13 @@ export function readTranscriptState(filePath: string): {
             }
           }
         }
+      } else if (phase === 'ended') {
+        stateHint = 'turn_ended';
+        state = 'waiting';
+      } else if (phase === 'open') {
+        // Thinking, or text ahead of a tool call: the turn goes on.
+        stateHint = 'turn_open';
+        state = openState();
       } else {
         stateHint = 'assistant_text';
         state = ageSec < 5 ? 'working' : 'waiting';
@@ -1956,6 +1985,14 @@ export function readTranscriptState(filePath: string): {
       if (isInterrupted) {
         stateHint = 'none';
         state = 'waiting';
+      } else if (phase === 'ended') {
+        stateHint = 'turn_ended';
+        state = 'waiting';
+      } else if (phase === 'open') {
+        // A tool result or the user's message: the model owes the next step,
+        // however long it thinks.
+        stateHint = 'turn_open';
+        state = openState();
       } else if (isToolResult) {
         stateHint = 'tool_result';
         state = ageSec < 8 ? 'working' : 'waiting';
@@ -1971,7 +2008,7 @@ export function readTranscriptState(filePath: string): {
     // Evidence-based 'thinking': Claude just emitted a thinking block (within 6s).
     // Without this override, assistant messages containing thinking+text get assistant_text
     // hint and would fall through to working/waiting. Only override when ageSec is fresh.
-    if ((state === 'working' || state === 'waiting') && ageSec < 6 && activityFeed[0]?.kind === 'thinking') {
+    if ((state === 'working' || state === 'waiting') && stateHint !== 'turn_ended' && ageSec < 6 && activityFeed[0]?.kind === 'thinking') {
       state = 'thinking';
     }
 
@@ -2040,6 +2077,9 @@ export function readTranscriptState(filePath: string): {
 
     const result = {
       state,
+      /** Epoch ms of the entry that left the turn open. A process started after
+       *  it did not inherit the turn — stateManager checks. */
+      turnOpenSince: stateHint === 'turn_open' ? turnOpenSince(turnScan) : undefined,
       lastActivity,
       lastMessage,
       activityFeed: activityFeed.length > 0 ? activityFeed : undefined,

@@ -1057,7 +1057,14 @@ export class StateManager {
     const transcript = transcriptPath ? readTranscriptState(transcriptPath) : undefined;
     const slug = transcriptPath ? readSlug(transcriptPath) : undefined;
 
-    const transcriptState = transcript?.state ?? existingSession?.state ?? 'waiting';
+    let transcriptState = transcript?.state ?? existingSession?.state ?? 'waiting';
+    // An open turn belongs to the process that was running it. One killed
+    // mid-turn (a restart) leaves the turn open in the transcript for good; the
+    // resumed process starts idle and must not show as working.
+    const turnOpenSince = (transcript as { turnOpenSince?: number } | undefined)?.turnOpenSince;
+    if (transcriptState === 'working' && turnOpenSince !== undefined && raw.startedAt && turnOpenSince < raw.startedAt - 5000) {
+      transcriptState = 'waiting';
+    }
     // If transcript says 'waiting' but PTY was active within the last 5s, the session is still
     // working — transcript just hasn't been updated yet (e.g. between tool calls).
     // Only apply this override when a transcript exists; new sessions with no transcript

@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import type { MobileRoomGroup, MobileSessionList, MobileSessionRow } from './groupSessions';
 import { StatusBadge } from './StatusBadge';
+import { STARRED_ROOM_ID } from '../lib/sessionStar';
 import styles from './mobile.module.css';
 
 const COLLAPSED_KEY = 'overlord:mobileCollapsedRooms';
@@ -21,16 +22,18 @@ export function previewText(message: string | undefined): string {
     .trim();
 }
 
-const Row = React.memo(function Row({ row, showRoom, onOpen }: {
+const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: {
   row: MobileSessionRow;
   showRoom: boolean;
+  /** Off inside the Starred section, where every row is starred. */
+  showStar?: boolean;
   onOpen: (row: MobileSessionRow) => void;
 }) {
   // A title proposal is a marker for the desktop, not something to read.
   const preview = previewText(row.session.lastMessage);
   return (
     <button className={styles.row} onClick={() => onOpen(row)}>
-      <span className={styles.rowName}>{row.session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
+      <span className={styles.rowName}>{showStar && row.session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
       {showRoom && <span className={styles.rowRoom}>{row.roomName}</span>}
       <StatusBadge status={row.status} />
       {preview && <span className={styles.rowPreview}>{preview}</span>}
@@ -74,6 +77,7 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen }: {
   }, []);
   const searching = query.trim() !== '';
   const empty = list.rooms.length === 0 && list.starred.length === 0;
+  const starredFolded = !searching && collapsed.has(STARRED_ROOM_ID);
 
   return (
     <>
@@ -98,8 +102,13 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen }: {
       <main className={styles.scroll}>
         {list.starred.length > 0 && (
           <section className={`${styles.section} ${styles.sectionStarred}`}>
-            <div className={styles.starredHeader}><span aria-hidden="true">★</span> Starred ({list.starred.length})</div>
-            {list.starred.map(row => <Row key={`s-${row.id}`} row={row} showRoom onOpen={onOpen} />)}
+            {/* A virtual room: folds like the real ones, and stays folded. */}
+            <button className={styles.starredHeader} aria-expanded={!starredFolded} onClick={() => toggle(STARRED_ROOM_ID)}>
+              <span className={styles.sectionChevron} aria-hidden="true">{starredFolded ? '▸' : '▾'}</span>
+              <span className={styles.starredTitle}><span aria-hidden="true">★</span> Starred</span>
+              <span className={styles.sectionCount}>{list.starred.length}</span>
+            </button>
+            {!starredFolded && list.starred.map(row => <Row key={`s-${row.id}`} row={row} showRoom showStar={false} onOpen={onOpen} />)}
           </section>
         )}
         {list.waiting.length > 0 && (

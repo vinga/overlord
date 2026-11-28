@@ -513,3 +513,7 @@
   opacity: 1;
 }
 
+.session:hover .starToggleQuiet {
+  color: #f2c94c;
+}
+

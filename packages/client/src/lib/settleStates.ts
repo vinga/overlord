@@ -1,15 +1,11 @@
 import type { OfficeSnapshot, Session } from '../types';
 
 /** How long a session must stay 'waiting' after working before the UI shows it.
- *  Between tool calls the transcript briefly reads as idle while the agent keeps
- *  going; without this the badge flickers WORKING → WAITING → WORKING. */
+ *  The server now reads turn boundaries from the transcript (turnState.ts), so
+ *  this only covers what it cannot know: entries without a stop reason, and
+ *  providers other than Claude. */
 export const WAITING_HOLD_MS = 4000;
 
-/** The hold for the phone shell. Its snapshots arrive at most every 2 s, so it
- *  samples the state instead of following it: a burst of work between two
- *  samples is never seen, the hold is not renewed, and a 4 s hold lapses in the
- *  middle of a turn. Showing "done" a few seconds late is the cheaper error. */
-export const WAITING_HOLD_LITE_MS = 12_000;
 
 type Active = 'working' | 'thinking';
 

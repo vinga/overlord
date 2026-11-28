@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { settleStates, WAITING_HOLD_MS, WAITING_HOLD_LITE_MS } from '../settleStates';
+import { settleStates, WAITING_HOLD_MS } from '../settleStates';
 import type { OfficeSnapshot, Session } from '../../types';
 
 const snap = (...sessions: Partial<Session>[]): OfficeSnapshot => ({
@@ -17,15 +17,12 @@ describe('settleStates', () => {
     expect(r.recheckAt).toBe(1000 + WAITING_HOLD_MS);
   });
 
-  it('holds longer when given the phone hold', () => {
+  it('holds for a caller-given time', () => {
     const seen = new Map();
-    settleStates(snap({ state: 'working' }), seen, 1000, WAITING_HOLD_LITE_MS);
-    // Past the desktop hold, still inside the phone one.
-    const held = settleStates(snap({ state: 'waiting' }), seen, 1000 + WAITING_HOLD_MS + 500, WAITING_HOLD_LITE_MS);
+    settleStates(snap({ state: 'working' }), seen, 1000, 9000);
+    const held = settleStates(snap({ state: 'waiting' }), seen, 1000 + WAITING_HOLD_MS + 500, 9000);
     expect(stateOf(held.snapshot)).toBe('working');
-    expect(held.recheckAt).toBe(1000 + WAITING_HOLD_LITE_MS);
-    const done = settleStates(snap({ state: 'waiting' }), seen, 1000 + WAITING_HOLD_LITE_MS, WAITING_HOLD_LITE_MS);
-    expect(stateOf(done.snapshot)).toBe('waiting');
+    expect(held.recheckAt).toBe(10_000);
   });
 
   it('shows waiting once the hold has passed', () => {
