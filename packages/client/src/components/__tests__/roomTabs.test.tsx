@@ -75,6 +75,20 @@ describe('session groups', () => {
     expect(JSON.parse(localStorage.getItem('overlord:roomTabsGroupsCollapsed')!)).toEqual(['project\u0001Infra']);
   });
 
+  it('files ungrouped closed sessions under Inactive, after all groups', () => {
+    localStorage.removeItem('overlord:roomTabsGroupsCollapsed');
+    const closed = (id: string, name: string, group?: string) => ({ ...s(id, name, group), state: 'closed' }) as Room['sessions'][number];
+    const r = { ...room, sessions: [closed('x', 'Xeno'), s('a', 'Astra', 'Infra'), closed('y', 'Yara', 'Infra'), s('b', 'Bolt')] };
+    act(() => root.render(<RoomTabs rooms={[r]} scrollRef={{ current: null }} onMove={vi.fn()} showSessions />));
+    const names = [...container.querySelectorAll('[class*="sessionName"]')].map(n => n.textContent);
+    expect(names).toEqual(['Bolt', 'Astra', 'Yara', 'Xeno']);
+    const heads = [...container.querySelectorAll('[class*="groupName"]')].map(n => n.textContent);
+    expect(heads).toEqual(['Infra', 'Inactive']);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Collapse group Inactive"]')!.click());
+    expect(container.textContent).not.toContain('Xeno');
+    expect(container.textContent).toContain('Yara');
+  });
+
   it('files a session under a group from its right-click menu', () => {
     const fetchMock = vi.fn(() => Promise.resolve(new Response('{}')));
     vi.stubGlobal('fetch', fetchMock);

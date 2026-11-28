@@ -1310,9 +1310,14 @@
   border-bottom-right-radius: 5px;
 }
 
-.transcriptBubbleCompact {
-  max-height: 200px;
+/* A message right after tool calls is capped. The scroll is on the inner box so
+   the bubble keeps `overflow: visible` and its top-edge tools are not clipped.
+   Negative margin puts the scrollbar back on the bubble's edge. */
+.transcriptBubbleCompact .transcriptBubbleScroll {
+  max-height: 180px;
   overflow-y: auto;
+  margin-right: -13px;
+  padding-right: 13px;
 }
 
 .transcriptBubbleSkillDef {
@@ -2987,6 +2992,14 @@
   color: #f9fafb;
 }
 
+.quickMenuDanger {
+  color: #ff6b6b;
+}
+.quickMenuDanger:hover {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.1);
+}
+
 .quickMenuDivider {
   height: 1px;
   margin: 4px 6px;
@@ -4319,30 +4332,6 @@
 
 .interruptBtnSmall:hover {
   background: #e6c44a;
-}
-
-.forceStopBtnSmall {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: #ef4444;
-  background: none;
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  border-radius: 5px;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
-  flex-shrink: 0;
-  padding: 0;
-  line-height: 1;
-}
-
-.forceStopBtnSmall:hover {
-  border-color: #ef4444;
-  color: #f87171;
 }
 
 /* Notes tab */

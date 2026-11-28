@@ -454,6 +454,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           // and a flickering terminal. Reattach to the live one instead.
           if (ptyManager.has(ptySessionId)) {
             ptyManager.resize(ptySessionId, cols, rows);
+            // The TUI is alive but the session can still read CLOSED; without
+            // this the resume click reattaches and nothing visibly changes.
+            if (targetSession.state === 'closed') {
+              stateManager.reviveManagedProviderSession(resumeSessionId, ptyManager.getPid(ptySessionId) ?? targetSession.pid);
+            }
             sendToClient(ws, { type: 'terminal:spawned', sessionId: ptySessionId, pid: ptyManager.getPid(ptySessionId) ?? 0 });
             broadcastRaw({
               type: 'terminal:linked',

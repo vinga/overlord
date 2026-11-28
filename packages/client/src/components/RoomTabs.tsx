@@ -84,9 +84,7 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
   const seen = new Set<string>();
   const out: SessionDot[] = [];
   for (const s of sessions) {
-    // A grouped session stays listed (dimmed) once closed, so its group keeps showing.
-    // So does a starred one: the star is how it is found again to resume.
-    if (s.state === 'closed' && !includeClosed && !s.group && !s.starred) continue;
+    // Closed sessions are listed too — ungrouped ones under "Inactive", last in the room.
     const id = dotId(s);
     if (seen.has(id)) continue;
     seen.add(id);
@@ -127,16 +125,22 @@ function roomEl(container: HTMLElement, id: string): HTMLElement | null {
 
 const NO_NAMES: Record<string, string> = {};
 
-/** Ungrouped sessions first, then each group in order of its first session. */
-export function splitGroups(dots: SessionDot[]): { loose: SessionDot[]; groups: [string, SessionDot[]][] } {
+/** Fold key of the built-in "Inactive" group — NUL keeps it apart from any user group name. */
+const INACTIVE_GROUP = '\u0000inactive';
+
+/** Ungrouped sessions first, then each group in order of its first session.
+ *  Closed sessions without a group go to `inactive`, rendered last; a grouped one
+ *  stays in its group (dimmed). */
+export function splitGroups(dots: SessionDot[]): { loose: SessionDot[]; groups: [string, SessionDot[]][]; inactive: SessionDot[] } {
   const loose: SessionDot[] = [];
+  const inactive: SessionDot[] = [];
   const groups = new Map<string, SessionDot[]>();
   for (const d of dots) {
-    if (!d.group) { loose.push(d); continue; }
+    if (!d.group) { (d.status === 'closed' ? inactive : loose).push(d); continue; }
     const g = groups.get(d.group);
     if (g) g.push(d); else groups.set(d.group, [d]);
   }
-  return { loose, groups: [...groups] };
+  return { loose, groups: [...groups], inactive };
 }
 
 interface GroupMenuState { x: number; y: number; roomId: string; sessionId: string; current?: string; starred?: boolean; naming?: 'new' | 'rename' }
@@ -410,7 +414,7 @@ export const RoomTabs = React.memo(function RoomTabs({
           {/* The badge is an overlay, so state changes never shift tab widths. */}
           <button type="button" className={styles.tabBtn} title={`${t.cwd}\n${(sessionCounts?.[t.id] ?? rooms.find(r => r.id === t.id)?.sessions.length ?? 0) + (archiveCounts?.[t.id] ?? 0)} sessions total\nDrag to reorder`}>
             <span className={styles.name}>{t.name}</span>
-            {folded && <span className={styles.foldCount}>{t.sessions.length}</span>}
+            {folded && <span className={styles.foldCount}>{t.sessions.filter(d => d.status !== 'closed').length}</span>}
           </button>
           {onHide && <button type="button" className={styles.hideBtn}
             title="Hide room" aria-label={`Hide room ${t.name}`} draggable={false}
@@ -453,17 +457,15 @@ export const RoomTabs = React.memo(function RoomTabs({
                 )}
                 </React.Fragment>
             );
-            const { loose, groups } = splitGroups(t.sessions);
-            return (
-            <span className={styles.sessions}>
-              {loose.map(renderDot)}
-              {groups.map(([g, dots]) => {
+            const { loose, groups, inactive } = splitGroups(t.sessions);
+            // `builtIn` = the Inactive group: fixed name, no rename; a search opens it.
+            const renderGroup = (g: string, label: string, dots: SessionDot[], builtIn = false) => {
                 const key = groupKey(t.id, g);
-                const gFolded = groupsCollapsed.has(key);
+                const gFolded = groupsCollapsed.has(key) && !(builtIn && includeClosed);
                 const waiting = dots.some(d => d.status === 'unseen');
                 return (
-                  <span key={`g:${g}`} className={styles.group} data-group={g}>
-                    {renaming === key ? (
+                  <span key={`g:${g}`} className={`${styles.group} ${builtIn ? styles.groupInactive : ''}`} data-group={builtIn ? 'inactive' : g}>
+                    {!builtIn && renaming === key ? (
                       <input className={styles.groupRename} autoFocus defaultValue={g} maxLength={40}
                         aria-label={`Rename group ${g}`}
                         onClick={e => e.stopPropagation()}
@@ -475,15 +477,15 @@ export const RoomTabs = React.memo(function RoomTabs({
                     ) : (
                       <button type="button" className={styles.groupHead} draggable={false}
                         aria-expanded={!gFolded}
-                        aria-label={`${gFolded ? 'Expand' : 'Collapse'} group ${g}`}
-                        title={`${g} — double-click to rename`}
+                        aria-label={`${gFolded ? 'Expand' : 'Collapse'} group ${label}`}
+                        title={builtIn ? 'Closed sessions — click one to open it' : `${g} — double-click to rename`}
                         onClick={e => { e.stopPropagation(); toggleGroup(key); }}
-                        onDoubleClick={e => { e.stopPropagation(); setRenaming(key); }}>
+                        onDoubleClick={builtIn ? undefined : e => { e.stopPropagation(); setRenaming(key); }}>
                         <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
                           style={{ transform: gFolded ? 'rotate(-90deg)' : undefined }} aria-hidden="true">
                           <polyline points="2 3.5 5 6.5 8 3.5" />
                         </svg>
-                        <span className={styles.groupName}>{g}</span>
+                        <span className={styles.groupName}>{label}</span>
                         <span className={styles.groupCount}>{dots.length}</span>
                         {gFolded && waiting && <span className={styles.groupWaiting} aria-label="waiting for input" />}
                       </button>
@@ -491,7 +493,12 @@ export const RoomTabs = React.memo(function RoomTabs({
                     {!gFolded && <span className={styles.groupBody}>{dots.map(renderDot)}</span>}
                   </span>
                 );
-              })}
+            };
+            return (
+            <span className={styles.sessions}>
+              {loose.map(renderDot)}
+              {groups.map(([g, dots]) => renderGroup(g, g, dots))}
+              {inactive.length > 0 && renderGroup(INACTIVE_GROUP, 'Inactive', inactive, true)}
             </span>
             );
           })()}

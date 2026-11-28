@@ -1,33 +1,8 @@
-.root {
-  position: relative;
-  margin-left: 4px;
-}
-
-.triggerBtn {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  color: rgba(255, 255, 255, 0.55);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.triggerBtn:hover,
-.triggerBtn[aria-expanded='true'] {
-  background: rgba(212, 175, 55, 0.1);
-  border-color: rgba(212, 175, 55, 0.4);
-  color: #d4af37;
-}
-
 .popup {
-  /* Portaled to <body>; `right` is set inline from the trigger's position. */
+  /* Portaled to <body>, beneath the header menu. */
   position: fixed;
   top: 50px;
+  right: 16px;
   width: min(680px, calc(100vw - 48px));
   max-height: 76vh;
   display: flex;

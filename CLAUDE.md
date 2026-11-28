@@ -41,17 +41,19 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Background progress:** `bin/ovr-watch` prints `::progress …::` markers; `progressStore` tails background-task output files (Claude) or takes them over `POST /api/progress` (Codex, `OVERLORD_PTY_ID`) into cards pinned above the composer, zero tokens. Default agent rules: `GET /api/agent-instructions` → Claude `SessionStart` hook / Codex `~/.codex/AGENTS.md` block. See `docs/architecture.md#background-progress`.
 
+**Cleanup:** Settings → General → Cleanup and the room Archive / Plans tabs bulk-archive or delete items older than N days; manual, previewed, no timer. See `docs/session-lifecycle.md` ("Archive: last opened & bulk delete").
+
 **Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
-
-## Bridge Binary
 
 **Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.
 
 **Mobile shell:** viewport ≤ 820 px mounts `packages/client/src/mobile/` (session list + conversation); `?desktop=1` / `?mobile=1` force a shell. Room and session order are shared across devices via `GlobalSettings`. See `docs/architecture.md#mobile-shell`, `#shared-room-order`.
 
 **Starred sessions:** `OverlordSession.starred` via `PUT /api/sessions/:id/star`; listed in a virtual "Starred" room above the chips (desktop + phone) and still in their own room. See `docs/architecture.md#starred-sessions`.
+
+## Bridge Binary
 
 Source: `packages/bridge/` (Go). Binary resolved via `getBridgePath()` in `packages/server/src/pty/pipeInjector.ts` → **`bridge/overlord-bridge`** at project root.
 

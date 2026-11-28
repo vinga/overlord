@@ -1,0 +1,24 @@
+import { queueMergeDraft } from './mergeDraft';
+
+export const SESSION_CONTINUED_EVENT = 'overlord:session-continued';
+
+export async function mergeSession(sessionId: string, targetSessionId: string): Promise<void> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/merge`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetSessionId }),
+  });
+  const data = await response.json() as { sessionId?: string; prompt?: string; error?: string };
+  if (!response.ok || !data.sessionId || !data.prompt) throw new Error(data.error ?? 'Could not prepare merge');
+  queueMergeDraft(data.sessionId, data.prompt);
+  window.dispatchEvent(new CustomEvent(SESSION_CONTINUED_EVENT, { detail: { sessionId: data.sessionId } }));
+}
+
+export async function continueSession(sessionId: string, provider: 'claude' | 'codex', claudeAuthMode?: 'subscription' | 'api'): Promise<void> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/continue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, ...(claudeAuthMode ? { claudeAuthMode } : {}) }),
+  });
+  const data = await response.json() as { sessionId?: string; error?: string };
+  if (!response.ok || !data.sessionId) throw new Error(data.error ?? 'Could not continue session');
+  window.dispatchEvent(new CustomEvent(SESSION_CONTINUED_EVENT, { detail: { sessionId: data.sessionId } }));
+}

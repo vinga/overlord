@@ -20,7 +20,8 @@ export interface ArchiveEntry {
   cwd: string;
   name: string;
   archivedAt: string;
-  transcriptPath: string;  // path of the current-session transcript (for back-compat)
+  lastOpenedAt?: string;   // last view/clone of the archived transcript
+  transcriptPath: string; // path of the current-session transcript (for back-compat)
   transcripts: ArchivedTranscript[];  // full lineage of archived transcripts
   pid: number;
   provider?: string;
@@ -37,6 +38,8 @@ export interface ArchiveEntry {
 }
 
 const ARCHIVE_BASE = path.join(os.homedir(), '.claude', 'overlord', 'archive');
+
+const OPEN_STAMP_MIN_GAP_MS = 60 * 60 * 1000;
 
 export function cwdToSlug(cwd: string): string {
   return cwd.replace(/[\\:/]/g, '-').replace(/^-+/, '');
@@ -58,6 +61,7 @@ function toEntry(rec: OverlordSession): ArchiveEntry | null {
     cwd: rec.cwd,
     name: rec.proposedName ?? rec.archive.name,
     archivedAt: rec.archive.archivedAt,
+    lastOpenedAt: rec.archive.lastOpenedAt,
     transcriptPath,
     transcripts: rec.archive.transcripts,
     pid: 0,
@@ -165,6 +169,21 @@ export class ArchiveManager {
   get(sessionId: string): ArchiveEntry | null {
     const rec = sessionStore.getArchivedBySessionId(sessionId);
     return rec ? toEntry(rec) : null;
+  }
+
+  /**
+   * Record that an archived session was opened (transcript viewed, or cloned).
+   * "Delete old archives" spares anything opened within its window. Re-stamps
+   * at most once per `OPEN_STAMP_MIN_GAP_MS`, so browsing does not churn the disk.
+   * Returns true when a new stamp was written.
+   */
+  markOpened(sessionId: string, now: number = Date.now()): boolean {
+    const rec = sessionStore.getArchivedBySessionId(sessionId);
+    if (!rec?.archive) return false;
+    const prev = rec.archive.lastOpenedAt ? Date.parse(rec.archive.lastOpenedAt) : NaN;
+    if (!isNaN(prev) && now - prev < OPEN_STAMP_MIN_GAP_MS) return false;
+    sessionStore.patch(rec.overlordId, { archive: { ...rec.archive, lastOpenedAt: new Date(now).toISOString() } });
+    return true;
   }
 
   getArchivedSessionIds(): Set<string> {

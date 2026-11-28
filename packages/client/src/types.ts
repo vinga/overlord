@@ -213,6 +213,8 @@ interface Session {
   /** Lite snapshot only: background task, monitor or wakeup in flight — the
    *  lists themselves are not sent. */
   liteBackground?: boolean;
+  /** Lite snapshot only: what that background work is, e.g. "Watch the deploy +1". */
+  liteBackgroundLabel?: string;
   /** Per-session voice-control override, merged over the global voiceInput. */
   voiceOverride?: Partial<VoiceInputConfig>;
   /** True when this session has any activity at all. Sent for EVERY session;
@@ -315,6 +317,9 @@ interface Room {
   gitWarning?: string;
   description?: string;
   hidden?: boolean;       // server-persisted hidden flag (room config)
+  /** Lite snapshot only (phone): how many closed sessions the room has. The
+   *  sessions themselves are fetched from `/api/lite/inactive`. */
+  inactiveCount?: number;
   pins?: Pin[];           // room-config pinned links
 }
 
@@ -324,6 +329,8 @@ interface ArchiveEntry {
   cwd: string;
   name: string;
   archivedAt: string;       // ISO
+  /** ISO — last time the archived transcript was viewed or cloned. Absent = never since archiving. */
+  lastOpenedAt?: string;
   pid: number;
   provider?: SessionProvider;
   providerSessionId?: string;
@@ -352,20 +359,20 @@ interface GlobalSettings {
   showStickyUserMessage: boolean;
   /** Session dots in room tab chips. Absent ⇒ on; read as `!== false`. */
   showRoomTabSessions?: boolean;
-  jiraBaseUrl?: string;
-  jiraProjects?: string;
   /** Agents' `say` is muted: the text goes to the conversation instead. Absent ⇒ off. */
   agentSpeechMuted?: boolean;
+  jiraBaseUrl?: string;
+  jiraProjects?: string;
   jiraEmail?: string;
   /** Masked from the server: "" when unset, "***" when set. */
   jiraApiToken?: string;
-  /** Hands-free voice control. Absent keys read as VOICE_DEFAULTS; see
-   *  `lib/voiceConfig.ts`. */
   /** Room order shared by every device. Absent until a loopback client seeds
    *  it; see `lib/syncedLayoutStore.ts`. */
   roomsListOrder?: string[];
   /** Session order per room slug, shared the same way. */
   roomSessionOrder?: Record<string, string[]>;
+  /** Hands-free voice control. Absent keys read as VOICE_DEFAULTS; see
+   *  `lib/voiceConfig.ts`. */
   voiceInput?: Partial<VoiceInputConfig>;
   /** Lazy MCP stand-in for spawned sessions; partial, see LazyMcpSettings. */
   lazyMcp?: LazyMcpStored;

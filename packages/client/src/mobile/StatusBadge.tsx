@@ -10,9 +10,19 @@ const GLYPH: Record<MobileStatus, string> = {
   background: '◷',
   unread: '●',
   idle: '○',
+  closed: '◌',
 };
 
-export function StatusBadge({ status }: { status: MobileStatus }) {
+/** Label used in front of a detail, where the full one would crowd it out. */
+const SHORT_LABEL: Partial<Record<MobileStatus, string>> = {
+  background: 'In background',
+};
+
+export function StatusBadge({ status, detail }: {
+  status: MobileStatus;
+  /** What the state is about, e.g. the background command's description. */
+  detail?: string;
+}) {
   return (
     <span className={`${styles.status} ${styles[`status_${status}`]}`}>
       {/* Working is the one live state: the same glowing violet dot as the
@@ -20,7 +30,9 @@ export function StatusBadge({ status }: { status: MobileStatus }) {
       {status === 'working'
         ? <span className={styles.statusLiveDot} aria-hidden="true" />
         : <span className={styles.statusGlyph} aria-hidden="true">{GLYPH[status]}</span>}
-      {STATUS_LABEL[status]}
+      {detail
+        ? <span className={styles.statusDetail}>{SHORT_LABEL[status] ?? STATUS_LABEL[status]}: {detail}</span>
+        : STATUS_LABEL[status]}
     </span>
   );
 }

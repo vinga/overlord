@@ -11,6 +11,7 @@ import { setJiraMeta } from './hooks/useJiraMeta';
 import { setPrMeta } from './hooks/usePrMeta';
 import { expandRoom } from './hooks/useRoomCollapsed';
 import { OPEN_ROOM_TAB_EVENT } from './lib/roomPanelTab';
+import { SESSION_CONTINUED_EVENT } from './lib/sessionContinuation';
 import { useVoiceAgent } from './hooks/useVoiceAgent';
 import { resolveVoiceConfig } from './lib/voiceConfig';
 import type { VoiceDispatch, VoiceWorker } from './lib/resolveVoiceTarget';
@@ -319,6 +320,16 @@ export function App() {
     setSelectedSessionId(targetId);
     setSelectedSubagentId(undefined);
   }, [activePtySessionId]);
+
+  useEffect(() => {
+    const continued = (event: Event) => {
+      const { sessionId } = (event as CustomEvent<{ sessionId: string }>).detail;
+      setSelectedSessionId(sessionId);
+      setSelectedSubagentId(undefined);
+    };
+    window.addEventListener(SESSION_CONTINUED_EVENT, continued);
+    return () => window.removeEventListener(SESSION_CONTINUED_EVENT, continued);
+  }, []);
 
   // Upgrade legacy Claude UUID hash → ovrId once snapshot arrives.
   // Runs once per UUID-style selectedSessionId; no-op if already an ovrId.

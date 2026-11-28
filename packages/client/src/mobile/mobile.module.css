@@ -20,6 +20,8 @@
   --m-warn: #ffb454;
   --m-danger: #ff8a8a;
   --m-info: #8ab4ff;
+  /* Background work: the desktop's teal (worker bubble, state bar, chip dot). */
+  --m-background: #2dd4bf;
   --m-tap: 48px;
   --m-pad: 1rem;
 
@@ -340,8 +342,18 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  max-width: 100%;
+  min-width: 0;
   font-size: 0.83rem;
   font-weight: 600;
+}
+
+/* What runs in the background: one line, cut with an ellipsis. */
+.statusDetail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .statusGlyph {
@@ -374,7 +386,7 @@
 /* Same colour code as the desktop room list: violet = working, green = done
    and not read yet, blue = background task, orange ring = read / idle. */
 .status_working { color: var(--m-working); }
-.status_background { color: var(--m-info); }
+.status_background { color: var(--m-background); }
 .status_unread { color: var(--m-ok); }
 .status_idle { color: var(--m-text-2); }
 .status_idle .statusGlyph { color: #f5a524; }

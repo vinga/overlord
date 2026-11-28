@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, ArtifactStatus, Session } from '../types';
 import { useArtifactsByCwd } from '../hooks/useArtifactsByCwd';
+import { DEFAULT_PURGE_DAYS, selectOldPlans } from '../lib/olderThan';
+import { BulkPurge } from './BulkPurge';
 import styles from './RoomDetailsTab.module.css';
 import editorStyles from './FileEditorOverlay.module.css';
 import { RichMarkdownPane } from './FileEditorOverlay';
@@ -254,7 +256,7 @@ interface RoomPlansTabProps {
 }
 
 export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) {
-  const { artifacts, isLoading } = useArtifactsByCwd(cwd, 'plan');
+  const { artifacts, isLoading, refetch } = useArtifactsByCwd(cwd, 'plan');
 
   const agentName = (overlordId: string): string | undefined => {
     const s = sessions.find(s => s.overlordId === overlordId);
@@ -267,6 +269,9 @@ export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) 
   const rest = sorted.filter(p => p.status !== 'active' && p.status !== 'archived');
   const archived = sorted.filter(p => p.status === 'archived');
   const visible = [...active, ...rest];
+
+  const [oldDays, setOldDays] = useState<number>(DEFAULT_PURGE_DAYS);
+  const oldPlanIds = useMemo(() => selectOldPlans(artifacts, oldDays).map(p => p.artifactId), [artifacts, oldDays]);
 
   const renderCard = (p: Artifact, faded = false) => {
     const agent = agentName(p.overlordId);
@@ -290,6 +295,17 @@ export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) 
       <div className={styles.plansTabHeader}>
         <span className={styles.plansTabTitle}>Plans</span>
         {!isLoading && <span className={styles.plansTabCount}>{visible.length + archived.length}</span>}
+        {!isLoading && artifacts.length > 0 && (
+          <BulkPurge
+            ids={oldPlanIds}
+            days={oldDays}
+            onDaysChange={setOldDays}
+            noun={['plan', 'plans']}
+            staleVerb="not updated"
+            deleteUrl={id => `/api/artifacts/${encodeURIComponent(id)}`}
+            onDone={refetch}
+          />
+        )}
       </div>
 
       {isLoading ? (

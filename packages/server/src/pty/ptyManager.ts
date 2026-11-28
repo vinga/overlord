@@ -6,6 +6,8 @@ import * as path from 'path';
 import { killProcessTree } from './processTree.js';
 import { ensureFolderTrusted, isAutoTrustEnabled } from './folderTrust.js';
 import { withLazyMcpConfig } from './lazyMcp.js';
+import { applyClaudeAuth, type ClaudeAuthMode } from './claudeAuth.js';
+import { sessionStore } from '../session/sessionStore.js';
 
 let pty: typeof import('node-pty') | null = null;
 try {
@@ -63,6 +65,7 @@ function sanitizedSpawnEnv(ptyId: string): Record<string, string> {
   env.OVERLORD_PTY_ID = ptyId;
   env.OVERLORD_URL = `http://localhost:${Number(process.env.OVERLORD_PORT) || 3173}`;
   delete env.OVERLORD_OVR_ID;
+  delete env.OVERLORD_ANTHROPIC_API_KEY;
   return env;
 }
 
@@ -84,7 +87,7 @@ export function withDefaultPermissionMode(args: string[]): string[] {
 export class PtyManager extends EventEmitter {
   private sessions = new Map<string, import('node-pty').IPty>();
 
-  spawn(sessionId: string, cwd: string, cols: number, rows: number, args: string[] = [], executable?: string, _retryCount = 0): void {
+  spawn(sessionId: string, cwd: string, cols: number, rows: number, args: string[] = [], executable?: string, _retryCount = 0, authMode?: ClaudeAuthMode): void {
     if (!pty) {
       this.emit('error', sessionId, 'node-pty is not available on this system');
       return;
@@ -92,6 +95,9 @@ export class PtyManager extends EventEmitter {
     const MAX_RETRIES = 4;
     const spawnedAt = Date.now();
     const bin = executable ?? CLAUDE_BIN;
+    const resumeIndex = args.indexOf('--resume');
+    const effectiveAuthMode = authMode ?? (resumeIndex >= 0
+      ? sessionStore.getBySessionId(args[resumeIndex + 1])?.claudeAuthMode : undefined);
     // Raw shells don't retry on quick exit — user may deliberately type `exit`.
     const allowRetry = executable === undefined;
     if (executable === undefined && _retryCount === 0 && isAutoTrustEnabled()) {
@@ -106,7 +112,7 @@ export class PtyManager extends EventEmitter {
       cols,
       rows,
       cwd,
-      env: sanitizedSpawnEnv(sessionId),
+      env: executable === undefined ? applyClaudeAuth(sanitizedSpawnEnv(sessionId), effectiveAuthMode) : sanitizedSpawnEnv(sessionId),
     });
     this.sessions.set(sessionId, ptyProcess);
     this.emit('pid-ready', sessionId, ptyProcess.pid);
@@ -127,7 +133,7 @@ export class PtyManager extends EventEmitter {
       // If PTY died within 3s, likely a ConPTY AttachConsole race — retry
       if (allowRetry && aliveMs < 3000 && _retryCount < MAX_RETRIES) {
         console.warn(`[PtyManager] PTY ${sessionId.slice(0, 12)} exited after ${aliveMs}ms (code ${exitCode}), retrying (${_retryCount + 1}/${MAX_RETRIES})...\n  lastOutput: ${JSON.stringify(lastOutput.trim().slice(-200))}`);
-        setTimeout(() => this.spawn(sessionId, cwd, cols, rows, args, executable, _retryCount + 1), 500 * (_retryCount + 1));
+        setTimeout(() => this.spawn(sessionId, cwd, cols, rows, args, executable, _retryCount + 1, effectiveAuthMode), 500 * (_retryCount + 1));
         return;
       }
       this.emit('exit', sessionId, exitCode ?? 0);

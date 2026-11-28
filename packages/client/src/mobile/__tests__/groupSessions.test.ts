@@ -66,16 +66,18 @@ describe('groupSessions', () => {
     expect(list.rooms[0].rows).toHaveLength(2);
   });
 
-  it('leaves out shells, notes and closed sessions, and rooms left empty', () => {
+  it('leaves out shells, notes and closed sessions, but still lists the room', () => {
     const list = groupSessions({
       rooms: [
-        room('a', [session({ sessionType: 'raw' }), session({ sessionType: 'note' }), session({ state: 'closed' })]),
+        { ...room('a', [session({ sessionType: 'raw' }), session({ sessionType: 'note' }), session({ state: 'closed' })]), inactiveCount: 1 } as Room,
         room('b', [session()]),
       ],
       sortRooms: identity,
       getSessionOrder: noOrder,
     });
-    expect(list.rooms.map(r => r.id)).toEqual(['b']);
+    expect(list.rooms.map(r => r.id)).toEqual(['a', 'b']);
+    expect(list.rooms[0].rows).toEqual([]);
+    expect(list.rooms[0].inactiveCount).toBe(1);
   });
 
   it('skips rooms hidden on the desktop unless a search reaches into them', () => {

@@ -4,6 +4,7 @@ import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
 import { useRoomPrefix, selectAfterPrefix } from '../hooks/useRoomPrefix';
 import { loadDraft, saveDraft, clearDraft, migrateDraftKey } from '../hooks/draftStore';
+import { MERGE_DRAFT_EVENT, takeMergeDraft } from '../lib/mergeDraft';
 import { mergeDictation, subscribeDictation, subscribeDictationSubmit, type DictationEdit } from '../lib/dictationStore';
 import { loadSentHistory, pushSentHistory, type SentEntry } from '../hooks/sentHistoryStore';
 import { useToolTextPrefs, toggleBreakNewlines, toggleWrap, unescapeToolText } from '../hooks/useToolTextPrefs';
@@ -1582,6 +1583,9 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
               <div className={`${styles.transcriptBubble} ${isAfterTools ? styles.transcriptBubbleCompact : ''} ${seg.item.teammateId ? styles.transcriptBubbleTeammate : ''}`}>
                 {seg.item.role === 'assistant' || seg.item.role === 'user' ? (
                   <>
+                    {/* The long-message scroll lives on this inner box, not the bubble:
+                        a scrolling bubble would clip the tools on its top edge. */}
+                    <div className={isAfterTools ? styles.transcriptBubbleScroll : undefined}>
                     {/* A relayed prompt did not come from the user — say who sent it.
                         `content` is already the unwrapped body (see parseTeammateMessage). */}
                     {seg.item.teammateId && (
@@ -1610,6 +1614,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                         message truncated — open the terminal for the full text
                       </div>
                     )}
+                    </div>
                     {starSessionId && seg.item.role === 'user' && seg.item.timestamp && !seg.item.pending && !isSyntheticUserContent(seg.item.content ?? '') && (() => {
                       const ts = seg.item.timestamp;
                       const isStarred = starred.has(ts);
@@ -2415,6 +2420,18 @@ export function DetailPanel({
   }), [effectiveOvrId]);
 
   const draftPerSession = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const receiveMerge = (event: Event) => {
+      const id = (event as CustomEvent<{ sessionId: string }>).detail.sessionId;
+      if (id !== effectiveOvrId) return;
+      const next = takeMergeDraft(id, composerRef.current);
+      draftPerSession.current.set(id, next);
+      setSendInput2(next);
+      setActiveTab('conversation');
+    };
+    window.addEventListener(MERGE_DRAFT_EVENT, receiveMerge);
+    return () => window.removeEventListener(MERGE_DRAFT_EVENT, receiveMerge);
+  }, [effectiveOvrId]);
   const localSentPerSession = useRef<Map<string, string[]>>(new Map());
   const realCountPerSession = useRef<Map<string, number | null>>(new Map());
   const sendTsPerSession = useRef<Map<string, number | null>>(new Map());
@@ -2740,7 +2757,9 @@ const currentDisplayName =
     // In-memory draft first; fall back to the durable localStorage copy (survives reload).
     const newOvr = effectiveOvrId || undefined;
     migrateDraftKey(newId, newOvr);  // legacy sessionId-keyed drafts
-    setSendInput2(newOvr ? (draftPerSession.current.get(newOvr) ?? loadDraft(newOvr)) : '');
+    const restoredDraft = takeMergeDraft(newOvr, newOvr ? (draftPerSession.current.get(newOvr) ?? loadDraft(newOvr)) : '');
+    if (newOvr) draftPerSession.current.set(newOvr, restoredDraft);
+    setSendInput2(restoredDraft);
     setSentHistory(loadSentHistory(newOvr));
     setHistoryIndex(null);
     setShowHistoryMenu(false);
@@ -4042,7 +4061,8 @@ const currentDisplayName =
                               <>
                                 <button
                                   className={styles.interruptBtnSmall}
-                                  data-tooltip="Interrupt (Esc)"
+                                  data-tooltip="Stop (Esc)"
+                                  aria-label="Stop"
                                   onClick={async () => {
                                     try {
                                       await fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
@@ -4056,23 +4076,6 @@ const currentDisplayName =
                                   }}
                                 >
                                   ■
-                                </button>
-                                <button
-                                  className={styles.forceStopBtnSmall}
-                                  data-tooltip="Force Stop (Ctrl+C)"
-                                  onClick={async () => {
-                                    try {
-                                      await fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ text: '\x03', raw: true }),
-                                      });
-                                    } catch (err) {
-                                      console.error('Force stop failed:', err);
-                                    }
-                                  }}
-                                >
-                                  ✕
                                 </button>
                               </>
                             )}
@@ -4130,7 +4133,9 @@ const currentDisplayName =
                           <div className={styles.quickMenuAnchor} ref={quickMenuRef}>
                             <button
                               className={styles.quickMenuTrigger}
-                              title="Quick prompts"
+                              title="Quick prompts and session actions"
+                              aria-label="Quick prompts and session actions"
+                              aria-expanded={showQuickMenu}
                               onClick={() => setShowQuickMenu(v => !v)}
                             >
                               <span className={styles.burgerIcon} />
@@ -4172,6 +4177,24 @@ const currentDisplayName =
                                   }}
                                 >
                                   Recent sends…
+                                </button>
+                                <div className={styles.quickMenuDivider} />
+                                <button
+                                  type="button"
+                                  className={`${styles.quickMenuItem} ${styles.quickMenuDanger}`}
+                                  disabled={!connected || needsResume}
+                                  title="Send Ctrl+C to interrupt the session"
+                                  onMouseDown={e => e.preventDefault()}
+                                  onClick={() => {
+                                    setShowQuickMenu(false);
+                                    void fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ text: '\x03', raw: true }),
+                                    }).catch(err => console.error('Force stop failed:', err));
+                                  }}
+                                >
+                                  Force stop (Ctrl+C)
                                 </button>
                               </div>
                             )}

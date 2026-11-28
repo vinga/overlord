@@ -1,0 +1,63 @@
+/* Bulk delete of old items — sits at the right end of a list header. */
+.purge {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.label {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.question {
+  color: #fff;
+}
+
+.error {
+  color: #f87171;
+}
+
+.select,
+.btn,
+.danger {
+  font-family: inherit;
+  font-size: 13px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.select {
+  padding: 0 4px;
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.danger {
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecaca;
+}
+
+.danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.24);
+  color: #fff;
+}
+
+.btn:disabled,
+.danger:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

@@ -23,6 +23,8 @@ const MESSAGE_MAX = 12_000;
 const STEP_MAX = 200;
 /** The list shows two lines of the last reply. */
 const PREVIEW_MAX = 140;
+/** One line in the status badge. */
+const BACKGROUND_LABEL_MAX = 80;
 
 export function clampFeedLimit(value: unknown): number {
   const n = typeof value === 'number' ? value : Number.NaN;
@@ -52,6 +54,21 @@ function liteItem(item: ActivityItem): Record<string, unknown> {
   // matches them by timestamp.
   if (item.timestamp) out.timestamp = item.timestamp;
   return out;
+}
+
+/** What runs in the background, as one short line: the first item's own
+ *  description and a count of the rest. No elapsed time — the payload must not
+ *  change while nothing does. */
+function backgroundLabel(session: Session): string {
+  const names = [
+    ...(session.backgroundTasks ?? []).map(t => t.description ?? 'Background command'),
+    ...(session.activeMonitors ?? []).map(m => m.target || 'Monitor'),
+  ];
+  if (session.scheduledWakeupAt != null) {
+    names.push(session.scheduledWakeupReason ? `Wake-up: ${session.scheduledWakeupReason}` : 'Scheduled wake-up');
+  }
+  const first = cut(names[0], BACKGROUND_LABEL_MAX);
+  return names.length > 1 ? `${first} +${names.length - 1}` : first;
 }
 
 function liteSession(session: Session, feedLimit: number): Record<string, unknown> {
@@ -85,6 +102,7 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
     || (session.activeMonitors?.length ?? 0) > 0
     || session.scheduledWakeupAt != null) {
     out.liteBackground = true;
+    out.liteBackgroundLabel = backgroundLabel(session);
   }
 
   // Only the focused session carries a feed in the full snapshot; keep its tail.
@@ -100,29 +118,68 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   return out;
 }
 
-/** The phone lists live agents only: no closed sessions (most of an office's
- *  records), no raw shells, no notes. */
-const listed = (s: Session): boolean =>
-  s.state !== 'closed' && s.sessionType !== 'raw' && s.sessionType !== 'note';
+const isAgent = (s: Session): boolean => s.sessionType !== 'raw' && s.sessionType !== 'note';
+const lineage = (s: Session): string => s.overlordId ?? s.sessionId;
 
-function liteRoom(room: Room, feedLimit: number): Record<string, unknown> | null {
-  const sessions = room.sessions.filter(listed);
-  if (sessions.length === 0) return null;
+/** A room's closed agent sessions, one per lineage, leaving out any lineage
+ *  that still has a live session. Newest activity first. */
+function inactiveSessions(room: Room): Session[] {
+  const live = new Set(room.sessions.filter(s => s.state !== 'closed').map(lineage));
+  const byLineage = new Map<string, Session>();
+  for (const s of room.sessions) {
+    if (s.state !== 'closed' || !isAgent(s) || live.has(lineage(s))) continue;
+    const cur = byLineage.get(lineage(s));
+    if (!cur || s.lastActivity > cur.lastActivity) byLineage.set(lineage(s), s);
+  }
+  return [...byLineage.values()].sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : a.lastActivity > b.lastActivity ? -1 : 0));
+}
+
+/**
+ * Every room is sent, with its live agent sessions. Closed ones are most of an
+ * office's records (about 120 here), so they stay out of the stream: a room
+ * carries only their count, and the list is fetched when the phone opens the
+ * room's "Inactive" group (`liteInactive`). The exception is the session the
+ * phone has open — the one with a feed — which is sent whatever its state.
+ */
+function liteRoom(room: Room, feedLimit: number): Record<string, unknown> {
+  const sessions = room.sessions.filter(s => isAgent(s) && (s.state !== 'closed' || s.activityFeed !== undefined));
   const out: Record<string, unknown> = {
     id: room.id,
     name: room.name,
-    sessions: sessions.map(s => liteSession(s, feedLimit)),
+    // For the phone's room actions (hide, new session), which are keyed by folder.
+    cwd: room.cwd,
+    sessions: sessions.map(s => {
+      const lite = liteSession(s, feedLimit);
+      // Resuming needs the folder the process runs in.
+      if (s.state === 'closed') lite.cwd = s.cwd;
+      return lite;
+    }),
   };
+  const inactive = inactiveSessions(room).length;
+  if (inactive > 0) out.inactiveCount = inactive;
   if (room.hidden) out.hidden = true;
   return out;
+}
+
+const INACTIVE_LIST_MAX = 100;
+
+/** The rows of a room's "Inactive" group, fetched on demand. */
+export function liteInactive(room: Room): Array<Record<string, unknown>> {
+  return inactiveSessions(room).slice(0, INACTIVE_LIST_MAX).map(s => {
+    const out: Record<string, unknown> = { sessionId: s.sessionId, state: 'closed', startedAt: s.startedAt, lastActivity: s.lastActivity };
+    if (s.overlordId) out.overlordId = s.overlordId;
+    if (s.proposedName) out.proposedName = s.proposedName;
+    if (s.slug) out.slug = s.slug;
+    if (s.provider) out.provider = s.provider;
+    if (s.starred) out.starred = true;
+    return out;
+  });
 }
 
 export function toLiteSnapshot(snapshot: OfficeSnapshot, feedLimit: number = LITE_FEED_DEFAULT): Record<string, unknown> {
   const settings = snapshot.settings as { roomsListOrder?: string[]; roomSessionOrder?: Record<string, string[]> };
   const limit = clampFeedLimit(feedLimit);
-  const rooms = snapshot.rooms
-    .map(r => liteRoom(r, limit))
-    .filter((r): r is Record<string, unknown> => r !== null);
+  const rooms = snapshot.rooms.map(r => liteRoom(r, limit));
 
   // The shared order, cut down to what is being sent. The phone sorts with it
   // straight from the snapshot and never writes it back, so a partial list

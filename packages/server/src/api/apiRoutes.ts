@@ -26,6 +26,7 @@ import { splitPrRef } from '../git/prRef.js';
 import { injectViaMac } from '../pty/macInjector.js';
 import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
+import { registerSessionContinuationRoutes } from './sessionContinuationRoutes.js';
 import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
 import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
 import { readGitStatus } from '../git/gitStatus.js';
@@ -39,6 +40,8 @@ import { ArchivePrState } from '../archive/archivePrState.js';
 import { computeArchiveStats } from '../archive/archiveStats.js';
 import { getBrainContext, invalidateBrainCache, pruneMemoryIndex } from '../brain/brainContext.js';
 import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
+import { liteInactive } from '../session/liteSnapshot.js';
+import { selectStaleSessions } from '../session/staleSessions.js';
 import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, type TodoOwner } from '../session/pins.js';
 import type { Pin } from '../types.js';
 import { log } from '../logger.js';
@@ -207,12 +210,12 @@ export function registerApiRoutes(
     // Default provider / mode for new sessions; values validated by sanitize().
     if (typeof body.defaultProvider === 'string') partial.defaultProvider = body.defaultProvider;
     if (typeof body.defaultMode === 'string') partial.defaultMode = body.defaultMode;
-    const next = globalSettingsStore.patch(partial);
     // Shared room / session order; entries validated and capped by sanitize().
     if (Array.isArray(body.roomsListOrder)) partial.roomsListOrder = body.roomsListOrder;
     if (body.roomSessionOrder && typeof body.roomSessionOrder === 'object' && !Array.isArray(body.roomSessionOrder)) {
       partial.roomSessionOrder = body.roomSessionOrder;
     }
+    const next = globalSettingsStore.patch(partial);
     res.json({
       ...next,
       jiraApiToken: next.jiraApiToken ? '***' : '',
@@ -346,6 +349,8 @@ export function registerApiRoutes(
     }
   });
 
+  if (broadcastRaw) registerSessionContinuationRoutes(app, { stateManager, ptyManager, ovrToPty, ptyToOvr, broadcastRaw });
+
   // Background-command progress cards (live + persisted) and one card's full history.
   // Keyed by claude sessionId — closed sessions are not in memory but keep their cards.
   app.get('/api/sessions/:sessionId/progress', (req, res) => {
@@ -422,11 +427,6 @@ export function registerApiRoutes(
     if (wantRoom) { const cwd = sessionRoomCwd(rec); return { kind: 'room', cwd, pins: readRoomConfig(cwd).pins }; }
     return { kind: 'session', ovrId: rec.overlordId, pins: rec.pins };
   };
-  const savePins = (t: PinTarget, pins: Pin[]) => {
-    if (t.kind === 'room') stateManager.setRoomPins(t.cwd, pins);
-    else stateManager.setSessionPins(t.ovrId, pins);
-  };
-
 
   // ── Rooms: list, and move a session between them ─────────────────────────
   app.get('/api/rooms', (_req, res) => {
@@ -449,6 +449,11 @@ export function registerApiRoutes(
     if (!result.ok) { res.status(result.status).json({ error: result.error, candidates: result.candidates }); return; }
     res.json(result);
   });
+  const savePins = (t: PinTarget, pins: Pin[]) => {
+    if (t.kind === 'room') stateManager.setRoomPins(t.cwd, pins);
+    else stateManager.setSessionPins(t.ovrId, pins);
+  };
+
   app.get('/api/pins', (req, res) => {
     const t = resolvePinTarget(req.query as Record<string, unknown>);
     if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
@@ -1166,6 +1171,7 @@ export function registerApiRoutes(
       lastProvider: lastProvider !== undefined ? (lastProvider as typeof validProviders[number]) : current.lastProvider,
       hidden: hidden !== undefined ? (hidden || undefined) : current.hidden,
     });
+    if (hidden !== undefined) stateManager.roomConfigChanged();
     res.json({ ok: true });
   });
 
@@ -1721,7 +1727,16 @@ export function registerApiRoutes(
     res.json({ ok: true });
   });
 
-  // Icon: PUT /api/sessions/:sessionId/icon — set avatar glyph for a session (persisted by ovrId)
+  // Phone: the closed sessions of one room, for its "Inactive" group. They are
+  // kept out of the lite snapshot stream; see liteSnapshot.ts.
+  app.get('/api/lite/inactive', (req, res) => {
+    const roomId = req.query.room;
+    if (typeof roomId !== 'string' || !roomId) { res.status(400).json({ error: 'room query param required' }); return; }
+    const room = stateManager.getSnapshot().rooms.find(r => r.id === roomId);
+    if (!room) { res.status(404).json({ error: 'room not found' }); return; }
+    res.json({ sessions: liteInactive(room) });
+  });
+
   // Star: PUT /api/sessions/:sessionId/star — { starred: boolean }
   app.put('/api/sessions/:sessionId/star', express.json(), (req, res) => {
     const starred = req.body?.starred;
@@ -1731,6 +1746,7 @@ export function registerApiRoutes(
     res.json({ ok: true });
   });
 
+  // Icon: PUT /api/sessions/:sessionId/icon — set avatar glyph for a session (persisted by ovrId)
   app.put('/api/sessions/:sessionId/icon', express.json(), (req, res) => {
     const { sessionId } = req.params;
     const icon = req.body?.icon;
@@ -1804,6 +1820,29 @@ export function registerApiRoutes(
     res.json({ entries: archivePrState.apply(archiveManager.listByRoom(roomId)) });
   });
 
+  // Cleanup (Settings → General → Cleanup): closed sessions, in every room,
+  // whose transcript has not been touched for `days` days. Read-only — the
+  // client archives the ones the user confirms via POST /api/archive/:sessionId.
+  app.get('/api/cleanup/stale-sessions', (req, res) => {
+    const days = Number(req.query.days);
+    if (!Number.isFinite(days) || days < 1) { res.status(400).json({ error: 'days query param required (>= 1)' }); return; }
+    const visible = stateManager.getSnapshot().rooms.flatMap(room => room.sessions.map(session => ({ ...session, roomCwd: room.cwd, roomName: room.name })));
+    const stale = selectStaleSessions(visible, days, (session) => {
+      const transcript = resolveTranscriptPath(session);
+      if (!transcript) return null;
+      try { return fs.statSync(transcript).mtimeMs; } catch { return null; }
+    });
+    res.json({
+      sessions: stale.map(({ session, lastTouchedAt }) => ({
+        sessionId: session.sessionId,
+        name: session.proposedName ?? session.slug ?? session.sessionId.slice(0, 8),
+        cwd: session.roomCwd,
+        roomName: session.roomName,
+        lastTouchedAt: new Date(lastTouchedAt).toISOString(),
+      })),
+    });
+  });
+
   // Archive: full list
   app.get('/api/archive', (_req, res) => {
     res.json({ entries: archivePrState.apply(archiveManager.list()) });
@@ -1833,6 +1872,8 @@ export function registerApiRoutes(
         return;
       }
       const state = readTranscriptState(entry.transcriptPath);
+      // Viewing counts as "opened": bulk delete of old archives spares it.
+      archiveManager.markOpened(sessionId);
       res.json({
         sessionId,
         name: entry.name,
@@ -2063,7 +2104,10 @@ export function registerApiRoutes(
       // Archive terminates the session for every type, not just bridge — an
       // archived card whose Claude (and MCP servers) kept running was the
       // source of leaked processes and of auto-resume re-spawning it.
-      const pidToKill = capturedPid;
+      // A closed session's process is already gone, and its recorded pid may
+      // since belong to an unrelated process — never signal it. (A live PTY is
+      // still killed by deleteSession through its ptyId.)
+      const pidToKill = session.state === 'closed' ? undefined : capturedPid;
 
       // FAST PATH: yank session from state IMMEDIATELY, before any git/transcript I/O.
       // The setImmediate yield flushes the snapshot broadcast so the worker disappears
@@ -2172,6 +2216,7 @@ export function registerApiRoutes(
       res.status(500).json({ error: 'failed to restore transcript' });
       return;
     }
+    archiveManager.markOpened(sessionId);
     res.json({ ok: true, sessionId, cwd: entry.cwd, name: entry.name });
   });
 
@@ -2183,7 +2228,10 @@ export function registerApiRoutes(
       res.status(400).json({ error: 'timestamp query param required' });
       return;
     }
-    const transcriptPath = findTranscriptPathAnywhere(sessionId);
+    // A codex/opencode transcript lives outside ~/.claude/projects; only the
+    // session's own link finds it.
+    const session = stateManager.getSession(sessionId);
+    const transcriptPath = (session ? resolveTranscriptPath(session) : null) ?? findTranscriptPathAnywhere(sessionId);
     if (!transcriptPath) {
       res.json({ items: [] });
       return;

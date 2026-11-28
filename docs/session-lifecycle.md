@@ -20,6 +20,13 @@
 - `purgeStaleOverlordSessionFiles()` runs 30s after boot, then daily. Deletes records whose transcripts are missing or older than 2 days — **but only when the ovrId is not hydrated into `this.sessions`**. Since boot hydrates every active record with a transcript, only truly orphaned records (hydration failed) drop. Do not revive cwd-keyed or `lastActivity`-based purges.
 - **`.tmp` sweep.** `sessionStore.loadAll()` unlinks any leftover `*.tmp` in `active/` and `archive/` dirs before loading — crashed `atomic-write` calls leave these behind and they get mistaken for live records by casual inspection.
 
+## Archive: last opened & bulk delete
+
+- `OverlordSession.archive.lastOpenedAt` (ISO, optional) is stamped by `archiveManager.markOpened()` when an archived transcript is viewed (`GET /api/archive/:sessionId/transcript`) or cloned (`clone-prepare`), at most once per hour. Hover stats and search do not stamp.
+- The Archive tab's "Older than N days · Delete K" (`BulkPurge`, `selectOldArchives` in `client/src/lib/olderThan.ts`) deletes sessions whose `max(archivedAt, lastOpenedAt)` is older than N days. Notes are never selected. Manual only, two-step confirm; it calls `DELETE /api/archive/:sessionId` per session. No timer.
+- **Global cleanup** (Settings → General → Cleanup, `client/src/components/CleanupSettings.tsx`): the same two deletes across every room, plus "Archive old sessions". Its candidates come from `GET /api/cleanup/stale-sessions?days=N` (`selectStaleSessions` in `server/src/session/staleSessions.ts`): `closed`, no live PTY, not a note, transcript mtime older than N days; unknown age is never selected. Each action previews the list per room before a second click runs it, through the existing per-item endpoints (archive 2 at a time). Manual only.
+- Archiving a `closed` session never signals its recorded pid — the process is gone and the pid may have been reused.
+
 ## PTY Liveness in Snapshots
 
 - `sessionType: 'embedded'` on `OverlordSession` is **persisted** and outlives a server restart, but the corresponding PTY (tracked only in the in-memory `ovrToPty` map in `index.ts`) does NOT. After restart, every embedded record is PTY-less until the user re-spawns one.
@@ -60,3 +67,15 @@ A Claude session's `working` / `waiting` comes from where its transcript stands 
 
 Replaying real transcripts line by line, the raw state changed 711 times under the old rule and 65 times under this one (32 turns).
 
+## Continue with another agent
+
+The session's `⋯` menu on its desk card and conversation header offers **Continue with…** → **Claude · Subscription**, **Claude · API**, or **Codex**. This creates and selects a new session in the source working directory. The source agent is left in its current state. `POST /api/sessions/:sessionId/continue` accepts `provider: "claude" | "codex"` and, for Claude, `claudeAuthMode: "subscription" | "api"` (subscription by default).
+
+The target gets a short startup prompt pointing to a private handoff directory under `~/.claude/overlord/handoffs/`. It contains context (recent activity, intent, session notes, pins) and a full transcript copy, so clearing or deleting the original conversation cannot destroy the handoff. The recent feed is an excerpt; the agent can read the transcript for older context and complete tool results. `continuedFrom` records the source Overlord id without merging provider lineages.
+
+Claude billing is selected explicitly. Set `OVERLORD_ANTHROPIC_API_KEY` in the **server's environment** and restart the server to enable the API choice; `ANTHROPIC_API_KEY` is also accepted. Alternatively, save the key alone in `~/.claude/overlord/anthropic-api-key` with mode `0600` (or set `OVERLORD_ANTHROPIC_API_KEY_FILE` to another file). The file is read at launch, so changing it requires no server restart. `GET /api/claude-auth` exposes only whether a key is configured. The dedicated key is removed from ordinary child environments and injected as `ANTHROPIC_API_KEY` only into an explicitly selected API process. Subscription launches remove competing provider and token environment variables, keeping the saved Claude login. Claude CLI may ask to approve an API key on first use. No logout, automatic fallback, or automatic retry with different billing is performed. `claudeAuthMode` persists on the new Overlord session and is restored by the PTY manager for `--resume` launches, including boot resume. Shared Claude settings, such as an explicitly configured API key helper, remain under the user's control.
+
+**Merge conversation…** in the same session menu prepares source context for any chosen existing agent conversation, including closed sessions and sessions in other rooms. The picker searches by name, provider, room and folder. The target opens with a context message appended to its existing draft; the user reviews and sends it (resuming first if needed). Native CLI histories and files are retained. Context import is directional and does not merge git branches or switch the target's working directory or billing mode. Pending context is durable in browser local storage and is consumed once by the target composer. Routes: `GET /api/sessions/:sessionId/merge-targets`, `POST /api/sessions/:sessionId/merge` with `targetSessionId`.
+
+
+Codex transcript capture uses the PTY process's open rollout file (`lsof` on macOS, `/proc/<pid>/fd` on Linux), or an already-known provider session id. It does not select the newest file in the project folder: concurrent/resumed workers can otherwise claim each other's conversations. Ambiguous process handles are retried rather than guessed.

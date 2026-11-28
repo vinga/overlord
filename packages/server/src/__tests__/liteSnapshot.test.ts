@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toLiteSnapshot, clampFeedLimit } from '../session/liteSnapshot.js';
+import { toLiteSnapshot, clampFeedLimit, liteInactive } from '../session/liteSnapshot.js';
 import type { ActivityItem, OfficeSnapshot, Session } from '../types.js';
 
 function session(over: Partial<Session> = {}): Session {
@@ -40,7 +40,7 @@ describe('toLiteSnapshot', () => {
   it('drops everything the phone does not render', () => {
     const out = lite(snapshot([session()]));
     expect(Object.keys(out).sort()).toEqual(['lite', 'rooms', 'settings']);
-    expect(Object.keys(out.rooms[0]).sort()).toEqual(['id', 'name', 'sessions']);
+    expect(Object.keys(out.rooms[0]).sort()).toEqual(['cwd', 'id', 'name', 'sessions']);
     const s = out.rooms[0].sessions[0];
     for (const gone of ['subagents', 'inputTokens', 'model', 'pid', 'cwd', 'color', 'lastActivity']) {
       expect(s).not.toHaveProperty(gone);
@@ -56,17 +56,39 @@ describe('toLiteSnapshot', () => {
     expect(out.settings).toEqual({ roomsListOrder: ['room'], roomSessionOrder: { room: ['ovr-1'] } });
   });
 
-  it('leaves out closed sessions, shells, notes, and rooms left empty', () => {
+  it('leaves closed sessions, shells and notes out of the stream, and counts the closed ones', () => {
     const snap = snapshot([
       session({ sessionId: 'a', overlordId: 'ovr-a', state: 'closed' }),
       session({ sessionId: 'b', overlordId: 'ovr-b', sessionType: 'raw' }),
       session({ sessionId: 'c', overlordId: 'ovr-c', sessionType: 'note' }),
       session({ sessionId: 'd', overlordId: 'ovr-d' }),
     ]);
-    snap.rooms.push({ id: 'empty', name: 'empty', cwd: '/e', sessions: [session({ state: 'closed' })] } as never);
+    const out = lite(snap);
+    expect(out.rooms[0].sessions.map(s => s.sessionId)).toEqual(['d']);
+    expect(out.rooms[0].inactiveCount).toBe(1);
+  });
+
+  it('sends a room that has no live session, so it can be opened and used', () => {
+    const snap = snapshot([session({ state: 'closed' })]);
     const out = lite(snap);
     expect(out.rooms).toHaveLength(1);
-    expect(out.rooms[0].sessions.map(s => s.sessionId)).toEqual(['d']);
+    expect(out.rooms[0].sessions).toEqual([]);
+    expect(out.rooms[0].inactiveCount).toBe(1);
+    expect(out.rooms[0].cwd).toBe('/repo');
+  });
+
+  it('does not count a closed record whose lineage is live again', () => {
+    const out = lite(snapshot([
+      session({ sessionId: 'old', overlordId: 'ovr-1', state: 'closed' }),
+      session({ sessionId: 'new', overlordId: 'ovr-1' }),
+    ]));
+    expect(out.rooms[0]).not.toHaveProperty('inactiveCount');
+  });
+
+  it('sends the session the phone has open even when it is closed, with its folder', () => {
+    const open = session({ sessionId: 'x', overlordId: 'ovr-x', state: 'closed', activityFeed: [message('assistant', 'bye')] });
+    const s = lite(snapshot([open])).rooms[0].sessions[0];
+    expect(s).toMatchObject({ sessionId: 'x', state: 'closed', cwd: '/repo' });
   });
 
   it('shortens the list preview', () => {
@@ -141,6 +163,23 @@ describe('toLiteSnapshot', () => {
     expect(waking).not.toHaveProperty('scheduledWakeupAt');
   });
 
+  it('says what runs in the background', () => {
+    const idle = lite(snapshot([session()])).rooms[0].sessions[0];
+    expect(idle).not.toHaveProperty('liteBackgroundLabel');
+    const one = lite(snapshot([session({
+      backgroundTasks: [{ toolUseId: 't1', taskId: 'b1', description: 'Watch the deploy' }],
+    })])).rooms[0].sessions[0];
+    expect(one.liteBackgroundLabel).toBe('Watch the deploy');
+    const many = lite(snapshot([session({
+      backgroundTasks: [{ toolUseId: 't1', taskId: 'b1' }],
+      activeMonitors: [{ toolUseId: 't2', target: 'CI run' }],
+      scheduledWakeupAt: 123,
+    })])).rooms[0].sessions[0];
+    expect(many.liteBackgroundLabel).toBe('Background command +2');
+    const waking = lite(snapshot([session({ scheduledWakeupAt: 123, scheduledWakeupReason: 'check CI' })])).rooms[0].sessions[0];
+    expect(waking.liteBackgroundLabel).toBe('Wake-up: check CI');
+  });
+
   it('carries the star', () => {
     expect(lite(snapshot([session({ starred: true })])).rooms[0].sessions[0].starred).toBe(true);
     expect(lite(snapshot([session()])).rooms[0].sessions[0]).not.toHaveProperty('starred');
@@ -160,5 +199,21 @@ describe('clampFeedLimit', () => {
     expect(clampFeedLimit(1)).toBe(20);
     expect(clampFeedLimit(999999)).toBe(2000);
     expect(clampFeedLimit(120.7)).toBe(120);
+  });
+});
+
+describe('liteInactive', () => {
+  it('lists a room\'s closed agent sessions, newest activity first, one per lineage', () => {
+    const snap = snapshot([
+      session({ sessionId: 'a', overlordId: 'ovr-a', state: 'closed', proposedName: 'Old', lastActivity: '2026-11-27T10:00:00Z' }),
+      session({ sessionId: 'b', overlordId: 'ovr-b', state: 'closed', proposedName: 'Recent', lastActivity: '2026-11-28T10:00:00Z' }),
+      session({ sessionId: 'b0', overlordId: 'ovr-b', state: 'closed', proposedName: 'Recent', lastActivity: '2026-11-28T09:00:00Z' }),
+      session({ sessionId: 'n', overlordId: 'ovr-n', state: 'closed', sessionType: 'note' }),
+      session({ sessionId: 'live', overlordId: 'ovr-live' }),
+    ]);
+    const rows = liteInactive(snap.rooms[0]);
+    expect(rows.map(r => r.proposedName)).toEqual(['Recent', 'Old']);
+    expect(rows[0]).toMatchObject({ sessionId: 'b', overlordId: 'ovr-b', state: 'closed' });
+    expect(rows[0]).not.toHaveProperty('activityFeed');
   });
 });

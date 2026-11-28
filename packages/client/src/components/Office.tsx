@@ -77,6 +77,7 @@ interface OfficeProps {
 
 function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSession?: (kind?: 'session' | 'note' | 'raw') => void; onLogs?: () => void; onSettings?: () => void; onStats?: () => void }) {
   const [open, setOpen] = useState(false);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -105,8 +106,6 @@ function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSessio
     const r = btnRef.current.getBoundingClientRect();
     setMenuPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
   }, [open]);
-
-  if (!onNewSession && !onLogs && !onSettings && !onStats) return null;
 
   return (
     <div ref={ref} className={styles.headerMenu}>
@@ -146,6 +145,21 @@ function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSessio
               <span className={styles.headerMenuItemHint}>Pick a directory</span>
             </button>
           ))}
+          <button
+            className={styles.headerMenuItem}
+            onClick={() => { setOpen(false); setScratchpadOpen(true); }}
+            role="menuitem"
+            aria-haspopup="dialog"
+          >
+            <span className={styles.headerMenuItemIcon}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11.5 1.9l2.6 2.6L5.4 13.2l-3.3.7.7-3.3z" />
+                <path d="M9.8 3.6l2.6 2.6" />
+              </svg>
+            </span>
+            <span className={styles.headerMenuItemLabel}>Scratchpad</span>
+            <span className={styles.headerMenuItemHint}>Global notes</span>
+          </button>
           {onLogs && (
             <button
               className={styles.headerMenuItem}
@@ -199,6 +213,7 @@ function HeaderMenu({ onNewSession, onLogs, onSettings, onStats }: { onNewSessio
         </div>,
         document.body,
       )}
+      <ScratchpadPopup open={scratchpadOpen} onClose={() => setScratchpadOpen(false)} />
     </div>
   );
 }
@@ -569,8 +584,27 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
             </svg>
           </button>
         )}
+        {filterActive && onOpenAdvancedSearch && (
+          <button
+            className={styles.searchAdvanced}
+            onClick={() => {
+              const query = searchQuery.trim();
+              setSearchQuery('');
+              onOpenAdvancedSearch(query);
+            }}
+            title="Advanced search across all rooms (Enter)"
+            aria-label="Advanced search"
+          >
+            <svg viewBox="0 0 16 16" fill="none" width="14" height="14">
+              <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <path d="M4.5 6.5h4M6.5 4.5v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
         </div>
         {headerExtra}
+        <AgentVoiceToggle muted={!!snapshot?.settings?.agentSpeechMuted} className={styles.voiceBtn} />
         <HiddenRoomsPill
           hiddenRooms={hiddenRooms}
           attentionCount={hiddenAttentionCount}
@@ -591,28 +625,12 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
             </svg>
           </button>
         )}
-        {onOpenAdvancedSearch && (
-          <button
-            className={styles.advSearchBtn}
-            onClick={() => onOpenAdvancedSearch()}
-            title="Advanced search across all rooms"
-            aria-label="Advanced search"
-          >
-            <svg viewBox="0 0 16 16" fill="none" width="14" height="14">
-              <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              <path d="M4.5 6.5h4M6.5 4.5v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
-        )}
-        <AgentVoiceToggle muted={!!snapshot?.settings?.agentSpeechMuted} className={styles.voiceBtn} />
         <HeaderMenu
           onNewSession={onOpenDirectoryPicker}
           onLogs={onLogsClick}
           onSettings={onSettingsClick}
           onStats={onStatsClick}
         />
-        <ScratchpadPopup />
       </header>
       {/* Vertical dock: the session panel is pinned under the header with the
           room chips on its left (the panel reads --side-tabs-width); rooms

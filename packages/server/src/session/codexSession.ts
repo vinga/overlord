@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFile } from 'child_process';
 import type { StateManager } from './stateManager.js';
 
 /**
@@ -41,10 +42,8 @@ export function buildCodexResumeCommand(providerSessionId?: string): string {
  * `~/.codex/sessions/YYYY/MM/DD/rollout-<iso>-<uuid>.jsonl`. Its first line is a
  * `session_meta` record carrying the codex session id + cwd.
  *
- * Overlord spawns `codex` as a plain PTY (the CLI has no name-marker flag), so
- * the only way to link the spawned process to its transcript is to pick the
- * newest rollout in the same cwd written after the spawn. Same trick as the
- * opencode session-id capture.
+ * The PTY process's open rollout file proves ownership. Directory and mtime
+ * cannot distinguish concurrent workers in the same project.
  */
 export interface CodexRollout {
   sessionId: string;
@@ -115,6 +114,42 @@ function readMeta(filePath: string): { sessionId: string; cwd: string } | null {
   } catch {
     return null;
   }
+}
+
+/** Read paths from the process itself: cwd and modification time cannot prove
+ * ownership when several Codex workers are active in the same project. */
+async function processRolloutPaths(pid: number): Promise<string[]> {
+  if (process.platform === 'linux') {
+    try {
+      const directory = `/proc/${pid}/fd`;
+      const files = await fs.promises.readdir(directory);
+      const paths = await Promise.all(files.map(async fd => {
+        try { return await fs.promises.readlink(path.join(directory, fd)); } catch { return ''; }
+      }));
+      return paths.filter(p => /(?:^|\/)rollout-[^/]+\.jsonl$/.test(p));
+    } catch { return []; }
+  }
+  if (process.platform !== 'darwin') return [];
+  return new Promise(resolve => {
+    execFile('/usr/sbin/lsof', ['-a', '-p', String(pid), '-Fn'], { timeout: 2000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) { resolve([]); return; }
+      resolve(stdout.split('\n').filter(line => line.startsWith('n')).map(line => line.slice(1))
+        .filter(p => /(?:^|\/)rollout-[^/]+\.jsonl$/.test(p)));
+    });
+  });
+}
+
+export async function findCodexRolloutForPid(
+  pid: number,
+  readPaths: (pid: number) => Promise<string[]> = processRolloutPaths,
+): Promise<CodexRollout | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return null;
+  const paths = [...new Set(await readPaths(pid))];
+  // A process may briefly read a parent transcript while opening its own.
+  // Wait for the unique active file rather than guessing between them.
+  if (paths.length !== 1) return null;
+  const meta = readMeta(paths[0]);
+  return meta ? { sessionId: meta.sessionId, transcriptPath: paths[0] } : null;
 }
 
 /**
@@ -189,14 +224,16 @@ export function scheduleCodexTranscriptCapture(
   // spawn (or never, if the user just looks at the TUI). Poll fast at first,
   // then back off to 10s and keep going until the session is linked or closed.
   let attempts = 0;
-  const tick = () => {
+  const tick = async () => {
     attempts += 1;
     const session = stateManager.getSession(sessionId);
     if (!session || session.state === 'closed') return;
     if (session.transcriptPath && !opts.replaceExisting) return;
-    const found = findLatestCodexRollout(cwd, startedAfterMs);
-    // Two codex workers in one directory both see the same "newest rollout".
-    // Whoever links first owns it; the other keeps polling for its own.
+    const found = await findCodexRolloutForPid(session.pid)
+      ?? (session.providerSessionId ? findCodexRolloutBySessionId(session.providerSessionId) : null);
+    // Recheck after the process lookup: a closed/replaced PTY must not attach.
+    const current = stateManager.getSession(sessionId);
+    if (current !== session || current?.state === 'closed') return;
     const claimedByOther = found && stateManager.getAllSessionIds().some(id =>
       id !== sessionId && stateManager.getSession(id)?.transcriptPath === found.transcriptPath,
     );
@@ -205,7 +242,7 @@ export function scheduleCodexTranscriptCapture(
       console.log(`[codex] linked ${sessionId.slice(0, 18)} → ${found.transcriptPath}`);
       return;
     }
-    setTimeout(tick, attempts < 30 ? 1000 : 10_000).unref?.();
+    setTimeout(() => { void tick(); }, attempts < 30 ? 1000 : 10_000).unref?.();
   };
-  setTimeout(tick, 1000).unref?.();
+  setTimeout(() => { void tick(); }, 1000).unref?.();
 }

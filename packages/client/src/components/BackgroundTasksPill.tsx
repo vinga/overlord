@@ -49,7 +49,7 @@ export function BackgroundTasksPill({ tasks, progress }: Props) {
     : `Background · ${latest ?? first.description ?? 'command'}`;
 
   return (
-    <span className={`${styles.pill} ${styles.background}`} title={tooltip}>
+    <span className={styles.pill} title={tooltip}>
       <span className={styles.dot} />
       <span className={styles.label}>{label}</span>
     </span>

@@ -2117,6 +2117,170 @@ export function readTranscriptState(filePath: string): {
   }
 }
 
+/** Codex rollout lines → conversation feed (oldest first): a newest-first
+ *  scan capped at `maxMessages` messages. Shared by the live tail and the
+ *  "load older" page. */
+function codexFeed(lines: string[], maxMessages: number): {
+  activityFeed: ActivityItem[];
+  lastMessage?: string;
+  model?: string;
+  inputTokens?: number;
+  activeMonitors: ActiveMonitor[];
+} {
+  const MAX_CONTENT_LENGTH = 10000;
+  let lastMessage: string | undefined;
+  const activityFeed: ActivityItem[] = [];
+  let model: string | undefined;
+  let inputTokens: number | undefined;
+  const callDurations = new Map<string, number>();
+  // A Codex function call and its output are separate rollout records.  Keep
+  // the completed ids so a long-running Monitor is surfaced only until it
+  // actually returns, just like the Claude transcript path above.
+  const completedCallIds = new Set<string>();
+  const callOutputs = new Map<string, { text: string; wallMs?: number; isError: boolean }>();
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as {
+        type?: string;
+        payload?: {
+          type?: string;
+          call_id?: string;
+          output?: unknown;
+          duration?: { secs?: number; nanos?: number };
+          info?: { last_token_usage?: { input_tokens?: number; cached_input_tokens?: number } };
+        };
+      };
+      if (parsed.type === 'event_msg' && parsed.payload?.type === 'exec_command_end' && parsed.payload.call_id) {
+        const secs = parsed.payload.duration?.secs ?? 0;
+        const nanos = parsed.payload.duration?.nanos ?? 0;
+        callDurations.set(parsed.payload.call_id, Math.round((secs * 1000) + (nanos / 1_000_000)));
+      }
+      if (parsed.type === 'response_item' && parsed.payload?.type === 'function_call_output' && parsed.payload.call_id) {
+        completedCallIds.add(parsed.payload.call_id);
+      }
+      if (parsed.type === 'response_item'
+          && (parsed.payload?.type === 'function_call_output' || parsed.payload?.type === 'custom_tool_call_output')
+          && parsed.payload.call_id) {
+        callOutputs.set(parsed.payload.call_id, codexOutputText(parsed.payload.output));
+      }
+      if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count' && inputTokens === undefined) {
+        const usage = parsed.payload.info?.last_token_usage;
+        if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
+      }
+      if (parsed.type === 'session_meta' && model === undefined) {
+        const payload = parsed.payload as { model?: string } | undefined;
+        model = payload?.model;
+      }
+    } catch {
+      // skip
+    }
+  }
+
+  const activeMonitors: ActiveMonitor[] = [];
+  const seenMonitorCallIds = new Set<string>();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(lines[i]) as {
+        timestamp?: string;
+        type?: string;
+        payload?: {
+          type?: string;
+          role?: string;
+          phase?: string;
+          message?: string;
+          name?: string;
+          arguments?: string;
+          input?: string | Record<string, unknown>;
+          call_id?: string;
+          output?: string;
+          status?: string;
+        };
+      };
+
+      if (parsed.type === 'response_item' && parsed.payload?.type === 'message') {
+        const role = parsed.payload.role;
+        if (role !== 'user' && role !== 'assistant') continue;
+        const blocks = Array.isArray((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content)
+          ? ((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content ?? [])
+          : [];
+        const text = blocks
+          .map(block => block.text ?? '')
+          .join('\n')
+          .trim();
+        if (!text) continue;
+        if (role === 'assistant' && lastMessage === undefined) lastMessage = text.slice(0, 300);
+        activityFeed.unshift({
+          kind: 'message',
+          role: role as 'user' | 'assistant',
+          ...capMessage(text),
+          timestamp: parsed.timestamp,
+        });
+      } else if (parsed.type === 'response_item' && (parsed.payload?.type === 'function_call' || parsed.payload?.type === 'custom_tool_call') && parsed.payload.name) {
+        const item: ActivityItem = {
+          kind: 'tool',
+          toolName: parsed.payload.name,
+          content: parsed.payload.name,
+          timestamp: parsed.timestamp,
+        };
+        if (parsed.payload.name === 'exec' && typeof parsed.payload.input === 'string') {
+          const summary = summarizeCodexExec(parsed.payload.input);
+          item.toolName = summary.toolName;
+          item.content = summary.content;
+          item.inputJson = parsed.payload.input.slice(0, MAX_CONTENT_LENGTH);
+        } else if (parsed.payload.arguments) {
+          item.inputJson = parsed.payload.arguments;
+          try {
+            const args = JSON.parse(parsed.payload.arguments) as Record<string, unknown>;
+            item.content = describeInput(args);
+          } catch {
+            item.content = parsed.payload.arguments.slice(0, 300);
+          }
+        }
+        const output = parsed.payload.call_id ? callOutputs.get(parsed.payload.call_id) : undefined;
+        if (output) {
+          if (output.text) item.resultJson = output.text.slice(0, 2000);
+          if (output.isError) item.isError = true;
+        }
+        const durationMs = (parsed.payload.call_id ? callDurations.get(parsed.payload.call_id) : undefined) ?? output?.wallMs;
+        if (durationMs !== undefined) item.durationMs = durationMs;
+        activityFeed.unshift(item);
+
+        // Codex's tool calls use call_id rather than Claude's tool_use id.
+        // Both regular and custom calls occur in rollout files; a custom
+        // Monitor remains in_progress while it streams, whereas a regular
+        // function call is complete once its function_call_output is logged.
+        if (parsed.payload.name === 'Monitor' && parsed.payload.call_id
+            && !seenMonitorCallIds.has(parsed.payload.call_id)
+            && !completedCallIds.has(parsed.payload.call_id)
+            && parsed.payload.status !== 'completed') {
+          seenMonitorCallIds.add(parsed.payload.call_id);
+          let args: Record<string, unknown> = {};
+          const rawArgs = parsed.payload.arguments ?? parsed.payload.input;
+          if (typeof rawArgs === 'string') {
+            try { args = JSON.parse(rawArgs) as Record<string, unknown>; } catch { /* best effort */ }
+          } else if (rawArgs && typeof rawArgs === 'object') {
+            args = rawArgs;
+          }
+          const target = (typeof args.target === 'string' && args.target)
+            || (typeof args.threadName === 'string' && args.threadName)
+            || (typeof args.threadId === 'string' && args.threadId)
+            || (typeof args.id === 'string' && args.id)
+            || '';
+          const until = typeof args.until === 'string' ? args.until : undefined;
+          activeMonitors.push({ toolUseId: parsed.payload.call_id, target, startedAt: parsed.timestamp, until });
+        }
+      } else if (parsed.type === 'event_msg' && parsed.payload?.type === 'agent_message' && parsed.payload.message && lastMessage === undefined) {
+        lastMessage = parsed.payload.message.slice(0, 300);
+      }
+
+      const messageCount = activityFeed.filter(item => item.kind === 'message').length;
+      if (messageCount >= maxMessages) break;
+    } catch {
+      // skip
+    }
+  }
+  return { activityFeed, lastMessage, model, inputTokens, activeMonitors };
+}
 function readCodexTranscriptState(filePath: string): {
   state: WorkerState;
   lastActivity: string;
@@ -2165,160 +2329,10 @@ function readCodexTranscriptState(filePath: string): {
     const tailLines = readFileTail(filePath, stat.size);
     const last30 = tailLines.slice(-(MAX_FEED_MESSAGES * 20));
 
-    let lastMessage: string | undefined;
-    const activityFeed: ActivityItem[] = [];
-    let model: string | undefined;
-    let inputTokens: number | undefined;
+    const { lastMessage, activityFeed, model, inputTokens, activeMonitors } = codexFeed(last30, MAX_FEED_MESSAGES);
     let stateHint: TranscriptCache['stateHint'] = 'none';
     let state: WorkerState = 'waiting';
 
-    const callDurations = new Map<string, number>();
-    // A Codex function call and its output are separate rollout records.  Keep
-    // the completed ids so a long-running Monitor is surfaced only until it
-    // actually returns, just like the Claude transcript path above.
-    const completedCallIds = new Set<string>();
-    const callOutputs = new Map<string, { text: string; wallMs?: number; isError: boolean }>();
-    for (const line of last30) {
-      try {
-        const parsed = JSON.parse(line) as {
-          type?: string;
-          payload?: {
-            type?: string;
-            call_id?: string;
-            output?: unknown;
-            duration?: { secs?: number; nanos?: number };
-            info?: { last_token_usage?: { input_tokens?: number; cached_input_tokens?: number } };
-          };
-        };
-        if (parsed.type === 'event_msg' && parsed.payload?.type === 'exec_command_end' && parsed.payload.call_id) {
-          const secs = parsed.payload.duration?.secs ?? 0;
-          const nanos = parsed.payload.duration?.nanos ?? 0;
-          callDurations.set(parsed.payload.call_id, Math.round((secs * 1000) + (nanos / 1_000_000)));
-        }
-        if (parsed.type === 'response_item' && parsed.payload?.type === 'function_call_output' && parsed.payload.call_id) {
-          completedCallIds.add(parsed.payload.call_id);
-        }
-        if (parsed.type === 'response_item'
-            && (parsed.payload?.type === 'function_call_output' || parsed.payload?.type === 'custom_tool_call_output')
-            && parsed.payload.call_id) {
-          callOutputs.set(parsed.payload.call_id, codexOutputText(parsed.payload.output));
-        }
-        if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count' && inputTokens === undefined) {
-          const usage = parsed.payload.info?.last_token_usage;
-          if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
-        }
-        if (parsed.type === 'session_meta' && model === undefined) {
-          const payload = parsed.payload as { model?: string } | undefined;
-          model = payload?.model;
-        }
-      } catch {
-        // skip
-      }
-    }
-
-    const activeMonitors: ActiveMonitor[] = [];
-    const seenMonitorCallIds = new Set<string>();
-    for (let i = last30.length - 1; i >= 0; i--) {
-      try {
-        const parsed = JSON.parse(last30[i]) as {
-          timestamp?: string;
-          type?: string;
-          payload?: {
-            type?: string;
-            role?: string;
-            phase?: string;
-            message?: string;
-            name?: string;
-            arguments?: string;
-            input?: string | Record<string, unknown>;
-            call_id?: string;
-            output?: string;
-            status?: string;
-          };
-        };
-
-        if (parsed.type === 'response_item' && parsed.payload?.type === 'message') {
-          const role = parsed.payload.role;
-          if (role !== 'user' && role !== 'assistant') continue;
-          const blocks = Array.isArray((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content)
-            ? ((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content ?? [])
-            : [];
-          const text = blocks
-            .map(block => block.text ?? '')
-            .join('\n')
-            .trim();
-          if (!text) continue;
-          if (role === 'assistant' && lastMessage === undefined) lastMessage = text.slice(0, 300);
-          activityFeed.unshift({
-            kind: 'message',
-            role: role as 'user' | 'assistant',
-            ...capMessage(text),
-            timestamp: parsed.timestamp,
-          });
-        } else if (parsed.type === 'response_item' && (parsed.payload?.type === 'function_call' || parsed.payload?.type === 'custom_tool_call') && parsed.payload.name) {
-          const item: ActivityItem = {
-            kind: 'tool',
-            toolName: parsed.payload.name,
-            content: parsed.payload.name,
-            timestamp: parsed.timestamp,
-          };
-          if (parsed.payload.name === 'exec' && typeof parsed.payload.input === 'string') {
-            const summary = summarizeCodexExec(parsed.payload.input);
-            item.toolName = summary.toolName;
-            item.content = summary.content;
-            item.inputJson = parsed.payload.input.slice(0, MAX_CONTENT_LENGTH);
-          } else if (parsed.payload.arguments) {
-            item.inputJson = parsed.payload.arguments;
-            try {
-              const args = JSON.parse(parsed.payload.arguments) as Record<string, unknown>;
-              item.content = describeInput(args);
-            } catch {
-              item.content = parsed.payload.arguments.slice(0, 300);
-            }
-          }
-          const output = parsed.payload.call_id ? callOutputs.get(parsed.payload.call_id) : undefined;
-          if (output) {
-            if (output.text) item.resultJson = output.text.slice(0, 2000);
-            if (output.isError) item.isError = true;
-          }
-          const durationMs = (parsed.payload.call_id ? callDurations.get(parsed.payload.call_id) : undefined) ?? output?.wallMs;
-          if (durationMs !== undefined) item.durationMs = durationMs;
-          activityFeed.unshift(item);
-
-          // Codex's tool calls use call_id rather than Claude's tool_use id.
-          // Both regular and custom calls occur in rollout files; a custom
-          // Monitor remains in_progress while it streams, whereas a regular
-          // function call is complete once its function_call_output is logged.
-          if (parsed.payload.name === 'Monitor' && parsed.payload.call_id
-              && !seenMonitorCallIds.has(parsed.payload.call_id)
-              && !completedCallIds.has(parsed.payload.call_id)
-              && parsed.payload.status !== 'completed') {
-            seenMonitorCallIds.add(parsed.payload.call_id);
-            let args: Record<string, unknown> = {};
-            const rawArgs = parsed.payload.arguments ?? parsed.payload.input;
-            if (typeof rawArgs === 'string') {
-              try { args = JSON.parse(rawArgs) as Record<string, unknown>; } catch { /* best effort */ }
-            } else if (rawArgs && typeof rawArgs === 'object') {
-              args = rawArgs;
-            }
-            const target = (typeof args.target === 'string' && args.target)
-              || (typeof args.threadName === 'string' && args.threadName)
-              || (typeof args.threadId === 'string' && args.threadId)
-              || (typeof args.id === 'string' && args.id)
-              || '';
-            const until = typeof args.until === 'string' ? args.until : undefined;
-            activeMonitors.push({ toolUseId: parsed.payload.call_id, target, startedAt: parsed.timestamp, until });
-          }
-        } else if (parsed.type === 'event_msg' && parsed.payload?.type === 'agent_message' && parsed.payload.message && lastMessage === undefined) {
-          lastMessage = parsed.payload.message.slice(0, 300);
-        }
-
-        const messageCount = activityFeed.filter(item => item.kind === 'message').length;
-        if (messageCount >= MAX_FEED_MESSAGES) break;
-      } catch {
-        // skip
-      }
-    }
 
     for (let i = last30.length - 1; i >= 0; i--) {
       try {
@@ -2811,6 +2825,11 @@ export function readActivityBefore(filePath: string, beforeTimestamp: string, li
     hasMoreBefore = total > windowSize;
   } catch { return { items: [], hasMore: false }; }
   if (window.length === 0) return { items: [], hasMore: false };
+  if (isCodexTranscript(filePath)) {
+    const { activityFeed: items } = codexFeed(window, limit);
+    const messages = items.filter(it => it.kind === 'message').length;
+    return { items, hasMore: hasMoreBefore || messages >= limit };
+  }
   const MAX_CONTENT = 10000;
   const activityFeed: ActivityItem[] = [];
   let messageCount = 0;

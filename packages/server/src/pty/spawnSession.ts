@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import type { PtyManager } from './ptyManager.js';
 import type { StateManager } from '../session/stateManager.js';
-import type { WorkerIcon } from '../types.js';
+import type { WorkerIcon, OverlordSession } from '../types.js';
 import { log } from '../logger.js';
 
 /**
@@ -37,6 +37,8 @@ export interface SpawnOptions {
   icon?: WorkerIcon;
   /** WS-owned session set to register the ids into (WS path only). */
   sessions?: Set<string>;
+  /** Metadata to apply once the fresh Claude session adopts its reserved id. */
+  metadata?: Pick<OverlordSession, 'claudeAuthMode' | 'continuedFrom' | 'group' | 'roomCwd'>;
 }
 
 export function spawnClaudeSession(
@@ -75,6 +77,7 @@ export function spawnClaudeSession(
   }
   // Same for the name: the first `{pid}.json` may not carry `--name` yet.
   if (name) ctx.stateManager.trackPendingSpawnName(ovrId, name);
+  if (opts.metadata) ctx.stateManager.trackPendingSpawnMetadata(ovrId, opts.metadata);
 
   ctx.broadcastRaw({ type: 'terminal:spawned', sessionId: ovrId, pid: 0 });
 
@@ -90,12 +93,13 @@ export function spawnClaudeSession(
   const prompt = opts.prompt?.trim();
   if (prompt) args.push(prompt.startsWith('-') ? ` ${prompt}` : prompt);
   try {
-    ctx.ptyManager.spawn(ptySessionId, cwd, cols, rows, args);
+    ctx.ptyManager.spawn(ptySessionId, cwd, cols, rows, args, undefined, 0, opts.metadata?.claudeAuthMode);
   } catch (err) {
     ctx.ovrToPty.delete(ovrId);
     ctx.ptyToOvr.delete(ptySessionId);
     ctx.stateManager.clearPendingSpawnIcon(ovrId);
     ctx.stateManager.clearPendingSpawnName(ovrId);
+    if (opts.metadata) ctx.stateManager.clearPendingSpawnMetadata(ovrId);
     const e = err as Error & { ovrId?: string };
     e.ovrId = ovrId;
     throw e;

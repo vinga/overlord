@@ -6,6 +6,8 @@ import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { fetchShellHistoryLines, trimShellHistory, SHELL_HISTORY_KEEP_LINES } from '../lib/shellHistory';
 import { groupNames, putGroup, renameGroup } from '../lib/sessionGroups';
 import { putStar } from '../lib/sessionStar';
+import { continueSession } from '../lib/sessionContinuation';
+import { MergeSessionPicker } from './MergeSessionPicker';
 
 /** Session burger menu — shared by the desk card (Room) and the detail panel header. */
 export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNewSession, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
@@ -30,6 +32,28 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
   const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
   const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const isRaw = session.sessionType === 'raw';
+  const [continueView, setContinueView] = useState(false);
+  const [mergeView, setMergeView] = useState(false);
+  React.useEffect(() => { if (!open) setMergeView(false); }, [open]);
+  const [continuing, setContinuing] = useState(false);
+  const continuingRef = React.useRef(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  React.useEffect(() => { if (!open) { setContinueView(false); setContinueError(null); } }, [open]);
+  const continueWith = async (provider: 'claude' | 'codex', claudeAuthMode?: 'subscription' | 'api') => {
+    if (continuingRef.current) return;
+    continuingRef.current = true;
+    setContinuing(true);
+    setContinueError(null);
+    try {
+      await continueSession(session.sessionId, provider, claudeAuthMode);
+      setOpen(false);
+    } catch (error) {
+      setContinueError((error as Error).message);
+    } finally {
+      continuingRef.current = false;
+      setContinuing(false);
+    }
+  };
   // Shell history length, fetched each time the menu opens (raw sessions only).
   const [historyLines, setHistoryLines] = useState<number | null>(null);
   // "Group" swaps the menu body for the group picker; null = main items.
@@ -143,7 +167,21 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, padding: 4,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)', zIndex: 10000, minWidth: 140,
         }}>
-          {roomView ? (
+          {mergeView ? <MergeSessionPicker sourceId={session.sessionId} onBack={() => setMergeView(false)} onDone={() => setOpen(false)} /> : continueView ? <>
+            <MenuItem icon={ICONS.back} label="Continue with…" disabled={continuing} onClick={() => setContinueView(false)} />
+            <MenuDivider />
+            <div style={{ padding: '6px 12px', maxWidth: 230, fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>
+              Starts a new agent with this conversation and folder. The original session stays available.
+            </div>
+            <MenuItem icon={ICONS.conversation} label="Claude · Subscription" disabled={continuing}
+              onClick={(e) => { e.stopPropagation(); void continueWith('claude', 'subscription'); }} />
+            <MenuItem icon={ICONS.conversation} label="Claude · API" disabled={continuing} title="Uses API billing only when explicitly selected"
+              onClick={(e) => { e.stopPropagation(); void continueWith('claude', 'api'); }} />
+            <MenuItem icon={ICONS.conversation} label="Codex" disabled={continuing}
+              onClick={(e) => { e.stopPropagation(); void continueWith('codex'); }} />
+            {continuing && <div role="status" style={{ padding: '6px 12px', fontSize: 12 }}>Starting agent…</div>}
+            {continueError && <div role="alert" style={{ padding: '6px 12px', maxWidth: 250, fontSize: 12, color: '#ff6b6b' }}>{continueError}</div>}
+          </> : roomView ? (
             <RoomPicker
               rooms={rooms}
               error={roomError}
@@ -200,6 +238,14 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
           )}
           {onNewSession && <MenuItem icon={ICONS.newSession} label="New session here" title="Quick spawn in this room and switch to it" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onNewSession)} />}
           {onClone && <MenuItem icon={ICONS.clone} label="Clone" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onClone)} />}
+          {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
+            <MenuItem icon={ICONS.conversation} label="Continue with…" title="Continue this conversation with a new Claude or Codex agent"
+              onClick={(e) => { e.stopPropagation(); setContinueView(true); }} />
+          )}
+          {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
+            <MenuItem icon={ICONS.conversation} label="Merge conversation…" title="Add this conversation's context to an existing session"
+              onClick={(e) => { e.stopPropagation(); setMergeView(true); }} />
+          )}
           {onClear && <MenuItem icon={ICONS.clear} label="Clear" hover="#fb923c" hoverBg="rgba(251,146,60,0.1)" onClick={act(onClear)} />}
           {isRaw && (historyLines !== null && historyLines > SHELL_HISTORY_KEEP_LINES ? (
             <MenuItem
@@ -349,20 +395,21 @@ function MenuInput({ label, placeholder, initial, onSubmit, onCancel }: {
 
 const MENU_TEXT = 'rgba(255,255,255,0.7)';
 
-function MenuItem({ icon, label, hint, title, onClick, done, color = MENU_TEXT, hover = '#cbd5e1', hoverBg = 'rgba(148,163,184,0.15)' }: {
+function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = MENU_TEXT, hover = '#cbd5e1', hoverBg = 'rgba(148,163,184,0.15)' }: {
   icon: React.ReactNode; label: string; hint?: string; title?: string; onClick: (e: React.MouseEvent) => void;
   /** Transient success state (after a copy) — green, no hover recolor. */
-  done?: boolean; color?: string; hover?: string; hoverBg?: string;
+  done?: boolean; disabled?: boolean; color?: string; hover?: string; hoverBg?: string;
 }) {
   const base = done ? '#22c55e' : color;
   return (
     <button
       onClick={onClick}
+      disabled={disabled}
       title={title}
       style={{
         display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '7px 12px',
         background: 'none', border: 'none', borderRadius: 5, color: base,
-        fontSize: 13, textAlign: 'left', cursor: 'pointer', whiteSpace: 'nowrap',
+        fontSize: 13, textAlign: 'left', cursor: disabled ? 'wait' : 'pointer', opacity: disabled ? 0.5 : 1, whiteSpace: 'nowrap',
       }}
       onMouseEnter={(e) => { e.currentTarget.style.background = hoverBg; if (!done) e.currentTarget.style.color = hover; }}
       onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = base; }}

@@ -35,7 +35,7 @@ const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: 
     <button className={styles.row} onClick={() => onOpen(row)}>
       <span className={styles.rowName}>{showStar && row.session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
       {showRoom && <span className={styles.rowRoom}>{row.roomName}</span>}
-      <StatusBadge status={row.status} />
+      <StatusBadge status={row.status} detail={row.statusDetail} />
       {preview && <span className={styles.rowPreview}>{preview}</span>}
     </button>
   );

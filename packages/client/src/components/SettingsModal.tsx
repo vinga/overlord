@@ -5,6 +5,7 @@ import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import { KOKORO_VOICES, kokoro, type KokoroState } from '../lib/kokoroVoice';
 import { ReplyVoice } from '../lib/speechOutput';
 import { LazyMcpSettings } from './LazyMcpSettings';
+import { CleanupSettings } from './CleanupSettings';
 import { normalizeSpawnDefault, type SpawnProvider } from './quickSpawn';
 import styles from './SettingsModal.module.css';
 
@@ -23,6 +24,7 @@ export type PageId =
   | 'general.layout'
   | 'general.conversation'
   | 'general.voice'
+  | 'general.cleanup'
   | 'ai'
   | 'ai.intent'
   | 'integrations'
@@ -48,6 +50,7 @@ const TREE: TreeNode[] = [
       { id: 'general.layout', label: 'Layout', keywords: 'layout dock panel bottom right side portrait landscape vertical monitor orientation split chat rooms tabs chips sessions dots' },
       { id: 'general.conversation', label: 'Conversation', keywords: 'sticky pinned user message feed prompt header detail panel' },
       { id: 'general.voice', label: 'Voice', keywords: 'voice mic microphone dictation speech stt start word stop word wake hands free language mute say agents speak' },
+      { id: 'general.cleanup', label: 'Cleanup', keywords: 'cleanup clean bulk delete remove purge old archive archived sessions plans all rooms global days stale' },
     ],
   },
   {
@@ -549,6 +552,9 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
             </div>
           </>
         );
+
+      case 'general.cleanup':
+        return <CleanupSettings />;
 
       case 'ai.intent':
         return (

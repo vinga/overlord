@@ -18,6 +18,8 @@ import { orderKey, sortRoomSessions } from '../lib/roomSessionOrder';
 import { putGroup, splitDeskSections } from '../lib/sessionGroups';
 import { GitBranchBadge } from './GitBranchBadge';
 import { ArchiveStatsTooltip } from './ArchiveStatsTooltip';
+import { BulkPurge } from './BulkPurge';
+import { DEFAULT_PURGE_DAYS, selectOldArchives } from '../lib/olderThan';
 import { ROOM_PREFIX_ENABLED } from '../config/featureFlags';
 import { useDeskResize } from '../hooks/useDeskResize';
 import { spanPx, rowsForPx, DESK_CELL_W, DESK_CELL_H } from '../lib/deskGrid';
@@ -355,6 +357,12 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntry[]>([]);
   const [archiveExpanded, setArchiveExpanded] = useState(false);
   const [confirmDeleteArchiveId, setConfirmDeleteArchiveId] = useState<string | null>(null);
+  const [archivePurgeDays, setArchivePurgeDays] = useState<number>(DEFAULT_PURGE_DAYS);
+  // Archived sessions nobody opened for that long (notes excluded) — see selectOldArchives.
+  const oldArchiveIds = React.useMemo(
+    () => selectOldArchives(archiveEntries, archivePurgeDays).map(e => e.sessionId),
+    [archiveEntries, archivePurgeDays],
+  );
 
   const fetchArchive = React.useCallback(() => {
     fetch(`/api/archive/by-room/${encodeURIComponent(room.id)}`)
@@ -841,6 +849,21 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
             <span>Archive</span>
             <span className={styles.archiveCount}>{archiveEntries.length}</span>
           </button>}
+          {bare && (
+            <div className={styles.archiveBulkBar}>
+              <span className={styles.archiveBulkTitle}>Archive</span>
+              <span className={styles.archiveBulkCount}>{archiveEntries.length}</span>
+              <BulkPurge
+                ids={oldArchiveIds}
+                days={archivePurgeDays}
+                onDaysChange={setArchivePurgeDays}
+                noun={['session', 'sessions']}
+                staleVerb="not opened"
+                deleteUrl={id => `/api/archive/${encodeURIComponent(id)}`}
+                onDone={fetchArchive}
+              />
+            </div>
+          )}
           {(archiveExpanded || bare) && (
             <ul className={styles.archiveList}>
               {groupArchiveByTime(archiveEntries).flatMap(group => [

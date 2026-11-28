@@ -448,6 +448,10 @@ export interface PullRequestSnapshot {
  *   2. `archive` block is populated (frozen snapshot: roomId, name, gitBranch, PR, transcripts)
  */
 export interface OverlordSession {
+  /** Explicit per-session Claude billing; never selected automatically. */
+  claudeAuthMode?: 'subscription' | 'api';
+  /** Source conversation copied when continuing with a new agent. */
+  continuedFrom?: string;
   overlordId: string;
   cwd: string;
   startedAt: number;
@@ -553,6 +557,9 @@ export interface OverlordSession {
   /** Presence = archived. Written when the record moves to the archive dir. */
   archive?: {
     archivedAt: string;
+    /** ISO time the archived transcript was last viewed or cloned. Absent until
+     *  the first open — age then counts from `archivedAt`. */
+    lastOpenedAt?: string;
     roomId: string;
     name: string;
     gitBranch?: string;

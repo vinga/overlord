@@ -73,10 +73,10 @@ const Block = React.memo(function Block({ block, assistantName }: { block: FeedB
   const mine = block.kind === 'user';
   return (
     <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant}`}>
-      <div className={styles.messageAuthor}>
-        {mine ? 'You' : assistantName}
-        {mine && block.pending && <span className={styles.messagePending}> · sending…</span>}
-      </div>
+      {/* The yellow bar already says whose message it is; no "You" line. */}
+      {mine
+        ? block.pending && <div className={styles.messageAuthor}><span className={styles.messagePending}>sending…</span></div>
+        : <div className={styles.messageAuthor}>{assistantName}</div>}
       {mine ? <div className={styles.userText}>{block.text}</div> : <Markdown text={block.text} />}
     </article>
   );
@@ -294,7 +294,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
         <div className={styles.convTitle}>
           <span className={styles.convName}>{session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
           <span className={styles.rowRoom}>{row.roomName}</span>
-          <StatusBadge status={row.status} />
+          <StatusBadge status={row.status} detail={row.statusDetail} />
         </div>
         <button className={styles.menuBtn} aria-label="More actions" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
           <span aria-hidden="true">⋯</span>

@@ -25,7 +25,7 @@ import { jiraKeyOfPin, prRefOfPin, pinnedJiraKeys, pinnedPrRefs, withoutPinsFor,
 import { ClearLifecycleManager } from './clearLifecycleManager.js';
 import { PtyResumeTracker } from './ptyResumeTracker.js';
 import { OvrIdReservation } from './ovrIdReservation.js';
-import { PendingSpawnIcons, PendingSpawnNames } from './pendingSpawnIcons.js';
+import { PendingSpawnIcons, PendingSpawnNames, PendingSpawnValues } from './pendingSpawnIcons.js';
 import { normalizePath } from './pathNormalize.js';
 import { log } from '../logger.js';
 
@@ -945,6 +945,15 @@ export class StateManager {
   // `--name` given at spawn, keyed like the icon. claude's first `{pid}.json`
   // can lack `name` (or never appear), which used to leave the record nameless.
   private pendingSpawnNames = new PendingSpawnNames();
+  private pendingSpawnMetadata = new PendingSpawnValues<Partial<OverlordSession>>();
+
+  trackPendingSpawnMetadata(ovrId: string, metadata: Partial<OverlordSession>): void {
+    this.pendingSpawnMetadata.track(ovrId, metadata);
+  }
+
+  clearPendingSpawnMetadata(ovrId: string): void {
+    this.pendingSpawnMetadata.clear(ovrId);
+  }
 
   trackPendingSpawnName(ovrId: string, name: string): void {
     this.pendingSpawnNames.track(ovrId, name);
@@ -1416,6 +1425,13 @@ export class StateManager {
       && !existingSession;
     if (!isPhantom) {
       const rec = sessionStore.ensureFromLive(session);
+      const spawnMetadata = this.pendingSpawnMetadata.peek(overlordId);
+      if (spawnMetadata) {
+        sessionStore.patch(overlordId, spawnMetadata);
+        session.group = spawnMetadata.group ?? session.group;
+        session.roomCwd = spawnMetadata.roomCwd ?? session.roomCwd;
+        this.pendingSpawnMetadata.clear(overlordId);
+      }
       // ensureFromLive seeds `icon` only when it creates the record. If the
       // record already existed (e.g. a resume adopting this lineage), patch it —
       // then drop the queue entry now that it's durable.
@@ -3610,6 +3626,13 @@ export class StateManager {
     sessionStore.patch(rec.overlordId, { roomCwd: home ? undefined : target.cwd });
     this.onChange();
     return { ok: true, overlordId: rec.overlordId, room: { id: target.id, name: target.name, cwd: target.cwd }, home };
+  }
+
+  /** A room's stored config changed outside this class (hidden flag): send
+   *  the snapshot now rather than with the next unrelated change, so every
+   *  device sees a room hidden or shown as it happens. */
+  roomConfigChanged(): void {
+    this.onChange();
   }
 
   setRoomPins(cwd: string, pins: Pin[]): void {
