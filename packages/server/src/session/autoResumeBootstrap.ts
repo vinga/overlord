@@ -29,6 +29,14 @@ export interface AutoResumeDeps {
   /** Sessions that had a live PTY at the previous shutdown, consumed once at
    *  boot. `null` = no capture (crash / kill -9) ⇒ resume nothing. */
   liveAtShutdown: LiveAtShutdownEntry[] | null;
+  /** Announces a resumed Codex/OpenCode PTY to connected clients. Auto-resume
+   *  runs after the first client connected, so the connect-time link replay
+   *  missed it; claude PTYs are announced by the marker check instead. */
+  broadcastRaw?: (msg: object) => void;
+}
+
+function announceManagedPty(deps: AutoResumeDeps, sessionId: string): void {
+  deps.broadcastRaw?.({ type: 'terminal:linked', ovrId: sessionId, ptySessionId: sessionId, claudeSessionId: sessionId, replay: true });
 }
 
 /**
@@ -223,6 +231,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);
         ptyToOvr.set(sessionId, sessionId);
+        announceManagedPty(deps, sessionId);
         console.log(`[auto-resume] resumed OpenCode PTY ${sessionId.slice(0, 8)}`);
         return sessionId;
       } catch (err) {
@@ -241,6 +250,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
         ovrToPty.set(sessionId, sessionId);
         ptyToOvr.set(sessionId, sessionId);
         scheduleCodexTranscriptCapture(stateManager, sessionId, cwd, startedAfterMs, { replaceExisting: true });
+        announceManagedPty(deps, sessionId);
         console.log(`[auto-resume] resumed Codex PTY ${sessionId.slice(0, 18)}`);
         return sessionId;
       } catch (err) {

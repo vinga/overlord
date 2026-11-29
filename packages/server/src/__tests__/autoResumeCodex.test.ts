@@ -33,6 +33,7 @@ function makeDeps() {
     ptyToOvr: new Map<string, string>(),
     linkageTracker: { trackResume: vi.fn() },
     liveAtShutdown: [{ ovrId: CODEX_SID, sessionId: CODEX_SID, pid: 1 }],
+    broadcastRaw: vi.fn(),
   } as unknown as AutoResumeDeps;
   return { deps, spawn, revive };
 }
@@ -54,5 +55,7 @@ describe('auto-resume of a Codex session', () => {
     expect(revive).toHaveBeenCalledWith(CODEX_SID, 4242);
     expect(deps.ovrToPty.get(CODEX_SID)).toBe(CODEX_SID);
     expect(capture).toHaveBeenCalledWith(deps.stateManager, CODEX_SID, '/repo', expect.any(Number), { replaceExisting: true });
+    // Clients connected before auto-resume ran must learn the PTY is live.
+    expect(deps.broadcastRaw).toHaveBeenCalledWith(expect.objectContaining({ type: 'terminal:linked', ovrId: CODEX_SID, replay: true }));
   });
 });

@@ -2925,7 +2925,9 @@ const currentDisplayName =
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const isPty = selectedSession ? isPtySession(effectiveOvrId) : false;
+  // Server truth (ptyAlive) first: the client set only learns of PTYs through
+  // terminal:spawned/linked, which a PTY spawned outside this client can miss.
+  const isPty = selectedSession ? (selectedSession.ptyAlive === true || isPtySession(effectiveOvrId)) : false;
   const isExited = selectedSession ? exitedSessions.has(effectiveOvrId) : false;
   const sessionError = selectedSession ? getError(effectiveOvrId) : undefined;
   // Treat embedded sessions with no live PTY as needing resume even when state

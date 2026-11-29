@@ -234,9 +234,14 @@ export function scheduleCodexTranscriptCapture(
     // Recheck after the process lookup: a closed/replaced PTY must not attach.
     const current = stateManager.getSession(sessionId);
     if (current !== session || current?.state === 'closed') return;
-    const claimedByOther = found && stateManager.getAllSessionIds().some(id =>
-      id !== sessionId && stateManager.getSession(id)?.transcriptPath === found.transcriptPath,
-    );
+    // Only a live session blocks the claim. A closed one keeps its old
+    // transcriptPath, and `codex resume` appends to that same rollout — so a
+    // worker resuming an old thread would otherwise never link (PTY, no chat).
+    const claimedByOther = found && stateManager.getAllSessionIds().some(id => {
+      if (id === sessionId) return false;
+      const other = stateManager.getSession(id);
+      return other?.transcriptPath === found.transcriptPath && other.state !== 'closed';
+    });
     if (found && !claimedByOther) {
       stateManager.attachProviderTranscript(sessionId, found.transcriptPath, found.sessionId);
       console.log(`[codex] linked ${sessionId.slice(0, 18)} → ${found.transcriptPath}`);

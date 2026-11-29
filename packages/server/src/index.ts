@@ -893,7 +893,7 @@ if (liveAtShutdown === null) {
 }
 
 function autoResumePtySessions(): Promise<void> {
-  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown });
+  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown, broadcastRaw });
 }
 // auto-resume is now triggered on first client WebSocket connection (see wss.on('connection'))
 
