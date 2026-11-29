@@ -82,3 +82,17 @@
 .ticketMove button:hover:not(:disabled) { color: #fff; border-color: rgba(96,165,250,.5); background: rgba(96,165,250,.16); }
 .ticketMove button:disabled { opacity: .3; cursor: default; }
 
+
+/* "Mentioned · n": PRs the session only printed or looked up, collapsed. */
+.mentionedToggle {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 0; padding: 4px 2px; min-height: 28px;
+  border: none; background: none; color: #a0a0ac; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.mentionedToggle:hover, .mentionedToggle:focus-visible { color: #e8e8e8; }
+.mentionedItem { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 6px; }
+.mentionedItem > :first-child { align-self: stretch; }
+.promote {
+  min-height: 28px; padding: 2px 8px; border: 1px solid rgba(255,255,255,.14); border-radius: 4px;
+  background: transparent; color: #c8c8d2; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.promote:hover, .promote:focus-visible { border-color: rgba(167,139,250,.6); color: #fff; background: rgba(167,139,250,.12); }

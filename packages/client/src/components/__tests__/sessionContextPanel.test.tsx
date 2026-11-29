@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionContextPanel } from '../SessionContextPanel';
 import type { Room, Session } from '../../types';
+import { setPrMeta } from '../../hooks/usePrMeta';
 
 const room: Room = { id: 'project', name: 'Project', cwd: '/project', sessions: [] };
 const session = {
@@ -66,7 +67,7 @@ describe('workspace context', () => {
 
   it('shows the selected session ticket, PR, plan card and pins; the plan body opens in a dialog', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ artifact: { body: '# Steps\nBuild the feature. <script>bad()</script>' } }) })));
-    await act(async () => root.render(<SessionContextPanel session={session} room={room} jiraBaseUrl="https://jira.example.com" />));
+    await act(async () => root.render(<SessionContextPanel session={{ ...session, prRefsAuthored: ['org/repo#34'] }} room={room} jiraBaseUrl="https://jira.example.com" />));
     expect(container.querySelector('a[href="https://jira.example.com/browse/ABC-12"]')).not.toBeNull();
     expect(container.querySelector('a[href="https://github.com/org/repo/pull/34"]')).not.toBeNull();
     expect(container.querySelector('a[href="https://example.com/design"]')).not.toBeNull();
@@ -103,5 +104,54 @@ describe('workspace context', () => {
     expect(JSON.parse(String(call[1]!.body))).toEqual({ keys: ['ABC-13', 'ABC-12'] });
     const after = [...container.querySelectorAll('[aria-label="Ticket"] a')].map(a => a.getAttribute('href'));
     expect(after[0]).toBe('https://jira.example.com/browse/ABC-13');
+  });
+});
+
+describe('own vs mentioned PRs', () => {
+  const prHrefs = () => [...container.querySelectorAll('[aria-label="Pull requests"] a')]
+    .map(a => a.getAttribute('href')).filter(h => h?.includes('/pull/'));
+  const toggle = () => container.querySelector<HTMLButtonElement>('[aria-label="Pull requests"] button[aria-expanded]');
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ waitingOn: [] }) })));
+    setPrMeta({
+      'org/repo#1': { title: 'ABC-12 Fix the thing', state: 'OPEN', headRef: 'ABC-12-fix' },
+      'org/repo#2': { title: 'XYZ-9 Something else', state: 'MERGED', headRef: 'XYZ-9-other' },
+      'org/repo#3': { title: 'No ticket', state: 'OPEN', headRef: 'my-branch' },
+      'org/repo#4': { title: 'Authored', state: 'OPEN', headRef: 'other' },
+    });
+  });
+  afterEach(() => setPrMeta({}));
+
+  it('keeps authored, pushed and ticket-named PRs as own and folds the rest into Mentioned', async () => {
+    const s = { ...session, latestPlan: undefined, prRefs: ['org/repo#1', 'org/repo#2', 'org/repo#3'],
+      prRefsAuthored: ['org/repo#4'], branches: ['org/repo:my-branch'] } as Session;
+    await act(async () => root.render(<SessionContextPanel session={s} room={room} />));
+    expect(prHrefs()).toEqual(['https://github.com/org/repo/pull/1', 'https://github.com/org/repo/pull/3']);
+    expect(toggle()!.textContent).toContain('Mentioned · 1');
+    act(() => toggle()!.click());
+    expect(prHrefs()).toContain('https://github.com/org/repo/pull/2');
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Make org/repo#2 this session\'s PR"]')!.click(); });
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/pins', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url: 'https://github.com/org/repo/pull/2', kind: 'pr' }),
+    }));
+  });
+
+  it("treats the room PR as a mention when its branch is another ticket's", async () => {
+    const r = { ...room, gitBranch: 'XYZ-9-other', pullRequest: { number: 7, url: 'https://github.com/org/repo/pull/7', title: 'XYZ-9', state: 'MERGED', isDraft: false } } as Room;
+    const s = { ...session, latestPlan: undefined, prRefs: [] } as Session;
+    await act(async () => root.render(<SessionContextPanel session={s} room={r} />));
+    expect(prHrefs()).toEqual([]);
+    expect(toggle()!.textContent).toContain('Mentioned · 1');
+    act(() => root.render(<SessionContextPanel session={s} room={{ ...r, gitBranch: 'ABC-12-work' }} />));
+    expect(prHrefs()).toEqual(['https://github.com/org/repo/pull/7']);
+    expect(toggle()).toBeNull();
+  });
+
+  it('a PR pinned to the session leaves Mentioned', async () => {
+    const s = { ...session, latestPlan: undefined, prRefs: ['org/repo#2'],
+      pins: [{ id: 'p9', kind: 'pr', title: '#2', url: 'https://github.com/org/repo/pull/2', createdAt: 0 }] } as Session;
+    await act(async () => root.render(<SessionContextPanel session={s} room={room} />));
+    expect(prHrefs()).toEqual(['https://github.com/org/repo/pull/2']);
+    expect(toggle()).toBeNull();
   });
 });

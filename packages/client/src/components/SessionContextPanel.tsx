@@ -3,6 +3,7 @@ import type { Room, Session } from '../types';
 import { JiraChips } from './JiraChips';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
 import { PrHoverCard } from './PrHoverCard';
+import { usePrMeta } from '../hooks/usePrMeta';
 import { PinBar, PinAdder, deletePin, jiraKeyOf } from './PinBar';
 import { TodoList } from './TodoList';
 import { renderMarkdown } from '../lib/renderMarkdown';
@@ -38,6 +39,28 @@ function PlanDialog({ title, status, body, onClose }: { title: string; status: s
   );
 }
 
+/** "Make own" under a mentioned PR: pins it to the session, which lists it as own. */
+function PromotePr({ url, overlordId, label }: { url: string; overlordId: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      className={styles.promote}
+      aria-label={`Make ${label} this session's PR`}
+      onClick={() => {
+        setFailed(false);
+        fetch('/api/pins', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ overlordId, url, kind: 'pr' }),
+        }).then(r => { if (!r.ok) setFailed(true); }).catch(() => setFailed(true));
+      }}
+    >
+      {failed ? 'Failed — retry' : '↑ Make own'}
+    </button>
+  );
+}
+
 export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props) {
   const plan = session?.latestPlan;
   const [body, setBody] = useState<string | null>(null);
@@ -54,6 +77,8 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
   const [prSection, setPrSection] = useState<HTMLElement | null>(null);
   // Optimistic ticket order until the snapshot catches up; dropped once it does.
   const [localOrder, setLocalOrder] = useState<string[] | null>(null);
+  const prMeta = usePrMeta();
+  const [mentionedOpen, setMentionedOpen] = useState(false);
   const serverOrder = session?.jiraKeys?.join('|');
   useEffect(() => { setLocalOrder(null); }, [serverOrder]);
   useEffect(() => {
@@ -113,7 +138,25 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       addPr(ref);
     }
   }
-  for (const r of session.prRefs ?? []) addPr(r);
+  // A detected PR is the session's own when it opened it, pushed its head
+  // branch, or the PR names one of the session's tickets. Everything else was
+  // only mentioned (e.g. a `gh pr list` lookup) and folds into a collapsed
+  // "Mentioned" group; "Make own" pins it.
+  const ticketKeys = (session.jiraKeys ?? []).map(k => k.toUpperCase());
+  const namesTicket = (text: string | undefined) => !!text && ticketKeys.some(k => text.toUpperCase().includes(k));
+  const authored = new Set((session.prRefsAuthored ?? []).map(r => r.toLowerCase()));
+  const pushed = new Set((session.branches ?? []).map(b => b.toLowerCase()));
+  const isOwnPr = (ref: string) => {
+    if (authored.has(ref.toLowerCase())) return true;
+    const m = prMeta[ref];
+    const repo = ref.slice(0, ref.lastIndexOf('#'));
+    return (!!m?.headRef && pushed.has(`${repo}:${m.headRef}`.toLowerCase())) || namesTicket(m?.headRef) || namesTicket(m?.title);
+  };
+  const mentionedPrs: string[] = [];
+  for (const r of session.prRefs ?? []) {
+    if (prs.some(p => p.toLowerCase() === r.toLowerCase())) continue;
+    if (isOwnPr(r)) addPr(r); else mentionedPrs.push(r);
+  }
   const isCardPin = (p: typeof sessionPins[number]) => p.kind === 'pr' && !!prRefFromUrl(p.url);
   const pinsOfKind = (kind: 'ticket' | 'pr' | 'other') => {
     const matches = (p: typeof sessionPins[number]) => kind === 'other'
@@ -129,6 +172,13 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       const m = roomPr.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i);
       return m && ref.toLowerCase() === `${m[1]}#${m[2]}`.toLowerCase();
     });
+  // The room PR belongs to whatever branch the folder has checked out — often
+  // left over from another ticket. Own only when the branch names one of the
+  // session's tickets or the session pushed it; otherwise it is a mention.
+  const roomBranch = room?.gitBranch;
+  const roomPrOwn = !!roomBranch && (namesTicket(roomBranch)
+    || [...pushed].some(b => b.endsWith(`:${roomBranch.toLowerCase()}`)));
+  const mentionedCount = mentionedPrs.length + (showRoomPr && !roomPrOwn ? 1 : 0);
 
   return (
     <aside className={styles.panel} aria-label="Session context">
@@ -167,7 +217,32 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
         <PrChips refs={prs} card sessionId={session.sessionId} hoverCard pinned={prPinned} pinTo={id} />
         {pinsOfKind('pr')}
         {/* The room's branch PR, drawn as the same card as PrChips. */}
-        {showRoomPr && <RoomPrCard pr={roomPr} hoverCard pinTo={id} />}
+        {showRoomPr && roomPrOwn && <RoomPrCard pr={roomPr} hoverCard pinTo={id} />}
+        {mentionedCount > 0 && <>
+          <button
+            type="button"
+            className={styles.mentionedToggle}
+            aria-expanded={mentionedOpen}
+            onClick={() => setMentionedOpen(o => !o)}
+            title="PRs this session only mentioned — pin one to make it this session's PR"
+          >
+            {mentionedOpen ? '▾' : '▸'} Mentioned · {mentionedCount}
+          </button>
+          {mentionedOpen && <>
+            {mentionedPrs.map(r => (
+              <div key={r} className={styles.mentionedItem}>
+                <PrChips refs={[r]} card sessionId={session.sessionId} hoverCard pinTo={id} />
+                <PromotePr url={prMeta[r]?.url || `https://github.com/${r.replace('#', '/pull/')}`} overlordId={id} label={r} />
+              </div>
+            ))}
+            {showRoomPr && !roomPrOwn && (
+              <div className={styles.mentionedItem}>
+                <RoomPrCard pr={roomPr} hoverCard pinTo={id} />
+                <PromotePr url={roomPr.url} overlordId={id} label={`#${roomPr.number}`} />
+              </div>
+            )}
+          </>}
+        </>}
         {!prs.length && !showRoomPr && !allPins.some(p => p.kind === 'pr' && !isCardPin(p)) && <p className={styles.muted}>No PR attached</p>}
       </section>
       <section className={styles.card} aria-label="Plan">
