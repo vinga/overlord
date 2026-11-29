@@ -347,6 +347,7 @@
 }
 
 .menuBtn {
+  position: relative;
   flex: none;
   width: var(--m-tap);
   height: var(--m-tap);
@@ -1013,6 +1014,28 @@
   flex: 0 0 auto;
   width: auto !important;
   padding: 0 1.4rem !important;
+}
+
+/* Same signal as the desktop Notes tab: these notes hold text. */
+.notesDot {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-left: 0.45rem;
+  vertical-align: 0.1rem;
+  border-radius: 50%;
+  background: var(--m-accent);
+}
+
+.langBtnOn .notesDot {
+  background: var(--m-accent-ink);
+}
+
+.menuDot {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  margin: 0;
 }
 
 .notesFailed {

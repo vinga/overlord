@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './mobile.module.css';
 
 /** The same three notes as the desktop Notes tab: this session's, its room's
@@ -42,6 +42,30 @@ export function notesStore(scope: NotesScope, sessionId: string, cwd: string): S
   };
 }
 
+export type NotesFilled = Record<NotesScope, boolean>;
+
+const hasText = (v: string) => v.trim() !== '';
+
+/** Which of the three notes hold text — for the yellow dots. Loaded once per
+ *  session / room; the sheet reports edits through `mark`. */
+export function useNotesFilled(sessionId: string | undefined, cwd: string | undefined): [NotesFilled, (scope: NotesScope, text: string) => void] {
+  const [filled, setFilled] = useState<NotesFilled>({ session: false, room: false, global: false });
+  useEffect(() => {
+    if (!sessionId || !cwd) return;
+    let cancelled = false;
+    (['session', 'room', 'global'] as const).forEach(scope => {
+      notesStore(scope, sessionId, cwd).load()
+        .then(v => { if (!cancelled) setFilled(f => (f[scope] === hasText(v) ? f : { ...f, [scope]: hasText(v) })); })
+        .catch(() => { /* no dot is the safe default */ });
+    });
+    return () => { cancelled = true; };
+  }, [sessionId, cwd]);
+  const mark = useCallback((scope: NotesScope, text: string) => {
+    setFilled(f => (f[scope] === hasText(text) ? f : { ...f, [scope]: hasText(text) }));
+  }, []);
+  return [filled, mark];
+}
+
 function loadScope(): NotesScope {
   try {
     const v = localStorage.getItem(SCOPE_KEY);
@@ -51,10 +75,12 @@ function loadScope(): NotesScope {
 
 type SaveState = 'loading' | 'unreadable' | 'saved' | 'editing' | 'saving' | 'failed';
 
-export function NotesSheet({ sessionId, cwd, roomName, onClose }: {
+export function NotesSheet({ sessionId, cwd, roomName, filled, onEdit, onClose }: {
   sessionId: string;
   cwd: string;
   roomName: string;
+  filled: NotesFilled;
+  onEdit: (scope: NotesScope, text: string) => void;
   onClose: () => void;
 }) {
   const [scope, setScope] = useState<NotesScope>(loadScope);
@@ -75,7 +101,7 @@ export function NotesSheet({ sessionId, cwd, roomName, onClose }: {
     setState('loading');
     setText('');
     notesStore(scope, sessionId, cwd).load()
-      .then(v => { if (!cancelled) { setText(v); setState('saved'); } })
+      .then(v => { if (!cancelled) { setText(v); setState('saved'); onEdit(scope, v); } })
       .catch(() => { if (!cancelled) setState('unreadable'); });
     return () => { cancelled = true; flush(); };
     // flush reads a ref only.
@@ -84,6 +110,7 @@ export function NotesSheet({ sessionId, cwd, roomName, onClose }: {
 
   const edit = (value: string) => {
     setText(value);
+    onEdit(scope, value);
     setState('editing');
     if (pending.current) clearTimeout(pending.current.timer);
     const store = notesStore(scope, sessionId, cwd);
@@ -120,7 +147,9 @@ export function NotesSheet({ sessionId, cwd, roomName, onClose }: {
         {scopes.map(s => (
           <button key={s.id} role="tab" aria-selected={scope === s.id}
             className={`${styles.langBtn} ${scope === s.id ? styles.langBtnOn : ''}`}
-            onClick={() => pick(s.id)}>{s.label}</button>
+            onClick={() => pick(s.id)}>
+            {s.label}{filled[s.id] && <span className={styles.notesDot} aria-label="has notes" />}
+          </button>
         ))}
       </div>
       <textarea
