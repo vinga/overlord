@@ -42,10 +42,12 @@ export function unlockCues(): void {
   audio();
 }
 
-export function playCue(cue: VoiceCue): void {
+/** `gainScale`: a phone speaker needs more than a laptop's (still quiet). */
+export function playCue(cue: VoiceCue, gainScale = 1): void {
   const ac = audio();
   if (!ac) return;
-  const t = TONES[cue];
+  const base = TONES[cue];
+  const t = gainScale === 1 ? base : { ...base, gain: Math.min(0.5, base.gain * gainScale), ms: base.ms * 1.4 };
   for (let i = 0; i <= (t.repeat ?? 0); i++) blip(ac, t, ac.currentTime + (i * (t.gapMs ?? 0)) / 1000);
 }
 

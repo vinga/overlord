@@ -103,6 +103,17 @@ function recognitionCtor(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/**
+ * Confirm a spoken send / cancel: a short buzz and the voice-control blip.
+ * Louder than the desktop's (a phone speaker, at arm's length) and a moment
+ * after the recognizer lets go of the microphone — while it holds it, Android
+ * can route or duck page audio so the blip is lost.
+ */
+function phoneCue(cue: 'send' | 'cancel'): void {
+  try { navigator.vibrate?.(cue === 'send' ? 30 : [20, 60, 20]); } catch { /* no vibration */ }
+  setTimeout(() => playCue(cue, 3.5), 180);
+}
+
 function readLang(): DictationLang {
   let stored: string | null = null;
   try { stored = localStorage.getItem(LANG_KEY); } catch { /* private mode */ }
@@ -184,10 +195,10 @@ export function useDictation(onText: (text: string) => void, opts: {
     setListening(false);
     // The desktop voice control's quiet blips: a rising one for sent, a
     // falling one for cancelled — the screen may not be in view.
-    if (outcome.kind === 'cancel') { playCue('cancel'); onTextRef.current(startTextRef.current); return; }
+    if (outcome.kind === 'cancel') { phoneCue('cancel'); onTextRef.current(startTextRef.current); return; }
     beforeRef.current = outcome.text;
     onTextRef.current(outcome.text);
-    if (outcome.kind === 'send') { playCue('send'); optsRef.current.onSend?.(outcome.text); }
+    if (outcome.kind === 'send') { phoneCue('send'); optsRef.current.onSend?.(outcome.text); }
   }, []);
 
   const listen = useCallback(() => {
@@ -222,7 +233,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
       phraseRef.current = '';
       if (outcome.kind === 'cancel') {
-        playCue('cancel');
+        phoneCue('cancel');
         onTextRef.current(startTextRef.current);
         wantRef.current = false;
         setListening(false);
@@ -230,7 +241,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       }
       beforeRef.current = outcome.text;
       if (outcome.kind === 'send') {
-        playCue('send');
+        phoneCue('send');
         onTextRef.current(outcome.text);
         wantRef.current = false;
         setListening(false);

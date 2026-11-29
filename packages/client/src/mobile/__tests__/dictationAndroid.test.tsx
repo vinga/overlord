@@ -66,7 +66,8 @@ describe('voice note on Android (no phrase end)', () => {
     expect(sent).toEqual([]);
     act(() => { vi.advanceTimersByTime(1000); });
     expect(sent).toEqual(['popraw testy']);
-    expect(playCue).toHaveBeenLastCalledWith('send');
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(playCue).toHaveBeenLastCalledWith('send', 3.5);
     expect(rec.aborted).toBe(true);
     expect(api.listening).toBe(false);
   });
@@ -95,6 +96,7 @@ describe('voice note on Android (no phrase end)', () => {
     act(() => { rec.say('never mind cancel'); vi.advanceTimersByTime(1000); });
     expect(box).toBe('Typed');
     expect(sent).toEqual([]);
-    expect(playCue).toHaveBeenLastCalledWith('cancel');
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(playCue).toHaveBeenLastCalledWith('cancel', 3.5);
   });
 });
