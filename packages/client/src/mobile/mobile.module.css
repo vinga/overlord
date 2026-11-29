@@ -87,13 +87,21 @@
 
 .backBtn {
   flex: none;
-  width: 2.4rem;
+  /* A wide target with the icon at its usual size: it is the most used
+     button on the screen. Runs to the screen edge and the header's height. */
+  width: 4rem;
+  align-self: stretch;
   min-height: var(--m-tap);
-  margin-left: -0.5rem;
+  margin: -0.4rem 0 -0.4rem calc(-1 * var(--m-pad));
+  padding-left: var(--m-pad);
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   color: var(--m-accent) !important;
+}
+
+.backBtn:active {
+  background: var(--m-surface-2) !important;
 }
 
 .convTitle {
