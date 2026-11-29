@@ -82,6 +82,7 @@ describe('wordsFor (Polish spellings of the stop word)', () => {
   it('adds what the Polish recognizer writes for "over"', () => {
     const pl = wordsFor(words, 'pl-PL')!;
     expect(phraseOutcome('', 'nie łapie tego owal', pl)).toEqual({ kind: 'send', text: 'nie łapie tego' });
+    expect(phraseOutcome('', 'teraz mi to wykryło owa', pl)).toEqual({ kind: 'send', text: 'teraz mi to wykryło' });
   });
   it('leaves English dictation and other stop words alone', () => {
     expect(wordsFor(words, 'en-US')).toBe(words);

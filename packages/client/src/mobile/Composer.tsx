@@ -34,9 +34,9 @@ function loadWords(): Promise<DictationWords | null> {
 }
 
 /** How Chrome's Polish recognizer writes an English stop word: "over" comes
- *  out as "owal" or "ower". Added to the stop word only while dictating in
+ *  out as "owal", "ower" or "owa" — the closest Polish words. Added to the stop word only while dictating in
  *  Polish, and only when the stop word is "over". */
-const POLISH_SPELLINGS: Record<string, string[]> = { over: ['owal', 'ower', 'ołwer', 'łower', 'oweł'] };
+const POLISH_SPELLINGS: Record<string, string[]> = { over: ['owal', 'ower', 'ołwer', 'łower', 'oweł', 'owa', 'owe'] };
 
 export function wordsFor(words: DictationWords | null, lang: string): DictationWords | null {
   if (!words || !lang.startsWith('pl')) return words;
