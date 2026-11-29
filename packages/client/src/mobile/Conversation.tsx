@@ -160,7 +160,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   const [atBottom, setAtBottom] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
-  const [notesFilled, markNotes] = useNotesFilled(row?.session.sessionId, row ? (row.session.roomCwd ?? row.session.cwd) : undefined);
+  const [notesFilled, markNotes] = useNotesFilled(row?.session.sessionId, row?.roomCwd);
   const anyNotes = notesFilled.session || notesFilled.room || notesFilled.global;
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -496,7 +496,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
       )}
 
       {notesOpen && (
-        <NotesSheet sessionId={session.sessionId} cwd={session.roomCwd ?? session.cwd}
+        <NotesSheet sessionId={session.sessionId} cwd={row.roomCwd}
           roomName={row.roomName} filled={notesFilled} onEdit={markNotes} onClose={() => setNotesOpen(false)} />
       )}
 

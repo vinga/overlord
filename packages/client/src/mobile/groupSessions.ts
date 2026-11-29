@@ -11,6 +11,9 @@ export interface MobileSessionRow {
   session: Session;
   name: string;
   roomName: string;
+  /** The room's folder. Lite sessions carry no `cwd`, so room-keyed calls
+   *  (room notes, new session) use this. */
+  roomCwd: string;
   status: MobileStatus;
   /** What the status is about: the background work's description. */
   statusDetail?: string;
@@ -112,6 +115,7 @@ export function groupSessions(input: {
         session,
         name: sessionDisplayName(session, input.customNames?.[session.sessionId]),
         roomName: room.name,
+        roomCwd: room.cwd,
         status: statusOf(session),
       };
       if (row.status === 'background') row.statusDetail = backgroundDetail(session);
@@ -141,6 +145,7 @@ export function findRow(rooms: Room[], id: string, customNames?: Record<string, 
         session,
         name: sessionDisplayName(session, customNames?.[session.sessionId]),
         roomName: room.name,
+        roomCwd: room.cwd,
         status: statusOf(session),
       };
       if (row.status === 'background') row.statusDetail = backgroundDetail(session);
