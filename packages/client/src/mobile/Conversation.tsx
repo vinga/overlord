@@ -3,18 +3,22 @@ import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { putStar } from '../lib/sessionStar';
+import { putSpeechMuted } from '../lib/sessionSpeechMute';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
 import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
-import { StatusBadge } from './StatusBadge';
 import { Composer } from './Composer';
+import { SessionNavigation } from './SessionNavigation';
+import { revealExpanded } from './revealExpanded';
+import { StatusBadge } from './StatusBadge';
 import { NotesSheet, useNotesFilled } from './NotesSheet';
 import { DetailsSheet } from './DetailsSheet';
 import styles from './mobile.module.css';
 import questionStyles from './question.module.css';
 
 /** Distance from the bottom, in px, that still counts as "reading the end". */
+const NO_STARRED: readonly MobileSessionRow[] = [];
 const STICK_THRESHOLD = 120;
 /** Upper bound for reading a whole closed transcript from its end. */
 const FAR_FUTURE = '9999-12-31T00:00:00.000Z';
@@ -54,9 +58,15 @@ const Steps = React.memo(function Steps({ block, live = false }: {
   live?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !ref.current) return;
+    const viewport = ref.current.closest<HTMLElement>('[data-conversation-scroll]');
+    if (viewport) revealExpanded(ref.current, viewport);
+  }, [open]);
   const failed = block.steps.filter(s => s.isError).length;
   return (
-    <div className={styles.steps}>
+    <div className={styles.steps} ref={ref}>
       <button className={`${styles.stepsToggle} ${live ? styles.stepsLive : ''}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span>{stepsLabel(block.steps.length)}</span>
@@ -89,7 +99,12 @@ const Block = React.memo(function Block({ block, assistantName, live = false }: 
       {/* The yellow bar already says whose message it is; no "You" line. */}
       {mine
         ? block.pending && <div className={styles.messageAuthor}><span className={styles.messagePending}>sending…</span></div>
-        : <div className={styles.messageAuthor}>{assistantName}</div>}
+        : <div className={styles.messageAuthor}>
+            {assistantName}
+            {block.kind === 'assistant' && block.speech && (
+              <span className={styles.speechTag}>{block.speech === 'muted' ? '🔇 said aloud — muted' : '🔊 said aloud'}</span>
+            )}
+          </div>}
       {mine ? <div className={styles.userText}>{block.text}</div> : <Markdown text={block.text} />}
     </article>
   );
@@ -132,7 +147,7 @@ function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
   );
 }
 
-export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere, onUpdateSettings, updateSeconds, autoUpdates }: {
+export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere, onUpdateSettings, updateSeconds, autoUpdates, starredSessions = NO_STARRED, onNavigateView, onSelectSession }: {
   row: MobileSessionRow | null;
   loading: boolean;
   connected: boolean;
@@ -143,6 +158,9 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   onUpdateSettings?: () => void;
   updateSeconds?: number;
   autoUpdates?: boolean;
+  starredSessions?: readonly MobileSessionRow[];
+  onNavigateView?: (direction: -1 | 1) => void;
+  onSelectSession?: (id: string) => void;
 }) {
   const session = row?.session;
   const routeId = row?.id ?? '';
@@ -368,12 +386,12 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
 
   if (!row || !session) {
     return (
-      <>
-        <header className={styles.topBar}>
-          <button className={styles.backBtn} onClick={onBack} aria-label="Back to sessions"><svg width="14" height="22" viewBox="0 0 14 22" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="11 2 3 11 11 20" /></svg></button>
-        </header>
+      <div className={styles.conversation}>
         <p className={styles.empty}>{loading ? 'Loading session…' : 'This session no longer exists.'}</p>
-      </>
+        <footer className={`${styles.composer} ${styles.emptySessionFooter}`}>
+          <button className={styles.sessionNav} onClick={onBack} aria-label="Back to sessions">← Sessions</button>
+        </footer>
+      </div>
     );
   }
 
@@ -384,19 +402,19 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   return (
     // The role and label are what useMarkSeenOnOpen watches for interaction.
     <div className={styles.conversation} role="dialog" aria-label="Session details">
-      <header className={styles.topBar}>
-        <button className={styles.backBtn} onClick={onBack} aria-label="Back to sessions"><svg width="14" height="22" viewBox="0 0 14 22" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="11 2 3 11 11 20" /></svg></button>
-        <div className={styles.convTitle}>
-          <span className={styles.convName}>{session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
-          <span className={styles.rowRoom}>{row.roomName}</span>
-          <StatusBadge status={row.status} detail={row.statusDetail} />
+      <header className={styles.sessionHeading}>
+        <img className={styles.brandIcon} src="/favicon.svg" alt="Overlord" width="28" height="28" />
+        <div className={styles.sessionHeadingText}>
+          <h1 className={styles.sessionTitle}>{row.name}</h1>
+          <div className={styles.sessionSubtitle}>
+            <span className={styles.bottomRoom}>{row.roomName}</span>
+            <StatusBadge status={row.status} detail={row.statusDetail} />
+          </div>
         </div>
-        <button className={styles.menuBtn} aria-label="More actions" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
-          <span aria-hidden="true">⋯</span>
-        </button>
       </header>
+      <div className={styles.conversationViewport}>
 
-      <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
+      <div className={styles.scroll} data-conversation-scroll ref={scrollRef} onScroll={onScroll}>
         {(hiddenCount > 0 || (!olderDone && oldestTimestamp !== undefined)) && (
           <button className={styles.olderBtn} onClick={showOlder} disabled={olderLoading}>
             {olderLoading ? 'Loading…' : 'Show earlier'}
@@ -455,6 +473,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         </div>
       )}
 
+      </div>
       {/* Rarely used actions live here, off the composer row. */}
       {menuOpen && (
         <div className={styles.sheetBackdrop} onClick={() => setMenuOpen(false)}>
@@ -480,6 +499,12 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
                 <span aria-hidden="true">ⓘ</span> Details
               </button>
             </div>
+            <button className={styles.actionRow} role="menuitem"
+              onClick={() => { void putSpeechMuted(session.sessionId, !session.speechMuted); setMenuOpen(false); }}>
+              <span className={styles.actionIcon} aria-hidden="true">{session.speechMuted ? '🔊' : '🔇'}</span>
+              <span className={styles.actionLabel}>{session.speechMuted ? 'Unmute voice' : 'Mute voice'}
+                <span className={styles.actionHint}>{session.speechMuted ? 'say speaks again' : 'say shows as text only'}</span></span>
+            </button>
             {onNewSessionHere && (
               <button className={styles.actionRow} role="menuitem"
                 onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>
@@ -529,9 +554,11 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
 
       {closed ? (
         <footer className={styles.composer}>
-          <button className={styles.primaryBtn} disabled={!connected || resuming} onClick={resume}>
-            {resuming ? 'Resuming…' : 'Resume session'}
-          </button>
+          <div className={styles.composerActions}>
+            <button className={styles.sendBtn} disabled={!connected || resuming} onClick={resume}>
+              {resuming ? 'Resuming…' : 'Resume session'}
+            </button>
+          </div>
         </footer>
       ) : (
         <Composer
@@ -542,6 +569,8 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
           onSend={send}
         />
       )}
+      <SessionNavigation row={row} starred={starredSessions} onNavigate={onNavigateView} onSelect={onSelectSession}
+        onBack={onBack} onMore={() => setMenuOpen(true)} menuOpen={menuOpen} />
     </div>
   );
 }

@@ -41,29 +41,39 @@ if [ -z "$text" ]; then
 fi
 
 is_muted() {
-  case $(curl -fsS -m 1 "$BASE/api/speech/agent-muted" 2>/dev/null) in *'"muted":true'*) return 0 ;; esac
+  # With the session id the server also honours that session's own mute.
+  case $(curl -fsS -m 1 "$BASE/api/speech/agent-muted${OVERLORD_PTY_ID:+?ptyId=$OVERLORD_PTY_ID}" 2>/dev/null) in *'"muted":true'*) return 0 ;; esac
   return 1
 }
 
-# Best effort: print the text and add it to the conversation. Never fail the caller.
-swallow() {
-  # Drop embedded speech commands ([[volm 0.5]], [[slnc 300]]) — not for reading.
-  text=$(printf '%s' "$text" | sed -E 's/\[\[[^]]*\]\] ?//g')
-  [ -n "$text" ] || exit 0
-  echo "🔇 say (muted): $text"
+# Best effort: add the text to the session's conversation (OVERLORD_PTY_ID,
+# else the nearest ancestor Overlord knows). $1 = heard (spoken aloud) or muted.
+# Never fails the caller.
+report() {
+  local kind=$1 pid=$PPID n=0 ovr
   post() {
-    python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "text": sys.argv[3]}))' "$1" "$2" "$text" \
+    python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "text": sys.argv[3], "heard": sys.argv[4] == "heard"}))' "$1" "$2" "$text" "$kind" \
       | curl -fsS -m 2 -X POST "$BASE/api/speech/muted-say" -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1
   }
-  if [ -n "$OVERLORD_PTY_ID" ] && post ptyId "$OVERLORD_PTY_ID"; then exit 0; fi
-  local pid=$PPID n=0 ovr
+  if [ -n "$OVERLORD_PTY_ID" ] && post ptyId "$OVERLORD_PTY_ID"; then return 0; fi
   while [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ $n -lt 8 ]; do
     ovr=$(curl -fsS -m 1 "$BASE/api/resolve?pid=$pid" 2>/dev/null \
       | python3 -c 'import json,sys; print(json.load(sys.stdin)["overlordId"])' 2>/dev/null)
-    if [ -n "$ovr" ]; then post overlordId "$ovr"; exit 0; fi
+    if [ -n "$ovr" ]; then post overlordId "$ovr"; return 0; fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
     n=$((n + 1))
   done
+}
+
+# Drop embedded speech commands ([[volm 0.5]], [[slnc 300]]) — not for reading.
+clean_text() { text=$(printf '%s' "$text" | sed -E 's/\[\[[^]]*\]\] ?//g'); }
+
+# Muted: print the text, put it in the conversation, exit without sound.
+swallow() {
+  clean_text
+  [ -n "$text" ] || exit 0
+  echo "🔇 say (muted): $text"
+  report muted
   exit 0
 }
 
@@ -89,4 +99,10 @@ trap 'kill $child 2>/dev/null; exit 143' TERM
 wait $child
 status=$?
 [ $status -gt 128 ] && is_muted && swallow
+# Spoken aloud: the text still joins the conversation (a phone user cannot hear
+# the laptop). In the background, so the caller does not wait for it.
+if [ $status = 0 ]; then
+  clean_text
+  [ -n "$text" ] && { report heard </dev/null >/dev/null 2>&1 & }
+fi
 exit $status

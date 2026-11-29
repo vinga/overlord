@@ -41,8 +41,9 @@ import { setRoomCwdProvider } from './api/pathGuard.js';
 import { registerSessionEventHandlers, closeOrRemoveReplaced } from './session/sessionEventHandlers.js';
 import type { SessionEventContext } from './session/sessionEventHandlers.js';
 import { setupWebSocketHandler } from './api/wsHandler.js';
-import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus, wsLogSubs, wsLite, LITE_MIN_INTERVAL_MS } from './api/wsClientState.js';
+import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus, wsLogSubs, wsLite, isLiteBusy, scheduleLiteUpdate } from './api/wsClientState.js';
 import { toLiteSnapshot } from './session/liteSnapshot.js';
+import { prepareLiteUpdate } from './session/liteUpdates.js';
 import { startTranscriptWatcher } from './session/transcriptWatcher.js';
 import { syncCodexAgentsMd } from './session/agentInstructions.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
@@ -624,10 +625,12 @@ function sendLiteSnapshot(client: WebSocket): void {
   if (!lite || client.readyState !== WebSocket.OPEN || wsVisible.get(client) === false) return;
   const focus = wsFocus.get(client);
   const snap = stateManager.getSnapshot(focus);
-  const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(snap, lite.feedLimit, focus) });
-  if (payload === lite.lastPayload) return;
+  const next = toLiteSnapshot(snap, lite.feedLimit, focus);
+  const payload = lite.updates ? prepareLiteUpdate(lite.updates, next, focus) : JSON.stringify({ type: 'snapshot', ...next });
+  if (!payload || payload === lite.lastPayload) return;
   lite.lastPayload = payload;
   lite.lastSentAt = Date.now();
+  lite.wasBusy = isLiteBusy(snap.rooms.flatMap(r => r.sessions), focus);
   client.send(payload);
 }
 
@@ -635,13 +638,9 @@ function sendLiteSnapshot(client: WebSocket): void {
  *  interval ends, built from the state at that moment — the last state wins. */
 function scheduleLiteSnapshot(client: WebSocket): void {
   const lite = wsLite.get(client);
-  if (!lite || lite.timer) return;
-  const wait = lite.lastSentAt + LITE_MIN_INTERVAL_MS - Date.now();
-  if (wait <= 0) { sendLiteSnapshot(client); return; }
-  lite.timer = setTimeout(() => {
-    lite.timer = null;
-    sendLiteSnapshot(client);
-  }, wait);
+  if (!lite || wsVisible.get(client) === false) return;
+  const busy = lite.autoUpdates ? isLiteBusy(stateManager.listLiveSessions(), wsFocus.get(client)) : false;
+  scheduleLiteUpdate(lite, busy, () => sendLiteSnapshot(client));
 }
 
 /** Message types a phone acts on. Everything else broadcast to all clients

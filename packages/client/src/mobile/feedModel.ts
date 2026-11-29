@@ -1,4 +1,5 @@
 import type { ActivityItem } from '../types';
+import { speechWasMuted } from '../lib/sessionSpeechMute';
 
 export interface FeedStep {
   tool: string;
@@ -8,7 +9,7 @@ export interface FeedStep {
 
 export type FeedBlock =
   | { kind: 'user'; key: string; text: string; pending?: boolean; timestamp?: string }
-  | { kind: 'assistant'; key: string; text: string; timestamp?: string }
+  | { kind: 'assistant'; key: string; text: string; timestamp?: string; speech?: 'heard' | 'muted' }
   | { kind: 'steps'; key: string; steps: FeedStep[] }
   | { kind: 'note'; key: string; text: string };
 
@@ -84,7 +85,9 @@ export function buildFeed(items: ActivityItem[]): FeedBlock[] {
     if ((item.kind === 'message' && item.role === 'assistant') || item.kind === 'speech' || item.kind === 'summary') {
       if (!item.content.trim()) return;
       flush();
-      blocks.push({ kind: 'assistant', key, text: item.content, timestamp: item.timestamp });
+      // Speech: what the agent said with `say` — the phone cannot hear the laptop.
+      const speech = item.kind === 'speech' ? (speechWasMuted(item) ? 'muted' as const : 'heard' as const) : undefined;
+      blocks.push({ kind: 'assistant', key, text: item.content, timestamp: item.timestamp, ...(speech ? { speech } : {}) });
       return;
     }
     if (item.kind === 'compact') {

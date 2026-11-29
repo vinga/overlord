@@ -7,6 +7,15 @@ const assistant = (content: string): ActivityItem => ({ kind: 'message', role: '
 const tool = (toolName: string, content: string, isError = false): ActivityItem => ({ kind: 'tool', toolName, content, isError });
 
 describe('buildFeed', () => {
+  it('shows every `say` as an assistant bubble tagged heard or muted', () => {
+    const blocks = buildFeed([
+      { kind: 'speech', content: 'Deploy done', speechMuted: false },
+      { kind: 'speech', content: 'Pods down', speechMuted: true },
+      { kind: 'speech', content: 'old item' },
+    ]);
+    expect(blocks.map(b => b.kind === 'assistant' && b.speech)).toEqual(['heard', 'muted', 'muted']);
+  });
+
   it('keeps user and assistant messages as their own blocks', () => {
     const blocks = buildFeed([user('hej'), assistant('cześć')]);
     expect(blocks.map(b => b.kind)).toEqual(['user', 'assistant']);

@@ -35,6 +35,7 @@ Commands:
   room move --home               Back to the room of the folder it runs in
   mute on|off|status             Mute agents' voice: \`say\` prints its text to
                                  the conversation instead of speaking
+  mute session on|off|status     The same for this session only
   help                           Show this help
 
 Target session: \$OVERLORD_PTY_ID (set by Overlord at spawn), else the
@@ -274,12 +275,27 @@ sys.exit(1)' "$code" || exit 1 ;;
 
 cmd_mute() {
   local r
+  [ "${1:-}" = session ] && { shift; cmd_mute_session "$@"; return; }
   case ${1:-status} in
     on|off) r=$(call PATCH /api/settings "{\"agentSpeechMuted\": $([ "$1" = on ] && echo true || echo false)}") || exit $? ;;
     status) r=$(call GET /api/settings) || exit $? ;;
     *) die "usage: $PROG mute on|off|status" ;;
   esac
   printf '%s' "$r" | python3 -c 'import json,sys; print("agents voice: %s" % ("muted" if json.load(sys.stdin).get("agentSpeechMuted") else "on"))'
+}
+
+# This session only, on top of the global toggle.
+cmd_mute_session() {
+  local t ovr r
+  t=$(target_json) || exit $?
+  ovr=$(printf '%s' "$t" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("overlordId") or d.get("ptyId"))')
+  case ${1:-status} in
+    on|off) call PUT "/api/sessions/$ovr/speech-muted" "{\"muted\": $([ "$1" = on ] && echo true || echo false)}" >/dev/null || exit $? ;;
+    status) ;;
+    *) die "usage: $PROG mute session on|off|status" ;;
+  esac
+  r=$(call GET "/api/speech/agent-muted?ptyId=$ovr") || exit $?
+  printf '%s' "$r" | python3 -c 'import json,sys; print("this session voice: %s" % ("muted" if json.load(sys.stdin).get("muted") else "on"))'
 }
 
 case ${1:-help} in

@@ -18,7 +18,8 @@ import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog
 import { renderShellHistory } from '../pty/shellHistoryRender.js';
 import { archiveManager } from '../archive/archiveManager.js';
 import { macSpeechRelay } from '../speech/macSpeech.js';
-import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, wsLogSubs, wsLite, subscribeTerminal, clearClientState } from './wsClientState.js';
+import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, wsLogSubs, wsLite, subscribeTerminal, clearClientState, clampLiteInterval, isLiteBusy } from './wsClientState.js';
+import { prepareLiteUpdate } from '../session/liteUpdates.js';
 import { toLiteSnapshot, clampFeedLimit, LITE_FEED_DEFAULT } from '../session/liteSnapshot.js';
 import { findTranscriptPath, findTranscriptPathAnywhere, resolveResumableSessionId } from '../session/transcriptReader.js';
 import { buildOpencodeResumeArgs, findLatestOpencodeSessionId } from '../session/opencodeSession.js';
@@ -229,7 +230,12 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     // A phone declares itself in the URL, so even the first frame is the small
     // snapshot rather than the full one.
     const isLite = /[?&]lite=1(?:&|$)/.test(req.url ?? '');
-    if (isLite) wsLite.set(ws, { feedLimit: LITE_FEED_DEFAULT, lastSentAt: 0, lastPayload: '', timer: null });
+    if (isLite) wsLite.set(ws, {
+      feedLimit: LITE_FEED_DEFAULT, lastSentAt: 0, lastPayload: '', timer: null,
+      updates: new URL(req.url ?? '/', 'http://localhost').searchParams.get('delta') === '1' ? {} : undefined,
+      minIntervalMs: clampLiteInterval(new URL(req.url ?? '/', 'http://localhost').searchParams.get('intervalMs')),
+      autoUpdates: new URL(req.url ?? '/', 'http://localhost').searchParams.get('autoUpdates') === '1',
+    });
 
     /** The snapshot this client should get: lite for a phone, full otherwise. */
     const sendSnapshot = (focusOvrId?: string): void => {
@@ -237,7 +243,12 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       const full = stateManager.getSnapshot(focusOvrId);
       const lite = wsLite.get(ws);
       if (!lite) { ws.send(JSON.stringify({ type: 'snapshot', ...full })); return; }
-      const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(full, lite.feedLimit, focusOvrId) });
+      const next = toLiteSnapshot(full, lite.feedLimit, focusOvrId);
+      const payload = lite.updates ? prepareLiteUpdate(lite.updates, next, focusOvrId, true)! : JSON.stringify({ type: 'snapshot', ...next });
+      if (lite.timer) clearTimeout(lite.timer);
+      lite.timer = null;
+      lite.timerDueAt = undefined;
+      lite.wasBusy = isLiteBusy(full.rooms.flatMap(r => r.sessions), focusOvrId);
       lite.lastPayload = payload;
       lite.lastSentAt = Date.now();
       ws.send(payload);
@@ -338,9 +349,22 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // A phone also says how much of the feed it wants ("Show earlier").
         const lite = wsLite.get(ws);
         let limitChanged = false;
+        if (lite && typeof msg.autoUpdates === 'boolean' && lite.autoUpdates !== msg.autoUpdates) {
+          lite.autoUpdates = msg.autoUpdates;
+          limitChanged = true;
+        }
+        if (lite && msg.minIntervalMs !== undefined) {
+          const interval = clampLiteInterval(msg.minIntervalMs);
+          if (interval !== lite.minIntervalMs) {
+            lite.minIntervalMs = interval;
+            if (lite.timer) clearTimeout(lite.timer);
+            lite.timer = null;
+            limitChanged = true;
+          }
+        }
         if (lite && msg.feedLimit !== undefined) {
           const feedLimit = clampFeedLimit(msg.feedLimit);
-          limitChanged = feedLimit !== lite.feedLimit;
+          limitChanged = limitChanged || feedLimit !== lite.feedLimit;
           lite.feedLimit = feedLimit;
         }
         if ((prev !== ovrId || limitChanged) && !wsSnapshotOptOut.has(ws)) {

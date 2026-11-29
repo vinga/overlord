@@ -94,16 +94,12 @@ describe('start word', () => {
     expect(agent.snapshot()).toMatchObject({ state: 'listening', captured: 'fix the enter bug' });
   });
 
-  it('opens capture on a worker name and targets that worker', () => {
-    const { agent, provider } = setup();
+  it('never opens capture on a worker name', () => {
+    const { agent, provider, dispatched } = setup();
     provider.say('morion fix the enter bug');
-    expect(agent.snapshot().preview).toMatchObject({ ovrId: 'ovr-1' });
-  });
-
-  it('does not open capture on a worker name when wakeOnWorkerName is off', () => {
-    const { agent, provider } = setup({ wakeOnWorkerName: false });
-    provider.say('morion fix the enter bug');
+    pause();
     expect(agent.snapshot().state).toBe('idle');
+    expect(dispatched).toHaveLength(0);
   });
 
   it('caps the idle buffer so an unattended mic cannot grow forever', () => {
@@ -307,8 +303,7 @@ describe('getting unstuck', () => {
   });
 
   it('does not re-target when a worker name appears mid-prompt', () => {
-    // Names open capture from idle, but must not re-wake inside a sentence, or
-    // "ask morion about it" would truncate the prompt and change the target.
+    // Mentioning another worker must preserve both the prompt and its target.
     const { agent, provider } = setup();
     provider.say('overlord ask morion about the parser');
     expect(agent.snapshot()).toMatchObject({ captured: 'ask morion about the parser' });
@@ -335,13 +330,7 @@ describe('getting unstuck', () => {
     expect(dispatched[0]).toMatchObject({ text: words.join(' ') });
   });
 
-  it('keeps capturing after waking on a worker name', () => {
-    const { agent, provider } = setup();
-    provider.say('morion fix the');
-    provider.say('enter bug');
-    expect(agent.snapshot()).toMatchObject({ state: 'listening', captured: 'fix the enter bug' });
-    expect(agent.snapshot().preview).toMatchObject({ ovrId: 'ovr-1' });
-  });
+
 });
 
 describe('cancel', () => {

@@ -43,6 +43,8 @@ export interface ActivityItem {
   kind: ActivityItemKind;
   role?: 'user' | 'assistant';  // for kind='message'
   content: string;               // message text OR tool description
+  /** kind='speech': true = swallowed or cut off by mute; false = heard aloud. */
+  speechMuted?: boolean;
   toolName?: string;             // for kind='tool'
   oldString?: string;            // for Edit tool calls
   newString?: string;            // for Edit tool calls
@@ -307,6 +309,8 @@ export interface Session {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
+  /** This session's `say` is muted (on top of the global toggle). Unset = not. */
+  speechMuted?: boolean;
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
   subagents: Subagent[];
@@ -473,6 +477,8 @@ export interface OverlordSession {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
+  /** This session's `say` is muted (on top of the global toggle). Unset = not. */
+  speechMuted?: boolean;
   proposedName?: string;
 
   /** Atomic unit — currentSessionId and history must stay in sync. */

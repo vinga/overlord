@@ -126,35 +126,21 @@ describe('matchStart', () => {
     expect(matchStart('the offer looks good', 'overlord').matched).toBe(false);
   });
 
-  it('tolerates a split in a worker name too', () => {
-    const r = matchStart('mor ion fix the bug', 'overlord', ['morion']);
-    expect(r.viaName).toBe('morion');
-    expect(r.rest).toBe('fix the bug');
+  it('does not treat a worker name as a start phrase', () => {
+    expect(matchStart('morion fix the bug', 'overlord').matched).toBe(false);
+    expect(matchStart('mor ion fix the bug', 'overlord').matched).toBe(false);
   });
 
-  it('reports the worker name that opened capture', () => {
-    const r = matchStart('morion fix the bug', 'overlord', ['morion']);
-    expect(r.viaName).toBe('morion');
-    expect(r.rest).toBe('fix the bug');
-  });
-
-  it('prefers the longest phrase at the same position', () => {
-    const r = matchStart('overlord bridge fix it', 'overlord', ['overlord bridge']);
-    expect(r.viaName).toBe('overlord bridge');
-    expect(r.rest).toBe('fix it');
-  });
-
-  it('prefers the earliest match over the longest', () => {
-    const r = matchStart('morion tell overlord bridge hi', 'overlord', ['morion', 'overlord bridge']);
-    expect(r.viaName).toBe('morion');
+  it('prefers the longest configured phrase at the same position', () => {
+    expect(matchStart('overlord bridge fix it', 'overlord, overlord bridge').rest).toBe('fix it');
   });
 
   it('returns empty rest when only the start word was said', () => {
-    expect(matchStart('overlord', 'overlord')).toMatchObject({ matched: true, rest: '', viaName: undefined });
+    expect(matchStart('overlord', 'overlord')).toMatchObject({ matched: true, rest: '' });
   });
 
   it('prefers the last wake word when asked, for restarting an utterance', () => {
-    const r = matchStart('overlord wrong thing overlord right thing', 'overlord', [], 'last');
+    const r = matchStart('overlord wrong thing overlord right thing', 'overlord', 'last');
     expect(r.rest).toBe('right thing');
     const first = matchStart('overlord wrong thing overlord right thing', 'overlord');
     expect(first.rest).toBe('wrong thing overlord right thing');

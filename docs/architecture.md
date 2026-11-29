@@ -379,6 +379,20 @@ PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-mute
 
 Toggle: `settings.agentSpeechMuted` — header speaker button, Settings → Voice, or
 `ovr mute on|off|status`. The default agent rules tell agents not to work around it.
+
+**Per session.** `OverlordSession.speechMuted` (snapshot: `Session.speechMuted`), set by
+`PUT /api/sessions/:id/speech-muted` — session menu "Mute voice" on desktop (`DeskMenu`) and
+phone (⋯ sheet), or `ovr mute session on|off|status`. The shim's check sends
+`?ptyId=$OVERLORD_PTY_ID`; the server answers global OR that session's flag
+(`stateManager.isSpeechMutedFor`). Muting a session kills only the real `say` under its
+process tree (`stopSayUnder`: `collectDescendants` + `pickSayPids`). A `say` without a session
+id follows the global toggle only.
+
+**Heard speech is shown too.** After a `say` finishes aloud the shim reports it in the
+background (`muted-say` with `heard: true` → item `speechMuted: false`), so a phone user,
+who cannot hear the laptop, still reads it. Bubbles are tagged "🔊 said aloud" or
+"🔇 said aloud — muted" (desktop `DetailPanel`, phone `feedModel` → `Conversation`). Items
+without the flag are muted (older).
 Not covered: `/usr/bin/say` by absolute path, and processes whose PATH lacks
 `~/.local/bin` (launchd, cron).
 
@@ -439,10 +453,12 @@ A phone gets its own interface, `packages/client/src/mobile/`: a session list an
 
 - **When:** viewport ≤ 820 px. `?desktop=1` / `?mobile=1` force a shell and are remembered in `overlord:shellOverride`; `?shell=auto` forgets.
 - **Shared with the desktop:** `useOfficeData` (same WebSocket, in lite mode — below), `useMarkSeenOnOpen`, `QuestionPrompt` (restyled through its `styles` prop by `question.module.css`), `renderMarkdown`. Sending uses the desktop's `terminal:inject`; permission answers and Stop use `POST /api/sessions/:id/inject`.
+- **Read on phone:** `useMarkSeenOnOpen(..., {autoReadVisible: true})` marks a completed turn read after 300 ms in the visible open conversation, including while dictating. Hidden tabs stay unread; switching away cancels the pending mark. After the review POST succeeds, `confirmRead` updates the local snapshot immediately instead of waiting for a throttled WS tick (up to 30 s while idle). Receipts carry the displayed-message fingerprint locally so a late acknowledgement cannot mark a newer reply read. The desktop keeps its interaction requirement for a turn that ends while already open. A route that arrives before its snapshot retains its opening intent until the session is loaded.
 - **List** (`groupSessions.ts`): every visible room in the shared order (also one with no live session), sessions in desk order, plus pinned "Starred" and "waiting for you" sections. Each room has a "⋯" menu (New session — quick spawn, opened once it appears; Hide room) and an "Inactive" group, last, loaded from `GET /api/lite/inactive?room=` when opened. Hidden rooms sit in a folded "Hidden rooms" section with Show; the flag is the room config's `hidden`, so the desktop follows (`seedFromServer` applies a server-side flip after the first sighting).
 - **Conversation:** opens on your last message with the reply below it (read long answers from the start); while the agent works it follows the end. ↑ / ↓ jump buttons appear only while scrolling and only when they lead somewhere (start of the message you are in / latest). The steps row the agent is on is violet with moving dots. A closed session (from "Inactive") reads its transcript via `activity-before` and shows "Resume session" instead of the composer; the lite snapshot sends it because it is the focused one. Menu "⋯": Star, Stop, New session in this room, Close, Archive.
 - **Feed** (`feedModel.ts`): user and assistant messages; tool calls, thinking and harness-authored user content collapse into one "N steps" row per stretch. The server sends only the last 60 items; "Show earlier" raises the limit by 60.
 - **Readability:** sizes are `rem` of the 16 px root. Nothing under 0.83rem, state shown by glyph + word + colour, touch targets ≥ 48 px, no shadows or animation.
+- **Phone navigation:** the session title/room/status stay at the top; Back to sessions, previous/next view arrows and the session menu are in a compact bottom bar. Horizontal swipes across the conversation or session list cycle through a loop of list → starred sessions → list (both directions), in the shared list order. Inputs, menus, selections, code blocks, horizontal scroll areas and screen-edge system gestures are excluded. Vertical scrolling stays native. Session-to-session swipes replace the hash history entry so Back returns to the list. The jump-to-latest controls are anchored inside the conversation viewport, above the composer/navigation even when the input grows. Dictation follows the newest words inside the textarea without focusing it or opening the keyboard; manual edits retain normal scrolling.
 - **Composer:** Enter is a new line, only the button sends. Drafts are kept per session in sessionStorage. The viewport meta sets `interactive-widget=resizes-content` so the composer stays above the keyboard.
 
 ### Lite snapshot (phone data use)
@@ -451,7 +467,9 @@ The full snapshot is 250–600 KB re-sent several times a second — about 190 k
 
 - **Payload:** `toLiteSnapshot()` (`session/liteSnapshot.ts`) — a strict subset of the full snapshot, same field names. Live agent sessions only (no closed, raw or note), ~12 fields each, a 140-char preview; rooms with none are dropped. The focused session carries the last `feedLimit` feed items (default 60, `snapshot:focus {feedLimit}`), without tool input/result payloads, plus `feedOffset` so the client keys rows by absolute index. Settings shrink to the shared order, filtered to the rooms sent.
 - **No timestamp** in the payload, so unchanged state serializes identically and is not re-sent (`LiteClient.lastPayload`).
-- **Rate:** at most one snapshot per `LITE_MIN_INTERVAL_MS` (2 s) per client; a change inside the interval is sent when it ends, from the state at that moment.
+- **Rate:** per-phone update interval, default Auto: 2 s (`LITE_MIN_INTERVAL_MS`) while the focused agent works, at least 30 s while idle; on the list any working agent keeps the faster rate. Working/idle transitions wake the stream, so completion and permission prompts do not wait for the idle timer. A fixed interval is also available, configurable from 2–300 s via the list’s update button or conversation menu → Update frequency. Stored on that device in `overlord:mobileUpdateSeconds` and `overlord:mobileAutoUpdates`. The connection URL declares `intervalMs` and `autoUpdates=1` before the first snapshot; `snapshot:focus {minIntervalMs, autoUpdates}` updates it live and after reconnect. The server clamps the value and coalesces background changes until that client’s interval ends; opening a conversation and loading earlier messages still fetch immediately.
+- **Starred status dots:** the bottom carousel shows one colored dot per starred conversation, in carousel order, with a ring on the open one. New phone clients opt in with `/ws?lite=1&delta=1`. After a full baseline, `snapshot:lite-update` sends only the changed focused session and/or `{sessionId,status}` updates for other starred sessions; off-screen reply text and tool content are not streamed. Focus/list changes, reconnect and roster changes refresh the full baseline. Older clients keep full lite snapshots. Auto stays at its active interval while either the focused or any starred agent works. Status-only updates preserve the focused session/feed references and skip turn-state hysteresis for cached off-screen sessions.
+- **Network-aware Auto:** the phone’s `useMobileNetwork` observes `navigator.connection` changes. Wi-Fi/Ethernet use the chosen active interval (default 2 s); cellular, unknown networks and browser Data Saver use at least 10 s. Speed classes such as `effectiveType: '4g'` never imply Wi-Fi. Browsers without network-type reporting use the conservative interval; Update frequency → Connection offers a per-device Auto/Wi-Fi/Mobile override (`overlord:mobileNetworkMode`). Changing networks updates the live server interval without reconnecting. Fixed manual intervals bypass this policy.
 - **Nothing else:** no `terminal:*` links, no archive/artifact events. `broadcastRaw` passes only `session:replaced` and `server:shutdown` to lite clients.
 - **Compression:** `permessage-deflate` for remote clients. An `upgrade` listener registered ahead of ws's own drops the extension offer for loopback hosts, so local tabs stay uncompressed (ws reads the offer before `verifyClient`).
 - The phone sorts with the order from the snapshot and never feeds it into the synced stores — a filtered order written back would truncate the real one.

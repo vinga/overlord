@@ -55,6 +55,7 @@ export const STATUS_LABEL: Record<MobileStatus, string> = {
 };
 
 export function statusOf(s: Session): MobileStatus {
+  if (s.liteStatus) return s.liteStatus;
   if (s.state === 'closed') return 'closed';
   if (s.needsPermission) return 'permission';
   if (s.pendingQuestion && !s.questionStale) return 'question';

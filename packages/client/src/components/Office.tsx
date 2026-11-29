@@ -609,8 +609,11 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
           </button>
         )}
         </div>
-        {headerExtra}
-        <AgentVoiceToggle muted={!!snapshot?.settings?.agentSpeechMuted} className={styles.voiceBtn} />
+        {/* One voice pill: mic (headerExtra) on the left, agents' voice on the right. */}
+        <div className={styles.voicePill} data-has-mic={headerExtra ? '' : undefined}>
+          {headerExtra}
+          <AgentVoiceToggle muted={!!snapshot?.settings?.agentSpeechMuted} className={styles.voiceBtn} />
+        </div>
         <HiddenRoomsPill
           hiddenRooms={hiddenRooms}
           attentionCount={hiddenAttentionCount}

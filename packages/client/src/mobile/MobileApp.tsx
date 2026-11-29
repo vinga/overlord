@@ -7,6 +7,10 @@ import { findRow, groupSessions, type MobileHiddenRoom, type MobileRoomGroup, ty
 import { newSession, setRoomHidden } from './roomActions';
 import { SessionList } from './SessionList';
 import { Conversation } from './Conversation';
+import { SessionNavigation } from './SessionNavigation';
+import { useSessionSwipe, swipeDestination } from './useSessionSwipe';
+import { useMobileNetwork, mobileUpdateInterval, readNetworkMode, type NetworkMode } from './useMobileNetwork';
+import { UpdateSettings, readUpdateSeconds, readAutoUpdates } from './UpdateSettings';
 import styles from './mobile.module.css';
 
 const NO_ROOMS: Room[] = [];
@@ -31,12 +35,23 @@ function sessionIdFromHash(): string | null {
 export default function MobileApp() {
   const [selectedId, setSelectedId] = useState<string | null>(sessionIdFromHash);
   const [query, setQuery] = useState('');
+  const [updateSeconds, setUpdateSeconds] = useState(readUpdateSeconds);
+  const [autoUpdates, setAutoUpdates] = useState(readAutoUpdates);
+  const [networkMode, setNetworkMode] = useState(readNetworkMode);
+  const network = useMobileNetwork();
+  const minIntervalMs = mobileUpdateInterval(updateSeconds, autoUpdates, networkMode, network);
+  const saveUpdates = useCallback((seconds: number, auto: boolean, mode: NetworkMode) => {
+    setUpdateSeconds(seconds); setAutoUpdates(auto); setNetworkMode(mode);
+  }, []);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const openUpdates = useCallback(() => setUpdatesOpen(true), []);
+  const closeUpdates = useCallback(() => setUpdatesOpen(false), []);
 
 
-  const { snapshot, connected, connecting, sendMessage } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true });
+  const { snapshot, connected, connecting, sendMessage, confirmRead } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true, minIntervalMs, autoUpdates });
 
   // Hide / show is applied at once here and kept until the server's snapshot
-  // agrees, so the list does not jump back for the 2 s a lite update can take.
+  // agrees, so the list does not jump back while a lite update is pending.
   const [hiddenOverride, setHiddenOverride] = useState<Record<string, boolean>>({});
   const snapshotRooms = snapshot?.rooms ?? NO_ROOMS;
   const rooms = useMemo(() => {
@@ -73,7 +88,7 @@ export default function MobileApp() {
     [roomsOrder],
   );
   const getOrder = useCallback((roomId: string): string[] => sessionOrder[roomId] ?? NO_ORDER, [sessionOrder]);
-  useMarkSeenOnOpen(rooms, selectedId);
+  useMarkSeenOnOpen(rooms, selectedId, { autoReadVisible: true, onMarkedRead: confirmRead });
 
   useEffect(() => {
     const onHashChange = () => setSelectedId(sessionIdFromHash());
@@ -129,6 +144,27 @@ export default function MobileApp() {
     () => groupSessions({ rooms, sortRooms, getSessionOrder: getOrder, query }),
     [rooms, sortRooms, getOrder, query],
   );
+  const starredSessions = useMemo(
+    () => query.trim() ? groupSessions({ rooms, sortRooms, getSessionOrder: getOrder, query: '' }).starred : list.starred,
+    [rooms, sortRooms, getOrder, query, list],
+  );
+  const openCarouselSession = useCallback((id: string) => {
+    if (id === selectedId) return;
+    if (selectedId === null) openId(id);
+    else {
+      window.history.replaceState(window.history.state, '', `#session/${encodeURIComponent(id)}`);
+      setSelectedId(id);
+    }
+  }, [selectedId, openId]);
+  const navigateView = useCallback((direction: -1 | 1) => {
+    const next = swipeDestination(starredSessions.map(s => s.id), selectedId, direction);
+    if (next === undefined) return;
+    if (next === null) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      setSelectedId(null);
+    } else openCarouselSession(next);
+  }, [starredSessions, selectedId, openCarouselSession]);
+  const swipe = useSessionSwipe(navigateView);
   // The open session may be closed (opened from "Inactive"), so it is looked
   // up in the rooms as sent, not in the list of live rows.
   const selected = useMemo(() => (selectedId ? findRow(rooms, selectedId) : null), [selectedId, rooms]);
@@ -142,7 +178,7 @@ export default function MobileApp() {
   );
 
   return (
-    <div className={styles.app}>
+    <div className={styles.app} {...swipe}>
       {!connected && (
         <div className={styles.banner} role="status">
           {connecting ? 'Connecting to the laptop…' : 'No connection to the laptop. Retrying…'}
@@ -155,11 +191,20 @@ export default function MobileApp() {
           connected={connected}
           sendMessage={sendMessage}
           onBack={closeSession}
+          starredSessions={starredSessions}
+          onNavigateView={navigateView}
+          onSelectSession={openCarouselSession}
+          onUpdateSettings={openUpdates}
+          updateSeconds={updateSeconds}
+          autoUpdates={autoUpdates}
           onNewSessionHere={newHere}
         />
       ) : (
         <SessionList
           list={list}
+          onUpdateSettings={openUpdates}
+          updateSeconds={updateSeconds}
+          autoUpdates={autoUpdates}
           loading={!snapshot}
           query={query}
           onQueryChange={setQuery}
@@ -171,6 +216,9 @@ export default function MobileApp() {
           notice={pendingNew ? `Starting ${pendingNew.name}…` : null}
         />
       )}
+      {!selectedId && <SessionNavigation row={null} starred={starredSessions} onNavigate={navigateView} onSelect={openCarouselSession}
+        onBack={closeSession} onMore={openUpdates} menuOpen={updatesOpen} />}
+      {updatesOpen && <UpdateSettings seconds={updateSeconds} autoUpdates={autoUpdates} networkMode={networkMode} network={network} onSave={saveUpdates} onClose={closeUpdates} />}
     </div>
   );
 }

@@ -35,7 +35,7 @@ const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: 
   // A title proposal is a marker for the desktop, not something to read.
   const preview = previewText(row.session.lastMessage);
   return (
-    <button className={styles.row} onClick={() => onOpen(row)}>
+    <button className={styles.row} data-session-swipe-surface onClick={() => onOpen(row)}>
       <span className={styles.rowName}>{showStar && row.session.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{row.name}</span>
       {showRoom && <span className={styles.rowRoom}>{row.roomName}</span>}
       <StatusBadge status={row.status} detail={row.statusDetail} />
@@ -129,8 +129,11 @@ function RoomSection({ room, collapsed, onToggle, onOpen, onOpenId, onMenu }: {
   );
 }
 
-export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpenId, onNewSession, onHideRoom, onShowRoom, notice }: {
+export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpenId, onNewSession, onHideRoom, onShowRoom, notice, onUpdateSettings, updateSeconds, autoUpdates }: {
   list: MobileSessionList;
+  onUpdateSettings?: () => void;
+  updateSeconds?: number;
+  autoUpdates?: boolean;
   loading: boolean;
   query: string;
   onQueryChange: (q: string) => void;
@@ -161,7 +164,9 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpe
   return (
     <>
       <header className={styles.topBar}>
+        <img className={styles.brandIcon} src="/favicon.svg" alt="Overlord" width="28" height="28" />
         <h1 className={styles.title}>Sessions</h1>
+        {onUpdateSettings && <button className={styles.updateButton} onClick={onUpdateSettings} aria-label="Update frequency">↻ {autoUpdates ? 'Auto' : `${updateSeconds}s`}</button>}
       </header>
       <div className={styles.searchWrap}>
         <input

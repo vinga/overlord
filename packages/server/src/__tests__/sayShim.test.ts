@@ -14,6 +14,7 @@ describe('bin/say shim', () => {
   let server: http.Server;
   let base = '';
   let muted = false;
+  let lastMuteQuery = '';
   let posts: Array<Record<string, string>> = [];
   let dir = '';
   let realSay = '';
@@ -21,7 +22,7 @@ describe('bin/say shim', () => {
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
-      if (req.url === '/api/speech/agent-muted') { res.end(JSON.stringify({ muted })); return; }
+      if (req.url?.startsWith('/api/speech/agent-muted')) { lastMuteQuery = req.url; res.end(JSON.stringify({ muted })); return; }
       if (req.url === '/api/speech/muted-say' && req.method === 'POST') {
         let body = '';
         req.on('data', c => { body += c; });
@@ -58,17 +59,28 @@ describe('bin/say shim', () => {
     });
   const spoken = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
 
-  it('not muted: runs the real say with the same args', async () => {
+  it('not muted: runs the real say with the same args, then reports what was heard', async () => {
     muted = false;
-    expect((await run(['-v', 'Samantha', 'hello'])).status).toBe(0);
-    expect(spoken()).toBe('-v Samantha hello\n');
-    expect(posts).toEqual([]);
+    expect((await run(['-v', 'Samantha', '[[volm 0.5]] hello'])).status).toBe(0);
+    expect(spoken()).toBe('-v Samantha [[volm 0.5]] hello\n');
+    // Reported in the background after the shim exits.
+    for (let i = 0; i < 40 && posts.length === 0; i++) await new Promise(r => setTimeout(r, 50));
+    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'hello', heard: true }]);
+  });
+
+  it('the mute check carries the session id', async () => {
+    muted = false;
+    await run(['hi'], { pty: 'pty-42' });
+    expect(lastMuteQuery).toBe('/api/speech/agent-muted?ptyId=pty-42');
+    for (let i = 0; i < 40 && posts.length === 0; i++) await new Promise(r => setTimeout(r, 50));
   });
 
   it('Polish text without -v gets the installed pl_PL voice', async () => {
     muted = false;
     await run(['Serwer jest gotowy, wdrożenie zakończone.']);
     expect(spoken()).toBe('-v Zosia Serwer jest gotowy, wdrożenie zakończone.\n');
+    for (let i = 0; i < 40 && posts.length < 1; i++) await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 150));
   });
 
   it('English text, or an explicit -v, keeps its voice', async () => {
@@ -76,6 +88,8 @@ describe('bin/say shim', () => {
     await run(['Deploy finished.']);
     await run(['-v', 'Daniel', 'Wdrożenie gotowe']);
     expect(spoken()).toBe('Deploy finished.\n-v Daniel Wdrożenie gotowe\n');
+    for (let i = 0; i < 40 && posts.length < 1; i++) await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 150));
   });
 
   it('muted: no sound, prints the text, posts it to the session', async () => {
@@ -84,7 +98,7 @@ describe('bin/say shim', () => {
     expect(r.status).toBe(0);
     expect(spoken()).toBe('');
     expect(r.stdout).toBe('🔇 say (muted): Urgent action needed. Pods down\n');
-    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'Urgent action needed. Pods down' }]);
+    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'Urgent action needed. Pods down', heard: false }]);
   });
 
   it('muted: embedded speech commands are not shown', async () => {
@@ -116,7 +130,7 @@ describe('bin/say shim', () => {
     const r = await done;
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('🔇 say (muted): A long sentence\n');
-    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'A long sentence' }]);
+    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'A long sentence', heard: false }]);
   });
 
   it('killed while not muted: no post, the kill status passes through', async () => {

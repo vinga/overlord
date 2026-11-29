@@ -187,20 +187,12 @@ export interface StartMatch {
   /** Character offset in the original text where `rest` begins. Lets a caller
    *  tell a fresh wake from the one it is already acting on. */
   at: number;
-  /** The worker name that opened capture, when a name matched instead of the
-   *  configured start word. Doubles as addressing — that worker is the target. */
-  viaName?: string;
 }
 
-/**
- * Finds the start word (or, when enabled, any worker name) and returns
- * everything after it. Earliest occurrence wins; on a tie the longest phrase
- * wins, so a worker named "overlord bridge" beats the bare start word.
- */
+/** Finds only the configured start phrases and returns the following text. */
 export function matchStart(
   text: string,
   startWord: string,
-  workerNames: readonly string[] = [],
   /**
    * 'first' is right when opening capture: whatever was said before the wake
    * word is noise. 'last' is right when capture is already open, because
@@ -212,20 +204,16 @@ export function matchStart(
   const tokens = tokenize(text);
   if (tokens.length === 0) return { matched: false, rest: '', at: 0 };
 
-  const candidates: Array<{ phrase: string; name?: string }> = [
-    ...phraseList(startWord).map(phrase => ({ phrase })),
-    ...workerNames.map(n => ({ phrase: n, name: n })),
-  ].filter(c => phraseWords(c.phrase).length > 0);
+  const candidates = phraseList(startWord).filter(phrase => phraseWords(phrase).length > 0);
 
-  // At a given position the longest run wins, so a worker named
-  // "overlord bridge" beats the bare start word.
-  let best: { at: number; len: number; name?: string } | null = null;
+  // At a given position the longest configured start phrase wins.
+  let best: { at: number; len: number } | null = null;
   for (let i = 0; i < tokens.length; i++) {
-    let here: { at: number; len: number; name?: string } | null = null;
+    let here: { at: number; len: number } | null = null;
     for (const c of candidates) {
-      const len = matchPhraseAt(tokens, i, c.phrase, WAKE_FUZZY_FLOOR);
+      const len = matchPhraseAt(tokens, i, c, WAKE_FUZZY_FLOOR);
       if (len === 0) continue;
-      if (!here || len > here.len) here = { at: i, len, name: c.name };
+      if (!here || len > here.len) here = { at: i, len };
     }
     if (!here) continue;
     if (!best) best = here;
@@ -239,7 +227,6 @@ export function matchStart(
     matched: true,
     rest: after ? text.slice(after.start).trim() : '',
     at: after ? after.start : text.length,
-    viaName: best.name,
   };
 }
 

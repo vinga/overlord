@@ -15,11 +15,11 @@ describe('sanitizeVoiceOverride', () => {
     expect(sanitizeVoiceOverride({
       enabled: true, provider: 'webspeech', lang: 'pl-PL',
       startWord: 'overlord', stopWord: 'go', cancelWord: 'cancel',
-      wakeOnWorkerName: false, maxUtteranceMs: 30000, nameMatchFloor: 0.8,
+      maxUtteranceMs: 30000, nameMatchFloor: 0.8,
     })).toEqual({
       enabled: true, provider: 'webspeech', lang: 'pl-PL',
       startWord: 'overlord', stopWord: 'go', cancelWord: 'cancel',
-      wakeOnWorkerName: false, maxUtteranceMs: 30000, nameMatchFloor: 0.8,
+      maxUtteranceMs: 30000, nameMatchFloor: 0.8,
     });
   });
 
@@ -84,6 +84,10 @@ describe('sanitizeVoiceOverride', () => {
   it('drops an empty or absurdly long word', () => {
     expect(sanitizeVoiceOverride({ startWord: '   ' })).toEqual({});
     expect(sanitizeVoiceOverride({ startWord: 'a'.repeat(41) })).toEqual({});
+  });
+
+  it('drops the removed name activation setting, including old saved values', () => {
+    expect(sanitizeVoiceOverride({ wakeOnWorkerName: true, enabled: true })).toEqual({ enabled: true });
   });
 
   it('ignores keys it does not know', () => {

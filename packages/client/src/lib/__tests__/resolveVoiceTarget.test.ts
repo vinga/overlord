@@ -38,59 +38,21 @@ describe('fallback to the selected worker', () => {
   });
 });
 
-describe('addressing', () => {
-  it('a name used as the start word wins over the selection', () => {
-    expect(resolve('fix the enter bug', { viaName: 'morion' })).toMatchObject({
-      kind: 'prompt',
-      ovrId: 'ovr-1',
-      text: 'fix the enter bug',
-    });
-  });
-
-  it('a leading address wins over the selection', () => {
+describe('names in prompts', () => {
+  it('keeps a leading worker name as prose and uses the selected worker', () => {
     expect(resolve('morion fix the enter bug')).toMatchObject({
-      kind: 'prompt',
-      ovrId: 'ovr-1',
-      text: 'fix the enter bug',
+      kind: 'prompt', ovrId: 'ovr-2', text: 'morion fix the enter bug',
     });
   });
-
-  it('does NOT strip a prompt word that merely resembles a worker name', () => {
-    // "updater" scores 0.87 against "update" — above nameMatchFloor but below
-    // the stricter address floor, so the prompt must survive intact.
-    const withUpdater = [...workers, { ovrId: 'ovr-3', name: 'updater', state: 'waiting' as const }];
-    expect(resolve('update the readme', { workers: withUpdater })).toMatchObject({
-      kind: 'prompt',
-      ovrId: 'ovr-2',
-      text: 'update the readme',
+  it('does not infer a target from a name when no worker is selected', () => {
+    expect(resolve('morion fix the enter bug', { selectedOvrId: null })).toMatchObject({
+      kind: 'refused', reason: 'no worker selected',
     });
   });
-
-  it('refuses rather than guessing when two workers share a name', () => {
-    // Two sessions in one room routinely end up with the same proposedName.
-    const twins = [
-      { ovrId: 'ovr-1', name: 'morion', state: 'waiting' as const },
-      { ovrId: 'ovr-2', name: 'morion', state: 'waiting' as const },
-    ];
-    const r = resolve('morion fix the bug', { workers: twins, selectedOvrId: 'ovr-1' });
-    expect(r).toMatchObject({ kind: 'refused' });
-    if (r.kind === 'refused') expect(r.candidates).toEqual(['morion', 'morion']);
-  });
-
-  it('treats a badly mangled address as part of the prompt, not a target', () => {
-    // "marion" scores 0.83 against "morion" — enough for an explicit
-    // `select`, not enough to silently eat the first word of a prompt.
-    expect(resolve('marion fix the bug')).toMatchObject({
-      kind: 'prompt',
-      ovrId: 'ovr-2',
-      text: 'marion fix the bug',
-    });
-  });
-
-  it('ignores a leading address when wakeOnWorkerName is off', () => {
-    expect(resolve('morion fix the bug', { cfg: { ...cfg, wakeOnWorkerName: false } })).toMatchObject({
-      ovrId: 'ovr-2',
-      text: 'morion fix the bug',
+  it('does not reject ordinary prose when two workers share a name', () => {
+    const twins = [morion, { ...morion, ovrId: 'ovr-3' }];
+    expect(resolve('morion fix the bug', { workers: twins, selectedOvrId: 'ovr-1' })).toMatchObject({
+      kind: 'prompt', ovrId: 'ovr-1', text: 'morion fix the bug',
     });
   });
 });

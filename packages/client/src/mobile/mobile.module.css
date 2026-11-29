@@ -85,38 +85,6 @@
   letter-spacing: -0.01em;
 }
 
-.backBtn {
-  flex: none;
-  /* A little wider than the icon needs, icon centred in it. */
-  width: 3rem;
-  min-height: var(--m-tap);
-  margin-left: -0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.6rem;
-  color: var(--m-accent) !important;
-}
-
-.backBtn:active {
-  background: var(--m-surface-2) !important;
-}
-
-.convTitle {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.convName {
-  font-size: 1.05rem;
-  font-weight: 600;
-  line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* ── Search ──────────────────────────────────────────── */
 .searchWrap {
@@ -533,6 +501,7 @@
 
 /* ── Conversation ────────────────────────────────────── */
 .conversation {
+  padding-top: env(safe-area-inset-top);
   flex: 1;
   min-height: 0;
   display: flex;
@@ -773,7 +742,7 @@
 .jumpNav {
   position: absolute;
   right: var(--m-pad);
-  bottom: 5rem;
+  bottom: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
@@ -873,7 +842,7 @@
 .composer {
   flex: none;
   padding: 0.6rem var(--m-pad);
-  padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
+  padding-bottom: 0.4rem;
   background: var(--m-surface);
   border-top: 1px solid var(--m-border);
 }
@@ -891,11 +860,41 @@
   gap: 0.4rem;
 }
 
+.composerField {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.composerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.sessionNav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: var(--m-tap);
+  padding: 0 8px 0 0;
+  margin-right: auto;
+  color: var(--m-text-2) !important;
+  font-size: 14px !important;
+  flex: none;
+}
+
+.sessionNav:active { color: var(--m-accent) !important; }
+.emptySessionFooter { margin-top: auto; padding-bottom: max(0.6rem, env(safe-area-inset-bottom)); }
+
 .composerInput {
   flex: 1;
   min-width: 0;
   min-height: 3.1rem;
-  max-height: 9.5rem;
+  max-height: min(9.5rem, 30dvh);
   padding: 0.7rem 0.8rem;
   font: inherit;
   font-size: 1rem;
@@ -912,6 +911,10 @@
   color: var(--m-text-2);
 }
 
+.composerInputWithMic {
+  padding-right: 50px;
+}
+
 .sendBtn {
   flex: none;
   min-height: 3.1rem;
@@ -924,21 +927,32 @@
 }
 
 .micBtn {
-  flex: none;
-  width: 3.1rem;
-  min-height: 3.1rem;
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 48px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--m-text) !important;
-  border: 2px solid var(--m-border) !important;
-  border-radius: 0.7rem;
+  color: var(--m-text-2) !important;
+  border-radius: 50%;
 }
 
 .micBtnOn {
   color: #1a0505 !important;
-  background: var(--m-danger) !important;
-  border-color: var(--m-danger) !important;
+}
+
+.micBtnOn::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: var(--m-danger);
+}
+
+.micBtn svg {
+  position: relative;
 }
 
 .dictationBar {
@@ -1269,6 +1283,18 @@
 
 .autoUpdateLabel input { width: 20px; height: 20px; accent-color: var(--m-accent); }
 
+.networkSelect {
+  min-height: var(--m-tap);
+  padding: 8px 10px;
+  border: 1px solid var(--m-border);
+  border-radius: 8px;
+  background: var(--m-surface);
+  color: var(--m-text);
+  font: inherit;
+}
+
+.updateSheet { max-height: 100dvh; overflow-y: auto; }
+
 /* Compact action sheets; confirmation and voice sheets retain their layout. */
 .actionSheet {
   gap: 0;
@@ -1380,3 +1406,170 @@
 .actionDanger, .actionDanger .actionIcon {
   color: var(--m-danger) !important;
 }
+.updateFooter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.updateFooter > :first-child {
+  flex: 1;
+  justify-content: center;
+}
+.updateFooter > :last-child {
+  flex: 2;
+  width: auto;
+}
+
+/* Title and session navigation stay within thumb reach, below the composer. */
+.bottomNav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px max(6px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--m-border);
+  background: var(--m-surface);
+}
+.bottomBack {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--m-tap);
+  min-height: var(--m-tap);
+  color: var(--m-text-2) !important;
+}
+.bottomBack[aria-current="page"] {
+  opacity: 1;
+  color: var(--m-accent) !important;
+}
+.bottomRoom {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--m-text-2);
+  font-size: 14px;
+}
+.starPosition {
+  flex: none;
+  color: var(--m-accent);
+  font-size: 14px;
+}
+
+.bottomMore {
+  flex: none;
+  min-width: var(--m-tap);
+  min-height: var(--m-tap);
+  font-size: 26px !important;
+}
+
+
+/* "said aloud" tag on a `say` bubble: the phone cannot hear the laptop. */
+.speechTag {
+  margin-left: 8px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--m-text-2);
+}
+
+.sessionHeading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px var(--m-pad);
+  border-bottom: 1px solid var(--m-border);
+  background: var(--m-surface);
+}
+.brandIcon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.sessionHeadingText {
+  flex: 1;
+  min-width: 0;
+}
+.sessionTitle {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessionSubtitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 1px;
+  min-width: 0;
+  line-height: 1.4;
+}
+.sessionSubtitle .bottomRoom {
+  flex: 0 1 auto;
+  max-width: 55%;
+}
+.sessionSubtitle .status {
+  max-width: 65%;
+  gap: 4px;
+}
+.sessionSubtitle .statusGlyph {
+  min-width: 0;
+  flex: none;
+}
+.conversationViewport {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.viewArrows {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.viewArrow {
+  flex: none;
+  min-width: var(--m-tap);
+  min-height: var(--m-tap);
+  font-size: 28px !important;
+}
+
+.carouselDots {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.carouselDotButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  min-height: var(--m-tap);
+  padding: 0;
+  border-radius: 5px;
+}
+@media (max-width: 380px) {
+  .carouselDotButton { width: 20px; }
+}
+.carouselDots::-webkit-scrollbar { display: none; }
+.carouselDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--m-text-2); }
+.carouselDot[data-status="working"] { background: var(--m-working); }
+.carouselDot[data-status="background"] { background: var(--m-background); }
+.carouselDot[data-status="unread"] { background: var(--m-ok); }
+.carouselDot[data-status="question"] { background: var(--m-accent); }
+.carouselDot[data-status="permission"] { background: var(--m-warn); }
+.carouselDot[data-status="idle"] { background: #f5a524; }
+.carouselDot[data-status="closed"] { background: var(--m-border); }
+.carouselDot[data-current] { box-shadow: 0 0 0 2px var(--m-surface), 0 0 0 3px var(--m-accent); }

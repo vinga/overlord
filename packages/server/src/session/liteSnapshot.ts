@@ -50,6 +50,8 @@ function liteItem(item: ActivityItem): Record<string, unknown> {
   if (item.toolName) out.toolName = item.toolName;
   if (item.isError) out.isError = true;
   if (item.isRedacted) out.isRedacted = true;
+  // Speech heard aloud (false) vs muted; absent reads as muted.
+  if (item.speechMuted === false) out.speechMuted = false;
   // On every item: the client keeps rows that slide out of this tail, and
   // matches them by timestamp.
   if (item.timestamp) out.timestamp = item.timestamp;
@@ -87,6 +89,8 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.review != null) out.review = session.review;
   if (session.isCompacting) out.isCompacting = true;
   if (session.starred) out.starred = true;
+  // The phone's ⋯ menu shows Mute / Unmute voice from it.
+  if (session.speechMuted) out.speechMuted = true;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
 
   if (session.needsPermission) {

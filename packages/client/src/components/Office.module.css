@@ -531,3 +531,26 @@
 
 /* While the server searches conversation text (first search after a restart builds its index). */
 .filterBarPending { color: rgba(255, 255, 255, 0.45); font-style: italic; }
+
+/* Mic + agents' voice as one pill; each half is its own one-click button. */
+.voicePill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 30px;
+  margin-right: 8px;
+  padding-left: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+.voicePill:not([data-has-mic]) { padding-left: 0; }
+.voicePill:has(.voiceBtn[data-muted]) { border-color: rgba(248, 113, 113, 0.45); }
+.voicePill .voiceBtn {
+  margin-right: 0;
+  height: 28px;
+  border: none;
+  border-radius: 0 7px 7px 0;
+}
+.voicePill[data-has-mic] .voiceBtn { border-left: 1px solid rgba(255, 255, 255, 0.12); }
+.voicePill:not([data-has-mic]) .voiceBtn { border-radius: 7px; }

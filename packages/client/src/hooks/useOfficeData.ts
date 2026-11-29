@@ -3,6 +3,8 @@ import type { OfficeSnapshot, TerminalMessage } from '../types';
 import { shareSnapshot } from '../lib/shareSnapshot';
 import { settleStates } from '../lib/settleStates';
 import { wsUrl } from '../lib/wsUrl';
+import { applyReadReceipt } from '../lib/sessionRead';
+import { applyLiteUpdate, type LiteUpdate } from '../lib/liteUpdates';
 
 interface UseOfficeDataOptions {
   onTerminalMessage?: (msg: TerminalMessage) => void;
@@ -16,6 +18,9 @@ interface UseOfficeDataOptions {
   lite?: boolean;
   /** Lite only: how many trailing feed items of the focused session to send. */
   feedLimit?: number;
+  /** Lite only: minimum time between background updates. */
+  minIntervalMs?: number;
+  autoUpdates?: boolean;
 }
 
 interface UseOfficeDataResult {
@@ -23,6 +28,7 @@ interface UseOfficeDataResult {
   connected: boolean;
   connecting: boolean;
   sendMessage: (msg: object) => boolean;
+  confirmRead: (sessionId: string, key: string) => void;
 }
 
 export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void, options?: UseOfficeDataOptions): UseOfficeDataResult {
@@ -43,6 +49,12 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
   focusRef.current = options?.focusOvrId ?? null;
   const lite = options?.lite === true;
   const feedLimit = lite ? options?.feedLimit : undefined;
+  const minIntervalMs = lite ? options?.minIntervalMs : undefined;
+  const autoUpdates = lite ? options?.autoUpdates : undefined;
+  const autoUpdatesRef = useRef(autoUpdates);
+  autoUpdatesRef.current = autoUpdates;
+  const minIntervalRef = useRef(minIntervalMs);
+  minIntervalRef.current = minIntervalMs;
   const feedLimitRef = useRef(feedLimit);
   feedLimitRef.current = feedLimit;
   // WORKING → WAITING display hold (see settleStates): the latest raw snapshot,
@@ -61,6 +73,14 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     }
   }, []);
 
+  const confirmRead = useCallback((sessionId: string, key: string) => {
+    if (!rawRef.current) return;
+    const next = applyReadReceipt(rawRef.current, sessionId, key);
+    if (next === rawRef.current) return;
+    rawRef.current = next;
+    applySnapshot();
+  }, [applySnapshot]);
+
   const sendMessage = useCallback((msg: object): boolean => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
@@ -75,7 +95,7 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     function connect() {
       if (!mountedRef.current) return;
 
-      const ws = new WebSocket(wsUrl(window.location, { lite }));
+      const ws = new WebSocket(wsUrl(window.location, { lite, liteDeltas: lite, minIntervalMs: minIntervalRef.current, autoUpdates: autoUpdatesRef.current }));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -92,7 +112,7 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
             // Re-declare focus BEFORE the first snapshot arrives. Without this a
             // reconnect leaves the server with no focus for this client and the
             // detail panel comes back permanently empty.
-            ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focusRef.current ?? '', feedLimit: feedLimitRef.current }));
+            ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focusRef.current ?? '', feedLimit: feedLimitRef.current, minIntervalMs: minIntervalRef.current, autoUpdates: autoUpdatesRef.current }));
           } catch { /* ignore */ }
           // Server-side subscriptions (macOS speech) die with the old socket.
           window.dispatchEvent(new CustomEvent('overlord:ws-open'));
@@ -109,6 +129,8 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
             // Reuse unchanged subtrees so memo'd rooms/workers skip the re-render.
             rawRef.current = data as unknown as OfficeSnapshot;
             applySnapshot();
+          } else if (data.type === 'snapshot:lite-update') {
+            if (rawRef.current) { rawRef.current = applyLiteUpdate(rawRef.current, data as unknown as LiteUpdate); applySnapshot(); }
           } else if (data.type && data.type.startsWith('terminal:')) {
             // Terminal message — dispatch to handler
             if (onTerminalMessageRef.current) {
@@ -193,9 +215,9 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
-      ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focus ?? '', feedLimit }));
+      ws.send(JSON.stringify({ type: 'snapshot:focus', ovrId: focus ?? '', feedLimit, minIntervalMs, autoUpdates }));
     } catch { /* ignore */ }
-  }, [focus, connected, feedLimit]);
+  }, [focus, connected, feedLimit, minIntervalMs, autoUpdates]);
 
-  return { snapshot, connected, connecting, sendMessage };
+  return { snapshot, connected, connecting, sendMessage, confirmRead };
 }

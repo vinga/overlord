@@ -13,6 +13,8 @@ type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 
 interface ActivityItem {
   kind: ActivityItemKind;
   role?: 'user' | 'assistant';  // for kind='message'
+  /** kind='speech': true = swallowed or cut off by mute; false = heard aloud. Absent = muted (older items). */
+  speechMuted?: boolean;
   content: string;               // message text OR tool description
   toolName?: string;             // for kind='tool'
   oldString?: string;            // for kind='tool' + toolName='Edit' | 'Write' (Write sets '' to mean "new file")
@@ -216,6 +218,8 @@ interface Session {
   /** Lite snapshot only: background task, monitor or wakeup in flight — the
    *  lists themselves are not sent. */
   liteBackground?: boolean;
+  /** Status-only update for an off-screen starred conversation. */
+  liteStatus?: 'question' | 'permission' | 'working' | 'background' | 'unread' | 'idle' | 'closed';
   /** Lite snapshot only: what that background work is, e.g. "Watch the deploy +1". */
   liteBackgroundLabel?: string;
   /** Per-session voice-control override, merged over the global voiceInput. */
@@ -233,6 +237,8 @@ interface Session {
   group?: string;
   /** Starred by the user: also listed in the virtual "Starred" room. Unset = not starred. */
   starred?: boolean;
+  /** This session's `say` is muted (on top of the global toggle). */
+  speechMuted?: boolean;
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;

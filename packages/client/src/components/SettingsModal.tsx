@@ -470,13 +470,7 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
             </div>
 
             <div className={styles.subgroup}>
-              <h4 className={styles.subgroupTitle}>Addressing</h4>
-              <ToggleRow
-                label="Let a worker's name open capture"
-                hint="Saying a worker's name works like the start word and targets that worker. With this off, only the start word opens capture and the open worker always receives."
-                on={voice.wakeOnWorkerName}
-                onToggle={() => patchVoice({ wakeOnWorkerName: !voice.wakeOnWorkerName })}
-              />
+              <h4 className={styles.subgroupTitle}>Recognition</h4>
               <SpeechEngineRow engine={voice.provider} onChange={patchVoice} />
               {voice.provider === 'macos' && (
                 <ToggleRow

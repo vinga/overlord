@@ -28,7 +28,6 @@ export interface VoiceInputConfig {
   startWord: string;
   stopWord: string;
   cancelWord: string;
-  wakeOnWorkerName: boolean;
   maxUtteranceMs: number;
   nameMatchFloor: number;
   soundCues: boolean;
@@ -54,7 +53,6 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
   stopWord: 'over',
   cancelWord: 'cancel',
-  wakeOnWorkerName: true,
   maxUtteranceMs: 30000,
   nameMatchFloor: 0.72,
   soundCues: true,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useTick } from '../hooks/useTick';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
@@ -62,6 +62,7 @@ import { FeedQuestionTicks } from './FeedQuestionTicks';
 import { useSessionQuestions, setQuestionStar, isQuestionText, JUMP_TO_MESSAGE_EVENT, USER_MSG_SELECTOR, readStickyNavMode, saveStickyNavMode, type JumpToMessageDetail, type StickyNavMode } from '../lib/questions';
 import { marked } from 'marked';
 import { isImagePath, localImageSrc } from '../lib/localImage';
+import { speechWasMuted } from '../lib/sessionSpeechMute';
 
 marked.setOptions({ breaks: true });
 
@@ -1472,13 +1473,15 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
           );
         }
         if (seg.type === 'speech') {
-          // A `say` muted (or cut off by muting) reads as the agent's reply.
+          // What the agent said with `say` reads as its reply — muted (or cut
+          // off by muting) or heard aloud.
           const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
+          const silenced = speechWasMuted(seg.item);
           return (
             <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
               <div className={`${styles.transcriptBubble} ${styles.speechBubble}`}>
-                <div className={styles.speechHeader} title="Said with `say` while agents' voice was muted">
-                  <span aria-hidden>🔇</span> said aloud — muted
+                <div className={styles.speechHeader} title={silenced ? "Said with `say` while agents' voice was muted" : 'Said aloud with `say`'}>
+                  <span aria-hidden>{silenced ? '🔇' : '🔊'}</span> {silenced ? 'said aloud — muted' : 'said aloud'}
                   {t && <span className={styles.speechTime}>{t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
                 <div className={styles.speechText}>{seg.item.content}</div>
@@ -2351,6 +2354,23 @@ export function DetailPanel({
   const [showSkillPicker, setShowSkillPicker] = useState(false);
   const [skillPickerInitial, setSkillPickerInitial] = useState<string | null>(null);
   const sendTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-grow the composer with its text (2 rows min, ~40% of the viewport
+  // max, then it scrolls). Text set from outside the keyboard — dictation,
+  // draft restore, history recall — used to leave the box scrolled to the top
+  // with the end hidden below the bottom edge; keep the end in view whenever
+  // the caret sits at the end.
+  useLayoutEffect(() => {
+    const el = sendTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const max = Math.round(window.innerHeight * 0.4);
+    const border = el.offsetHeight - el.clientHeight;
+    const full = el.scrollHeight + border;
+    el.style.height = `${Math.min(full, max)}px`;
+    el.style.overflowY = full > max ? 'auto' : 'hidden';
+    if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight;
+  }, [sendInput2, selectedSession?.sessionId]);
 
   // Focus routing for choice prompts. Focus otherwise sits wherever the last
   // click landed — often the xterm textarea — so digits/arrows went raw to the
@@ -4919,8 +4939,7 @@ const currentDisplayName =
                             <span className={styles.contextLabel}>Branch</span>
                             {branchBadge}
                           </div>
-                          <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
-                        </div>
+                          <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />                        </div>
                       )}
                     </div>
                     {contextPanel}

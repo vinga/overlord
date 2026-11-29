@@ -40,9 +40,6 @@ export interface VoiceInputConfig {
   stopWord: string;
   /** Discards the utterance and closes capture. */
   cancelWord: string;
-  /** When true a worker's own display name also opens capture, which doubles as
-   *  addressing that worker. */
-  wakeOnWorkerName: boolean;
   /** Capture is discarded after this long without a stop word. Never commits. */
   maxUtteranceMs: number;
   /** Fuzzy-match confidence floor for spoken worker names. Below it, the target
@@ -75,7 +72,6 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
   stopWord: 'over',
   cancelWord: 'cancel',
-  wakeOnWorkerName: true,
   maxUtteranceMs: 30000,
   nameMatchFloor: 0.72,
   soundCues: true,
@@ -322,7 +318,6 @@ function sanitizeVoice(input: Partial<VoiceInputConfig>): Partial<VoiceInputConf
   if (typeof input.enabled === 'boolean') out.enabled = input.enabled;
   if (input.provider === 'webspeech' || input.provider === 'macos') out.provider = input.provider;
   if (input.activation === 'push' || input.activation === 'wake') out.activation = input.activation;
-  if (typeof input.wakeOnWorkerName === 'boolean') out.wakeOnWorkerName = input.wakeOnWorkerName;
   for (const key of ['soundCues', 'speakReplies', 'listenAfterReply', 'stayOnAfterSend', 'macFallback'] as const) {
     if (typeof input[key] === 'boolean') out[key] = input[key];
   }

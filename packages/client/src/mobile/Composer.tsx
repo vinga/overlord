@@ -69,6 +69,7 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   const [text, setText] = useState(() => readDraft(draftKey));
   const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const followDictationRef = useRef(false);
 
   // Grow with the text up to the CSS max-height, then scroll inside.
   useLayoutEffect(() => {
@@ -76,6 +77,12 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
+    if (followDictationRef.current) {
+      // Move only the input's viewport: do not focus it or open the keyboard.
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = el.scrollHeight;
+      followDictationRef.current = false;
+    }
   }, [text]);
 
   const onChange = useCallback((value: string) => {
@@ -100,7 +107,11 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   // the cancel word clears what was said.
   const voice = useVoiceSettings();
   const words = voice?.words ?? null;
-  const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), langs: voice?.langs, onSend: sendText });
+  const onDictationText = useCallback((value: string) => {
+    followDictationRef.current = true;
+    onChange(value);
+  }, [onChange]);
+  const dictation = useDictation(onDictationText, { words: wordsFor(words, dictationLang()), langs: voice?.langs, onSend: sendText });
   const [helpOpen, setHelpOpen] = useState(false);
   const [cues, setCuesState] = useState<CueSettings>(readCueSettings);
   const setCues = (next: CueSettings) => { setCuesState(next); writeCueSettings(next); };
@@ -177,29 +188,31 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
         </div>
       )}
       <div className={styles.composerRow}>
-        <textarea
-          ref={ref}
-          className={styles.composerInput}
-          rows={1}
-          placeholder="Write a message…"
-          aria-label="Message"
-          enterKeyHint="enter"
-          value={text}
-          onChange={e => onChange(e.target.value)}
-        />
-        {dictation.supported && (
-          <button
-            className={`${styles.micBtn} ${dictation.listening ? styles.micBtnOn : ''}`}
-            aria-pressed={dictation.listening}
-            aria-label={dictation.listening ? 'Stop voice note' : 'Voice note: speak instead of typing'}
-            onClick={toggleMic}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
-          </button>
-        )}
+        <div className={styles.composerField}>
+          <textarea
+            ref={ref}
+            className={`${styles.composerInput} ${dictation.supported ? styles.composerInputWithMic : ''}`}
+            rows={1}
+            placeholder="Write a message…"
+            aria-label="Message"
+            enterKeyHint="enter"
+            value={text}
+            onChange={e => { followDictationRef.current = false; onChange(e.target.value); }}
+          />
+          {dictation.supported && (
+            <button
+              className={`${styles.micBtn} ${dictation.listening ? styles.micBtnOn : ''}`}
+              aria-pressed={dictation.listening}
+              aria-label={dictation.listening ? 'Stop voice note' : 'Voice note: speak instead of typing'}
+              onClick={toggleMic}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
+            </button>
+          )}
+        </div>
         <button className={styles.sendBtn} disabled={!canSend} onClick={submit}>Send</button>
       </div>
     </footer>

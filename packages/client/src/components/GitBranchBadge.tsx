@@ -41,6 +41,7 @@ interface Props {
 export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead }: Props) {
   const prResolved = pullRequest?.state === 'MERGED' || pullRequest?.state === 'CLOSED';
   const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number; placement: 'bottom' | 'top' } | null>(null);
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -54,18 +55,34 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
   const tooltipRef = useRef<HTMLDivElement>(null);
   const fetchIdRef = useRef(0);
 
-  const open = pinned;
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+  };
+  const close = () => {
+    clearHoverTimer();
+    setHovered(false);
+    setPinned(false);
+  };
+  const leave = () => {
+    clearHoverTimer();
+    hoverTimerRef.current = setTimeout(() => setHovered(false), 180);
+  };
+  useEffect(() => () => clearHoverTimer(), []);
+
+  const open = pinned || hovered;
 
   useEffect(() => {
-    if (!pinned) return;
+    if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node | null;
       if (tooltipRef.current?.contains(t)) return;
       if (spanRef.current?.contains(t)) return;
-      setPinned(false);
+      close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPinned(false);
+      if (e.key === 'Escape') close();
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -73,7 +90,7 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [pinned]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -127,6 +144,8 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
 
   const handleBadgeClick = (e: React.MouseEvent<HTMLSpanElement>) => {
     e.stopPropagation();
+    clearHoverTimer();
+    setHovered(false);
     setAnchor(e.currentTarget.getBoundingClientRect());
     setPos(null);
     setPinned(p => !p);
@@ -153,13 +172,31 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
     top = Math.max(margin, Math.min(top, vh - height - margin));
 
     setPos({ left, top, placement });
-  }, [open, anchor, status, loading, error]);
+  }, [open, anchor, status, loading, error, prData, prLoading, prError, history]);
 
   return (
     <div className={styles.wrap}>
       <span
         ref={spanRef}
         className={styles.badge}
+        role="button"
+        tabIndex={0}
+        aria-label={`Branch ${branch} details`}
+        aria-expanded={open}
+        onMouseEnter={e => {
+          clearHoverTimer();
+          if (open) return;
+          setAnchor(e.currentTarget.getBoundingClientRect());
+          setPos(null);
+          hoverTimerRef.current = setTimeout(() => setHovered(true), 300);
+        }}
+        onMouseLeave={leave}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.currentTarget.click();
+          }
+        }}
         onClick={handleBadgeClick}
         title={gitWarning ?? undefined}
       >
@@ -189,6 +226,10 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
       {open && ReactDOM.createPortal(
         <div
           ref={tooltipRef}
+          role="dialog"
+          aria-label={`Branch ${branch} details`}
+          onMouseEnter={clearHoverTimer}
+          onMouseLeave={leave}
           className={`${styles.tooltip} ${pinned ? styles.tooltipPinned : ''}`}
           style={{
             left: pos?.left ?? -9999,

@@ -11,20 +11,9 @@ import type { VoiceInputConfig } from './voiceConfig';
 import {
   classifyUtterance,
   fuzzyName,
-  stripLeadingAddress,
   type ControlVerb,
   type NameCandidate,
 } from './voiceGrammar';
-
-/**
- * Floor for the leading-address path, which *infers* that a prompt's first word
- * names a worker. It is deliberately much stricter than `cfg.nameMatchFloor`:
- * at 0.72 a worker called "updater" would swallow the first word of "update the
- * readme" and receive "the readme" instead. An explicit `select <name>` keeps
- * the configured floor, because there the user's intent to name a worker is not
- * in question.
- */
-const ADDRESS_FLOOR = 0.9;
 
 /** Minimal projection of a session the voice agent needs. */
 export interface VoiceWorker {
@@ -55,8 +44,6 @@ export type VoiceDispatch =
 export interface ResolveInput {
   /** Utterance with the start word already consumed. */
   rest: string;
-  /** Worker whose own name opened capture, if any. */
-  viaName?: string;
   workers: readonly VoiceWorker[];
   /** Currently open worker in the UI — the fallback target. */
   selectedOvrId: string | null;
@@ -83,7 +70,7 @@ function gate(worker: VoiceWorker, text: string): VoiceDispatch {
 }
 
 export function resolveVoiceTarget(input: ResolveInput): VoiceDispatch {
-  const { rest, viaName, workers, selectedOvrId, cfg } = input;
+  const { rest, workers, selectedOvrId, cfg } = input;
   const trimmed = rest.trim();
   if (trimmed === '') return { kind: 'refused', reason: 'nothing said' };
 
@@ -111,33 +98,7 @@ export function resolveVoiceTarget(input: ResolveInput): VoiceDispatch {
     return { kind: 'control', verb: utterance.verb!, text: trimmed };
   }
 
-  // 1. The worker's own name opened capture — it is the target, and the whole
-  //    utterance is the prompt.
-  if (viaName) {
-    const worker = workers.find(w => w.name === viaName);
-    if (worker) return gate(worker, utterance.text);
-  }
-
-  // 2. Leading address: "morion, fix the enter bug".
-  if (cfg.wakeOnWorkerName) {
-    const addressed = stripLeadingAddress(utterance.text, candidatesOf(workers), ADDRESS_FLOOR);
-    if (addressed.match.kind === 'ambiguous') {
-      return {
-        kind: 'refused',
-        reason: 'which worker?',
-        candidates: addressed.match.candidates.map(c => c.name),
-      };
-    }
-    if (addressed.match.kind === 'hit') {
-      const worker = workers.find(w => w.ovrId === (addressed.match as { id: string }).id);
-      if (worker) {
-        if (addressed.text === '') return { kind: 'refused', reason: 'nothing said' };
-        return gate(worker, addressed.text);
-      }
-    }
-  }
-
-  // 3. Fall back to whatever worker is open in the UI.
+  // Prompts go to the open worker. Naming a worker in prose never retargets.
   if (selectedOvrId) {
     const worker = workers.find(w => w.ovrId === selectedOvrId);
     if (worker) return gate(worker, utterance.text);

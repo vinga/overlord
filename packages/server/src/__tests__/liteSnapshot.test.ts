@@ -40,6 +40,17 @@ describe('toLiteSnapshot', () => {
   it.each(['api', 'subscription'] as const)('preserves the explicit Claude %s billing label', claudeAuthMode => {
     expect(lite(snapshot([session({ provider: 'claude', claudeAuthMode })])).rooms[0].sessions[0].claudeAuthMode).toBe(claudeAuthMode);
   });
+  it('keeps speech heard-or-muted and the session voice mute', () => {
+    const feed = [
+      { kind: 'speech', content: 'heard', speechMuted: false, timestamp: '2026-11-28T10:00:01Z' },
+      { kind: 'speech', content: 'muted', speechMuted: true, timestamp: '2026-11-28T10:00:02Z' },
+    ] as ActivityItem[];
+    const s = lite(snapshot([session({ speechMuted: true, activityFeed: feed })])).rooms[0].sessions[0];
+    expect(s.speechMuted).toBe(true);
+    const items = s.activityFeed as Array<Record<string, unknown>>;
+    expect(items.map(i => i.speechMuted)).toEqual([false, undefined]);
+  });
+
   it('drops everything the phone does not render', () => {
     const out = lite(snapshot([session()]));
     expect(Object.keys(out).sort()).toEqual(['lite', 'rooms', 'settings']);
@@ -219,6 +230,14 @@ describe('liteInactive', () => {
     expect(rows.map(r => r.proposedName)).toEqual(['Recent', 'Old']);
     expect(rows[0]).toMatchObject({ sessionId: 'b', overlordId: 'ovr-b', state: 'closed' });
     expect(rows[0]).not.toHaveProperty('activityFeed');
+  });
+});
+
+describe('lite session speech mute', () => {
+  it('carries speechMuted so the phone menu can offer Unmute', () => {
+    const l = lite(snapshot([session({ speechMuted: true }), session({ sessionId: 'sid-2', overlordId: 'ovr-2' })]));
+    expect(l.rooms[0].sessions[0].speechMuted).toBe(true);
+    expect(l.rooms[0].sessions[1]).not.toHaveProperty('speechMuted');
   });
 });
 

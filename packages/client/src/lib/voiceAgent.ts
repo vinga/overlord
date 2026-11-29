@@ -100,7 +100,6 @@ export class VoiceAgent {
   private transcript = '';
   /** Utterance with the start word stripped, once LISTENING. */
   private captured = '';
-  private viaName: string | undefined;
   private captureOpenedAt = 0;
   /** Offset in `transcript` where the current utterance's prompt begins. A
    *  later offset means the speaker said the wake word again. */
@@ -302,7 +301,6 @@ export class VoiceAgent {
   private resetBuffers(): void {
     this.transcript = '';
     this.captured = '';
-    this.viaName = undefined;
     this.wakeAt = -1;
     // The engine keeps its own result list; without clearing it the next
     // utterance would arrive with the previous one still prefixed.
@@ -402,7 +400,6 @@ export class VoiceAgent {
     const { workers, selectedOvrId } = this.deps.getContext();
     return resolveVoiceTarget({
       rest,
-      viaName: this.viaName,
       workers,
       selectedOvrId,
       cfg: this.deps.getConfig(),
@@ -449,20 +446,8 @@ export class VoiceAgent {
     // full-transcript coordinates across the cap → uncapped switch.
     const bufferOffset = !listening && full.endsWith(this.transcript) ? full.length - this.transcript.length : 0;
 
-    // Opening capture: anything before the wake word is noise, and a worker's
-    // name may open it (which also addresses that worker).
-    //
-    // Already capturing: only the configured start word is re-checked, and the
-    // LAST occurrence wins. Saying it again is how a fumbled sentence is
-    // restarted — without that the only way out of capture is the utterance
-    // cap, which feels exactly like the feature having jammed. Worker names are
-    // deliberately excluded here, or naming a worker mid-prompt
-    // ("ask morion about it") would silently re-target and truncate — except
-    // the name that opened this capture, which is its only anchor.
-    const names = !listening && cfg.wakeOnWorkerName
-      ? this.deps.getContext().workers.map(w => w.name)
-      : listening && this.viaName ? [this.viaName] : [];
-    const start = matchStart(this.transcript, cfg.startWord, names, listening ? 'last' : 'first');
+    // Only the configured start phrase opens or restarts capture.
+    const start = matchStart(this.transcript, cfg.startWord, listening ? 'last' : 'first');
 
     if (!start.matched) {
       if (listening) {
@@ -483,13 +468,11 @@ export class VoiceAgent {
       this.state = 'listening';
       this.error = null;
       this.captureOpenedAt = this.now();
-      if (restarted) this.viaName = start.viaName;   // re-woken by the start word, or the same name
-      else this.deps.onCue?.('start');
+      if (!restarted) this.deps.onCue?.('start');
     }
     // The cap counts silence, not length: every result is speech, so a long
     // dictation stays open for as long as the speaker keeps talking.
     this.armCap(cfg.maxUtteranceMs);
-    if (!listening) this.viaName = start.viaName;
     this.wakeAt = start.at + bufferOffset;
     this.captured = start.rest;
     // One breath can carry the wake word, the prompt and the stop word.

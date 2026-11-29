@@ -407,20 +407,32 @@ export function registerApiRoutes(
   });
 
   // Agents' voice mute, read by the `say` shim (bin/say) before every call.
-  app.get('/api/speech/agent-muted', (_req, res) => {
-    res.json({ muted: !!globalSettingsStore.get().agentSpeechMuted });
+  // `?ptyId=` (the caller's OVERLORD_PTY_ID): muted = global OR that session's flag.
+  app.get('/api/speech/agent-muted', (req, res) => {
+    const pty = typeof req.query.ptyId === 'string' && req.query.ptyId ? req.query.ptyId : undefined;
+    res.json({ muted: stateManager.isSpeechMutedFor(pty ? (ptyToOvr.get(pty) ?? pty) : undefined) });
+  });
+  // One session's mute, on top of the global toggle. Muting cuts its speech off.
+  app.put('/api/sessions/:sessionId/speech-muted', express.json(), (req, res) => {
+    const muted = req.body?.muted;
+    if (typeof muted !== 'boolean') { res.status(400).json({ error: 'muted must be a boolean' }); return; }
+    const id = req.params.sessionId;
+    const ok = stateManager.setSessionSpeechMuted(ptyToOvr.get(id) ?? id, muted);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
   });
   // A `say` the shim swallowed while muted: its text joins the session's
   // conversation. Identity like /api/progress: ptyId, overlordId or sessionId.
   app.post('/api/speech/muted-say', express.json(), (req, res) => {
-    const { ptyId, overlordId, sessionId, text } = (req.body ?? {}) as Record<string, unknown>;
+    // `heard: true` — a `say` that was spoken aloud; shown so a phone user sees it too.
+    const { ptyId, overlordId, sessionId, text, heard } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof text !== 'string' || !text.trim()) { res.status(400).json({ error: 'text required' }); return; }
     const id = typeof sessionId === 'string' && sessionId ? sessionId
       : typeof overlordId === 'string' && overlordId ? overlordId
       : typeof ptyId === 'string' && ptyId ? (ptyToOvr.get(ptyId) ?? ptyId)
       : undefined;
     if (!id) { res.status(400).json({ error: 'ptyId, overlordId or sessionId required' }); return; }
-    const ok = stateManager.addMutedSpeech(id, text.trim().slice(0, 4000));
+    const ok = stateManager.addMutedSpeech(id, text.trim().slice(0, 4000), Date.now(), heard !== true);
     if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
     res.json({ ok: true });
   });

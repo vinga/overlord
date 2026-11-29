@@ -28,6 +28,9 @@ export function settleStates(
     let changed = false;
     const sessions = room.sessions.map((s) => {
       const key = s.overlordId ?? s.sessionId;
+      // Off-screen phone sessions carry only a status override, not live turn
+      // data. Do not let their cached state seed hysteresis on later opening.
+      if (s.liteStatus !== undefined) { lastActive.delete(key); return s; }
       if (s.state === 'working' || s.state === 'thinking') {
         lastActive.set(key, { at: now, state: s.state });
         return s;
