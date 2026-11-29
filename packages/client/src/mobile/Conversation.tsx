@@ -160,6 +160,12 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   const [pending, setPending] = useState<PendingSend[]>([]);
   const [atBottom, setAtBottom] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [menuOpen]);
   const [notesOpen, setNotesOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notesFilled, markNotes] = useNotesFilled(row?.session.sessionId, row?.roomCwd);
@@ -452,49 +458,62 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
       {/* Rarely used actions live here, off the composer row. */}
       {menuOpen && (
         <div className={styles.sheetBackdrop} onClick={() => setMenuOpen(false)}>
-          <div className={styles.sheet} role="menu" aria-label="More actions" onClick={e => e.stopPropagation()}>
-            <button className={styles.secondaryBtn} role="menuitem"
-              onClick={() => { setMenuOpen(false); setNotesOpen(true); }}>
-              ✎ Notes{anyNotes && <span className={styles.notesDot} aria-label="has notes" />}
-            </button>
-            <button className={styles.secondaryBtn} role="menuitem"
-              onClick={() => { setMenuOpen(false); setDetailsOpen(true); }}>
-              ⓘ Details
-            </button>
-            <button className={styles.secondaryBtn} role="menuitem"
-              onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
-              {session.starred ? '★ Remove star' : '☆ Star this session'}
-            </button>
-            {/* Only while the agent works: there is nothing to stop otherwise, and a
-                greyed-out item read as "not implemented". */}
-            {!closed && busy && (
-              <button className={styles.secondaryBtn} role="menuitem"
-                onClick={() => { stop(); setMenuOpen(false); }}>
-                ■ Stop the agent
+          <div className={`${styles.sheet} ${styles.actionSheet}`} role="menu" aria-label="More actions" onClick={e => e.stopPropagation()}>
+            <div className={styles.actionHeader}>
+              <span className={styles.actionTitle}>{row.name}</span>
+              {/* A star needs no row of its own: one tap, kept beside the name. */}
+              <button className={`${styles.actionStar} ${session.starred ? styles.actionStarOn : ''}`}
+                role="menuitemcheckbox" aria-checked={!!session.starred}
+                aria-label={session.starred ? 'Remove star' : 'Star session'}
+                onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
+                {session.starred ? '★' : '☆'}
+              </button>
+              <button className={styles.actionDismiss} aria-label="Close menu" onClick={() => setMenuOpen(false)}>×</button>
+            </div>
+            <div className={styles.actionQuick}>
+              <button className={styles.actionTile} role="menuitem"
+                onClick={() => { setMenuOpen(false); setNotesOpen(true); }}>
+                <span aria-hidden="true">✎</span> Notes{anyNotes && <span className={styles.notesDot} aria-label="has notes" />}
+              </button>
+              <button className={styles.actionTile} role="menuitem"
+                onClick={() => { setMenuOpen(false); setDetailsOpen(true); }}>
+                <span aria-hidden="true">ⓘ</span> Details
+              </button>
+            </div>
+            {onNewSessionHere && (
+              <button className={styles.actionRow} role="menuitem"
+                onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>
+                <span className={styles.actionIcon} aria-hidden="true">＋</span>
+                <span className={styles.actionLabel}>New session<span className={styles.actionHint}>{row.roomName}</span></span>
               </button>
             )}
-            {onNewSessionHere && (
-              <button className={styles.secondaryBtn} role="menuitem"
-                onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>
-                + New session in {row.roomName}
+            <div className={styles.actionDivider} role="separator" />
+            {onUpdateSettings && <button className={styles.actionRow} role="menuitem"
+              onClick={() => { setMenuOpen(false); onUpdateSettings(); }}>
+              <span className={styles.actionIcon} aria-hidden="true">↻</span>
+              <span className={styles.actionLabel}>Update frequency</span>
+              <span className={styles.actionMeta}>{autoUpdates ? 'Auto' : `${updateSeconds}s`}</span>
+            </button>}
+            <a className={styles.actionRow} role="menuitem" href="/?desktop=1">
+              <span className={styles.actionIcon} aria-hidden="true">↗</span> Desktop view
+            </a>
+            <div className={styles.actionDivider} role="separator" />
+            {!closed && busy && (
+              <button className={`${styles.actionRow} ${styles.actionDanger}`} role="menuitem"
+                onClick={() => { stop(); setMenuOpen(false); }}>
+                <span className={styles.actionIcon} aria-hidden="true">■</span> Stop agent
               </button>
             )}
             {!closed && (
-              <button className={styles.dangerBtn} role="menuitem"
+              <button className={`${styles.actionRow} ${styles.actionDanger}`} role="menuitem"
                 onClick={() => { closeSession(); setMenuOpen(false); }}>
-                Close session
+                <span className={styles.actionIcon} aria-hidden="true">×</span> Close session
               </button>
             )}
-            <button className={styles.dangerBtn} role="menuitem"
+            <button className={`${styles.actionRow} ${styles.actionDanger}`} role="menuitem"
               onClick={() => { setMenuOpen(false); void archiveSession(); }}>
-              Archive session
+              <span className={styles.actionIcon} aria-hidden="true">▤</span> Archive session
             </button>
-            {onUpdateSettings && <button className={styles.secondaryBtn} role="menuitem"
-              onClick={() => { setMenuOpen(false); onUpdateSettings(); }}>
-              Update frequency · {autoUpdates ? 'Auto' : `${updateSeconds}s`}
-            </button>}
-            <a className={styles.sheetLink} role="menuitem" href="/?desktop=1">Open the full desktop view</a>
-            <button className={styles.secondaryBtn} onClick={() => setMenuOpen(false)}>Close</button>
           </div>
         </div>
       )}

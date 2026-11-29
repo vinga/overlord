@@ -232,17 +232,19 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpe
       </main>
       {menuRoom && (
         <div className={styles.sheetBackdrop} onClick={() => setMenuRoom(null)}>
-          <div className={styles.sheet} role="menu" aria-label={`Actions for ${menuRoom.name}`} onClick={e => e.stopPropagation()}>
-            <div className={styles.sheetTitle}>{menuRoom.name}</div>
-            <button className={styles.primaryBtn} role="menuitem"
+          <div className={`${styles.sheet} ${styles.actionSheet}`} role="menu" aria-label={`Actions for ${menuRoom.name}`} onClick={e => e.stopPropagation()}>
+            <div className={styles.actionHeader}>
+              <span className={styles.actionTitle}>{menuRoom.name}</span>
+              <button className={styles.actionDismiss} aria-label="Close menu" onClick={() => setMenuRoom(null)}>×</button>
+            </div>
+            <button className={styles.actionRow} role="menuitem"
               onClick={() => { onNewSession(menuRoom); setMenuRoom(null); }}>
-              New session
+              <span className={styles.actionIcon} aria-hidden="true">＋</span> New session
             </button>
-            <button className={styles.secondaryBtn} role="menuitem"
+            <button className={styles.actionRow} role="menuitem"
               onClick={() => { onHideRoom(menuRoom); setMenuRoom(null); }}>
-              Hide room
+              <span className={styles.actionIcon} aria-hidden="true">−</span> Hide room
             </button>
-            <button className={styles.secondaryBtn} onClick={() => setMenuRoom(null)}>Cancel</button>
           </div>
         </div>
       )}
