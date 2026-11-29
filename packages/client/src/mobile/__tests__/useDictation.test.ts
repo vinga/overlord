@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome } from '../useDictation';
+import { wordsFor } from '../Composer';
 
 describe('joinDictation', () => {
   it('uses the spoken text alone in an empty box', () => {
@@ -73,6 +74,18 @@ describe('phraseOutcome', () => {
 
   it('just appends while the words are not known yet', () => {
     expect(phraseOutcome('a', 'b over', null)).toEqual({ kind: 'continue', text: 'a b over' });
+  });
+});
+
+describe('wordsFor (Polish spellings of the stop word)', () => {
+  const words = { stop: 'over', cancel: 'cancel' };
+  it('adds what the Polish recognizer writes for "over"', () => {
+    const pl = wordsFor(words, 'pl-PL')!;
+    expect(phraseOutcome('', 'nie łapie tego owal', pl)).toEqual({ kind: 'send', text: 'nie łapie tego' });
+  });
+  it('leaves English dictation and other stop words alone', () => {
+    expect(wordsFor(words, 'en-US')).toBe(words);
+    expect(wordsFor({ stop: 'send', cancel: 'cancel' }, 'pl-PL')).toEqual({ stop: 'send', cancel: 'cancel' });
   });
 });
 

@@ -483,9 +483,9 @@
   animation: mDotPulse 1.5s ease-in-out infinite;
 }
 
-/* Working, with no tool row to show it: a small violet dot in the corner of
-   the last message. Absolutely placed in the corner padding, so it never
-   changes the layout when it appears or goes. */
+/* Working, with no tool row to show it: a thin violet line under the last
+   message, with a light running through it. Absolutely placed in the gap
+   below the message, so it never changes the layout when it appears or goes. */
 .messageLive {
   position: relative;
 }
@@ -493,15 +493,21 @@
 .messageLive::after {
   content: '';
   position: absolute;
-  top: 0.35rem;
-  right: 0.35rem;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: #a78bfa;
-  box-shadow: 0 0 6px rgba(167, 139, 250, 0.8);
-  animation: mDotPulse 1.5s ease-in-out infinite;
+  left: 0;
+  right: 0;
+  bottom: -0.55rem;
+  height: 2px;
+  border-radius: 1px;
+  background:
+    linear-gradient(90deg, transparent, #c4b5fd, transparent) 0 0 / 35% 100% no-repeat,
+    rgba(167, 139, 250, 0.45);
+  animation: mLineRun 1.6s ease-in-out infinite;
   pointer-events: none;
+}
+
+@keyframes mLineRun {
+  0% { background-position: -40% 0, 0 0; }
+  100% { background-position: 140% 0, 0 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

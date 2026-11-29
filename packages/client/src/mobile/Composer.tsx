@@ -33,6 +33,21 @@ function loadWords(): Promise<DictationWords | null> {
   return wordsCache;
 }
 
+/** How Chrome's Polish recognizer writes an English stop word: "over" comes
+ *  out as "owal" or "ower". Added to the stop word only while dictating in
+ *  Polish, and only when the stop word is "over". */
+const POLISH_SPELLINGS: Record<string, string[]> = { over: ['owal', 'ower', 'ołwer', 'łower', 'oweł'] };
+
+export function wordsFor(words: DictationWords | null, lang: string): DictationWords | null {
+  if (!words || !lang.startsWith('pl')) return words;
+  const extra = words.stop.split(',').map(w => w.trim().toLowerCase()).flatMap(w => POLISH_SPELLINGS[w] ?? []);
+  return extra.length ? { ...words, stop: [words.stop, ...extra].join(', ') } : words;
+}
+
+function dictationLang(): string {
+  try { return localStorage.getItem('overlord:mobileDictationLang') ?? navigator.language; } catch { return navigator.language; }
+}
+
 function useDictationWords(): DictationWords | null {
   const [words, setWords] = useState<DictationWords | null>(null);
   useEffect(() => {
@@ -82,7 +97,7 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   // and a pause ("… over") sends it, as with the desktop's voice control;
   // the cancel word clears what was said.
   const words = useDictationWords();
-  const dictation = useDictation(onChange, { words, onSend: sendText });
+  const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), onSend: sendText });
   const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
 
   const submit = useCallback(() => {
