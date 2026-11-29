@@ -118,7 +118,7 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
       {dictation.listening && (
         <div className={styles.dictationBar} role="status">
           <span className={styles.dictationLive}>
-            ● Listening{words?.stop ? <span className={styles.dictationTip}> · say “{words.stop.split(',')[0].trim()}” to send</span> : null}
+            ● Listening{words?.stop ? <span className={styles.dictationTip}> · end with {words.stop.split(',').slice(0, 2).map(w => `“${w.trim()}”`).join(' / ')}</span> : null}
           </span>
           {DICTATION_LANGS.map(l => (
             <button
