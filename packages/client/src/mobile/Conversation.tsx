@@ -14,6 +14,8 @@ import questionStyles from './question.module.css';
 
 /** Distance from the bottom, in px, that still counts as "reading the end". */
 const STICK_THRESHOLD = 120;
+/** Upper bound for reading a whole closed transcript from its end. */
+const FAR_FUTURE = '9999-12-31T00:00:00.000Z';
 /** Feed items rendered at once; a phone pays for every DOM node. */
 const RENDER_WINDOW = 80;
 /** Items fetched per "Show earlier" once the local ones run out. */
@@ -119,12 +121,14 @@ function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
   );
 }
 
-export function Conversation({ row, loading, connected, sendMessage, onBack }: {
+export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere }: {
   row: MobileSessionRow | null;
   loading: boolean;
   connected: boolean;
   sendMessage: (msg: object) => boolean;
   onBack: () => void;
+  /** Start a session in the same room (and open it). */
+  onNewSessionHere?: () => void;
 }) {
   const session = row?.session;
   const routeId = row?.id ?? '';
@@ -165,7 +169,11 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
   const blocks = useMemo(() => buildFeed(hiddenCount > 0 ? all.slice(hiddenCount) : all), [all, hiddenCount]);
 
   const sessionIdForFetch = session?.sessionId;
-  const oldestTimestamp = all.find(it => it.timestamp)?.timestamp;
+  // A closed session comes with no feed at all: read its transcript from the
+  // end ("everything before a moment in the future").
+  const isClosed = session?.state === 'closed';
+  const oldestTimestamp = all.find(it => it.timestamp)?.timestamp
+    ?? (isClosed && feed === undefined ? FAR_FUTURE : undefined);
   const fetchOlder = useCallback(async (): Promise<void> => {
     if (!sessionIdForFetch || !oldestTimestamp || olderLoading || olderDone) return;
     setOlderLoading(true);
@@ -271,6 +279,28 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
     if (session) void inject(session.sessionId, '\x1b', true);
   }, [session]);
 
+  // Close ends the agent's process; the conversation stays, as a closed
+  // session that can be resumed. Archive takes it out of the room.
+  const closeSession = useCallback(() => {
+    if (session) sendMessage({ type: 'session:close', sessionId: session.sessionId });
+  }, [session, sendMessage]);
+  const archiveSession = useCallback(async () => {
+    if (!session) return;
+    try { await fetch(`/api/archive/${session.sessionId}`, { method: 'POST' }); } catch { /* offline */ }
+    onBack();
+  }, [session, onBack]);
+
+  // Resume: same message as the desktop's resume button. `resuming` holds the
+  // button until the snapshot shows the session live again.
+  const [resuming, setResuming] = useState(false);
+  const closed = session?.state === 'closed';
+  useEffect(() => { if (!closed) setResuming(false); }, [closed]);
+  const resume = useCallback(() => {
+    if (!session) return;
+    const sent = sendMessage({ type: 'terminal:resume', resumeSessionId: session.sessionId, cwd: session.cwd, cols: 120, rows: 30 });
+    if (sent) setResuming(true);
+  }, [session, sendMessage]);
+
   if (!row || !session) {
     return (
       <>
@@ -307,8 +337,8 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
             {olderLoading ? 'Loading…' : 'Show earlier'}
           </button>
         )}
-        {feed === undefined && <p className={styles.empty}>Loading conversation…</p>}
-        {feed !== undefined && blocks.length === 0 && pendingBlocks.length === 0 && (
+        {feed === undefined && all.length === 0 && !olderDone && <p className={styles.empty}>Loading conversation…</p>}
+        {(feed !== undefined || olderDone) && blocks.length === 0 && pendingBlocks.length === 0 && (
           <p className={styles.empty}>No messages in this session yet.</p>
         )}
         {blocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
@@ -353,9 +383,27 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
               onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
               {session.starred ? '★ Remove star' : '☆ Star this session'}
             </button>
-            <button className={styles.dangerBtn} role="menuitem" disabled={!busy}
-              onClick={() => { stop(); setMenuOpen(false); }}>
-              {busy ? 'Stop the agent' : 'Stop the agent (not working now)'}
+            {!closed && (
+              <button className={styles.secondaryBtn} role="menuitem" disabled={!busy}
+                onClick={() => { stop(); setMenuOpen(false); }}>
+                {busy ? '■ Stop the agent' : '■ Stop the agent (not working now)'}
+              </button>
+            )}
+            {onNewSessionHere && (
+              <button className={styles.secondaryBtn} role="menuitem"
+                onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>
+                + New session in {row.roomName}
+              </button>
+            )}
+            {!closed && (
+              <button className={styles.dangerBtn} role="menuitem"
+                onClick={() => { closeSession(); setMenuOpen(false); }}>
+                Close session
+              </button>
+            )}
+            <button className={styles.dangerBtn} role="menuitem"
+              onClick={() => { setMenuOpen(false); void archiveSession(); }}>
+              Archive session
             </button>
             <a className={styles.sheetLink} role="menuitem" href="/?desktop=1">Open the full desktop view</a>
             <button className={styles.secondaryBtn} onClick={() => setMenuOpen(false)}>Close</button>
@@ -363,13 +411,21 @@ export function Conversation({ row, loading, connected, sendMessage, onBack }: {
         </div>
       )}
 
-      <Composer
-        key={routeId}
-        draftKey={routeId}
-        connected={connected}
-        compacting={session.isCompacting === true}
-        onSend={send}
-      />
+      {closed ? (
+        <footer className={styles.composer}>
+          <button className={styles.primaryBtn} disabled={!connected || resuming} onClick={resume}>
+            {resuming ? 'Resuming…' : 'Resume session'}
+          </button>
+        </footer>
+      ) : (
+        <Composer
+          key={routeId}
+          draftKey={routeId}
+          connected={connected}
+          compacting={session.isCompacting === true}
+          onSend={send}
+        />
+      )}
     </div>
   );
 }

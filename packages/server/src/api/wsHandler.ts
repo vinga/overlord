@@ -237,7 +237,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       const full = stateManager.getSnapshot(focusOvrId);
       const lite = wsLite.get(ws);
       if (!lite) { ws.send(JSON.stringify({ type: 'snapshot', ...full })); return; }
-      const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(full, lite.feedLimit) });
+      const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(full, lite.feedLimit, focusOvrId) });
       lite.lastPayload = payload;
       lite.lastSentAt = Date.now();
       ws.send(payload);

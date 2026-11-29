@@ -3,7 +3,8 @@ import { useOfficeData } from '../hooks/useOfficeData';
 import { sortRoomsByOrder } from '../hooks/useRoomsListOrder';
 import { useMarkSeenOnOpen } from '../hooks/useMarkSeenOnOpen';
 import type { Room } from '../types';
-import { groupSessions, type MobileSessionRow } from './groupSessions';
+import { findRow, groupSessions, type MobileHiddenRoom, type MobileRoomGroup, type MobileSessionRow } from './groupSessions';
+import { newSession, setRoomHidden } from './roomActions';
 import { SessionList } from './SessionList';
 import { Conversation } from './Conversation';
 import styles from './mobile.module.css';
@@ -11,6 +12,11 @@ import styles from './mobile.module.css';
 const NO_ROOMS: Room[] = [];
 const NO_ORDER: string[] = [];
 const NO_SESSION_ORDER: Record<string, string[]> = {};
+/** How long a just-opened session may be missing from the snapshot before the
+ *  screen says it is gone (a closed one arrives with the next snapshot). */
+const OPEN_GRACE_MS = 5000;
+/** Give up opening a new session after this long. */
+const NEW_SESSION_WAIT_MS = 25_000;
 
 function sessionIdFromHash(): string | null {
   const m = window.location.hash.match(/^#session\/([^/]+)/);
@@ -29,7 +35,34 @@ export default function MobileApp() {
 
   const { snapshot, connected, connecting, sendMessage } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true });
 
-  const rooms = snapshot?.rooms ?? NO_ROOMS;
+  // Hide / show is applied at once here and kept until the server's snapshot
+  // agrees, so the list does not jump back for the 2 s a lite update can take.
+  const [hiddenOverride, setHiddenOverride] = useState<Record<string, boolean>>({});
+  const snapshotRooms = snapshot?.rooms ?? NO_ROOMS;
+  const rooms = useMemo(() => {
+    const ids = Object.keys(hiddenOverride);
+    if (ids.length === 0) return snapshotRooms;
+    return snapshotRooms.map(r => (r.id in hiddenOverride && (r.hidden === true) !== hiddenOverride[r.id] ? { ...r, hidden: hiddenOverride[r.id] } : r));
+  }, [snapshotRooms, hiddenOverride]);
+  useEffect(() => {
+    const ids = Object.keys(hiddenOverride);
+    if (ids.length === 0) return;
+    const settled = ids.filter(id => snapshotRooms.find(r => r.id === id && (r.hidden === true) === hiddenOverride[id]));
+    if (settled.length === 0) return;
+    setHiddenOverride(prev => {
+      const next = { ...prev };
+      for (const id of settled) delete next[id];
+      return next;
+    });
+  }, [snapshotRooms, hiddenOverride]);
+  const hideRoom = useCallback((room: { id: string; cwd: string }) => {
+    setHiddenOverride(prev => ({ ...prev, [room.id]: true }));
+    void setRoomHidden(room.cwd, true).then(ok => { if (!ok) setHiddenOverride(prev => { const n = { ...prev }; delete n[room.id]; return n; }); });
+  }, []);
+  const showRoom = useCallback((room: MobileHiddenRoom) => {
+    setHiddenOverride(prev => ({ ...prev, [room.id]: false }));
+    void setRoomHidden(room.cwd, false).then(ok => { if (!ok) setHiddenOverride(prev => { const n = { ...prev }; delete n[room.id]; return n; }); });
+  }, []);
   // Order comes straight from the snapshot. The lite snapshot carries only the
   // part of the shared order that concerns the rooms it sends, so it must never
   // land in the synced stores, which would write it back as the whole order.
@@ -50,9 +83,43 @@ export default function MobileApp() {
 
   // Opening a session pushes a history entry, so Android's back button returns
   // to the list instead of leaving the app.
-  const openSession = useCallback((row: MobileSessionRow) => {
-    window.location.hash = `#session/${encodeURIComponent(row.id)}`;
+  const openId = useCallback((id: string) => {
+    window.location.hash = `#session/${encodeURIComponent(id)}`;
   }, []);
+  const openSession = useCallback((row: MobileSessionRow) => openId(row.id), [openId]);
+
+  // New session: spawned like the desktop's quick spawn, then opened as soon as
+  // it shows up in the snapshot (matched by room folder and name).
+  const [pendingNew, setPendingNew] = useState<{ cwd: string; name: string; at: number } | null>(null);
+  const startSession = useCallback((room: Pick<MobileRoomGroup, 'cwd' | 'sessions'>) => {
+    const name = newSession(sendMessage, room);
+    if (name) setPendingNew({ cwd: room.cwd, name, at: Date.now() });
+  }, [sendMessage]);
+  useEffect(() => {
+    if (!pendingNew) return;
+    const room = snapshotRooms.find(r => r.cwd === pendingNew.cwd);
+    const hit = room?.sessions.find(s => s.proposedName === pendingNew.name && s.startedAt >= pendingNew.at - 5000);
+    if (hit) {
+      setPendingNew(null);
+      openId(hit.overlordId ?? hit.sessionId);
+      return;
+    }
+    const left = pendingNew.at + NEW_SESSION_WAIT_MS - Date.now();
+    if (left <= 0) { setPendingNew(null); return; }
+    const t = setTimeout(() => setPendingNew(p => (p === pendingNew ? null : p)), left);
+    return () => clearTimeout(t);
+  }, [pendingNew, snapshotRooms, openId]);
+
+  // A just-opened session that the snapshot has not delivered yet reads as
+  // loading, not as gone.
+  const [openedAt, setOpenedAt] = useState(0);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!selectedId) return;
+    setOpenedAt(Date.now());
+    const t = setTimeout(() => setTick(n => n + 1), OPEN_GRACE_MS + 50);
+    return () => clearTimeout(t);
+  }, [selectedId]);
   const closeSession = useCallback(() => {
     if (window.history.length > 1 && sessionIdFromHash()) window.history.back();
     else window.location.hash = '';
@@ -62,16 +129,17 @@ export default function MobileApp() {
     () => groupSessions({ rooms, sortRooms, getSessionOrder: getOrder, query }),
     [rooms, sortRooms, getOrder, query],
   );
-  // The open session is looked up without the search filter applied.
-  const selected = useMemo(() => {
-    if (!selectedId) return null;
-    const all = query ? groupSessions({ rooms, sortRooms, getSessionOrder: getOrder }) : list;
-    for (const room of all.rooms) {
-      const row = room.rows.find(r => r.id === selectedId || r.session.sessionId === selectedId);
-      if (row) return row;
-    }
-    return null;
-  }, [selectedId, rooms, sortRooms, getOrder, query, list]);
+  // The open session may be closed (opened from "Inactive"), so it is looked
+  // up in the rooms as sent, not in the list of live rows.
+  const selected = useMemo(() => (selectedId ? findRow(rooms, selectedId) : null), [selectedId, rooms]);
+  const selectedRoom = useMemo(
+    () => (selected ? rooms.find(r => r.sessions.some(s => s.sessionId === selected.session.sessionId)) : undefined),
+    [selected, rooms],
+  );
+  const newHere = useMemo(
+    () => (selectedRoom ? () => startSession(selectedRoom) : undefined),
+    [selectedRoom, startSession],
+  );
 
   return (
     <div className={styles.app}>
@@ -83,10 +151,11 @@ export default function MobileApp() {
       {selectedId ? (
         <Conversation
           row={selected}
-          loading={!snapshot}
+          loading={!snapshot || Date.now() - openedAt < OPEN_GRACE_MS}
           connected={connected}
           sendMessage={sendMessage}
           onBack={closeSession}
+          onNewSessionHere={newHere}
         />
       ) : (
         <SessionList
@@ -95,6 +164,11 @@ export default function MobileApp() {
           query={query}
           onQueryChange={setQuery}
           onOpen={openSession}
+          onOpenId={openId}
+          onNewSession={startSession}
+          onHideRoom={hideRoom}
+          onShowRoom={showRoom}
+          notice={pendingNew ? `Starting ${pendingNew.name}…` : null}
         />
       )}
     </div>

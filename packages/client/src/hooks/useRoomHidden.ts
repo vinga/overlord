@@ -51,6 +51,9 @@ let hiddenMap: RoomHiddenMap = readStorage();
  *  (hydration still running), so rooms that surface a few ticks later must
  *  still get their persisted `hidden` applied. */
 const seededRooms = new Set<string>();
+/** The server's `hidden` per room as last seen. A change between two
+ *  snapshots is another device hiding or showing the room. */
+const lastServerHidden = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -123,6 +126,20 @@ export function seedFromServer(rooms: ReadonlyArray<{ id: string; hidden?: boole
     }
   }
   for (const room of rooms) seededRooms.add(room.id);
+
+  // After the first sighting, follow the server: a flip there is a hide or
+  // show from another device (the phone). An echo of this browser's own click
+  // finds the local store already in that state and changes nothing.
+  let flipped = hiddenMap;
+  for (const room of rooms) {
+    const now = room.hidden === true;
+    const before = lastServerHidden.get(room.id);
+    lastServerHidden.set(room.id, now);
+    if (before === undefined || before === now) continue;
+    if (now && !flipped[room.id]) flipped = { ...flipped, [room.id]: true };
+    else if (!now && flipped[room.id]) { flipped = { ...flipped }; delete flipped[room.id]; }
+  }
+  if (flipped !== hiddenMap) commit(flipped);
   if (additions.length === 0) return;
   const next = { ...hiddenMap };
   for (const room of additions) next[room.id] = true;

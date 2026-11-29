@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupSessions, statusOf } from '../groupSessions';
+import { groupSessions, statusOf, findRow } from '../groupSessions';
 import type { Room, Session } from '../../types';
 
 let seq = 0;
@@ -116,3 +116,25 @@ describe('groupSessions', () => {
     expect(find('nothing')).toEqual([]);
   });
 });
+
+describe('hidden rooms and closed sessions', () => {
+  it('lists hidden rooms apart, so they can be shown again', () => {
+    const hidden = { ...room('h', [session()]), hidden: true } as Room;
+    const list = groupSessions({ rooms: [hidden, room('v', [])], sortRooms: identity, getSessionOrder: noOrder });
+    expect(list.rooms.map(r => r.id)).toEqual(['v']);
+    expect(list.hiddenRooms.map(r => r.id)).toEqual(['h']);
+  });
+
+  it('marks a closed session as closed', () => {
+    expect(statusOf(session({ state: 'closed' }))).toBe('closed');
+  });
+
+  it('finds the open session even when it is closed, preferring a live record of its lineage', () => {
+    const closed = session({ sessionId: 'old', overlordId: 'ovr-x', state: 'closed', proposedName: 'X' });
+    expect(findRow([room('a', [closed])], 'ovr-x')?.status).toBe('closed');
+    const live = session({ sessionId: 'new', overlordId: 'ovr-x', proposedName: 'X' });
+    expect(findRow([room('a', [closed, live])], 'ovr-x')?.session.sessionId).toBe('new');
+    expect(findRow([room('a', [live])], 'missing')).toBeNull();
+  });
+});
+

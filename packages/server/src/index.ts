@@ -621,8 +621,9 @@ function broadcast(): number {
 function sendLiteSnapshot(client: WebSocket): void {
   const lite = wsLite.get(client);
   if (!lite || client.readyState !== WebSocket.OPEN || wsVisible.get(client) === false) return;
-  const snap = stateManager.getSnapshot(wsFocus.get(client));
-  const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(snap, lite.feedLimit) });
+  const focus = wsFocus.get(client);
+  const snap = stateManager.getSnapshot(focus);
+  const payload = JSON.stringify({ type: 'snapshot', ...toLiteSnapshot(snap, lite.feedLimit, focus) });
   if (payload === lite.lastPayload) return;
   lite.lastPayload = payload;
   lite.lastSentAt = Date.now();

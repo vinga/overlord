@@ -142,8 +142,10 @@ function inactiveSessions(room: Room): Session[] {
  * room's "Inactive" group (`liteInactive`). The exception is the session the
  * phone has open — the one with a feed — which is sent whatever its state.
  */
-function liteRoom(room: Room, feedLimit: number): Record<string, unknown> {
-  const sessions = room.sessions.filter(s => isAgent(s) && (s.state !== 'closed' || s.activityFeed !== undefined));
+function liteRoom(room: Room, feedLimit: number, focusOvrId?: string): Record<string, unknown> {
+  // The full snapshot gives a closed session no feed, so the open one is found
+  // by the focus id, not by having a feed.
+  const sessions = room.sessions.filter(s => isAgent(s) && (s.state !== 'closed' || (focusOvrId !== undefined && lineage(s) === focusOvrId)));
   const out: Record<string, unknown> = {
     id: room.id,
     name: room.name,
@@ -177,10 +179,10 @@ export function liteInactive(room: Room): Array<Record<string, unknown>> {
   });
 }
 
-export function toLiteSnapshot(snapshot: OfficeSnapshot, feedLimit: number = LITE_FEED_DEFAULT): Record<string, unknown> {
+export function toLiteSnapshot(snapshot: OfficeSnapshot, feedLimit: number = LITE_FEED_DEFAULT, focusOvrId?: string): Record<string, unknown> {
   const settings = snapshot.settings as { roomsListOrder?: string[]; roomSessionOrder?: Record<string, string[]> };
   const limit = clampFeedLimit(feedLimit);
-  const rooms = snapshot.rooms.map(r => liteRoom(r, limit));
+  const rooms = snapshot.rooms.map(r => liteRoom(r, limit, focusOvrId));
 
   // The shared order, cut down to what is being sent. The phone sorts with it
   // straight from the snapshot and never writes it back, so a partial list

@@ -197,4 +197,29 @@ describe('server sync', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('following hide/show from another device', () => {
+    it('hides and shows a room when the server flag flips after the first sighting', async () => {
+      const { mod } = await loadStore();
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+      vi.stubGlobal('location', { hostname: 'localhost' });
+      mod.seedFromServer([{ id: 'r', cwd: '/r' }]);
+      expect(mod.isRoomHidden('r')).toBe(false);
+      mod.seedFromServer([{ id: 'r', cwd: '/r', hidden: true }]);   // hidden on the phone
+      expect(mod.isRoomHidden('r')).toBe(true);
+      mod.seedFromServer([{ id: 'r', cwd: '/r' }]);                 // shown again on the phone
+      expect(mod.isRoomHidden('r')).toBe(false);
+    });
+
+    it('leaves a local choice alone while the server keeps its old value', async () => {
+      const { mod } = await loadStore();
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+      vi.stubGlobal('location', { hostname: 'localhost' });
+      mod.seedFromServer([{ id: 'r', cwd: '/r' }]);
+      mod.hideRoom('r', '/r');
+      mod.seedFromServer([{ id: 'r', cwd: '/r' }]);   // a snapshot from before the POST landed
+      expect(mod.isRoomHidden('r')).toBe(true);
+    });
+  });
 });
+

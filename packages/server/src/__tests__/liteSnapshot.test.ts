@@ -89,8 +89,9 @@ describe('toLiteSnapshot', () => {
   });
 
   it('sends the session the phone has open even when it is closed, with its folder', () => {
-    const open = session({ sessionId: 'x', overlordId: 'ovr-x', state: 'closed', activityFeed: [message('assistant', 'bye')] });
-    const s = lite(snapshot([open])).rooms[0].sessions[0];
+    const open = session({ sessionId: 'x', overlordId: 'ovr-x', state: 'closed' });
+    expect(lite(snapshot([open])).rooms[0].sessions).toEqual([]);
+    const s = (toLiteSnapshot(snapshot([open]), undefined, 'ovr-x') as unknown as Lite).rooms[0].sessions[0];
     expect(s).toMatchObject({ sessionId: 'x', state: 'closed', cwd: '/repo' });
   });
 

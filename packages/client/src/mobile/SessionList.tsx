@@ -1,5 +1,8 @@
-import React, { useCallback, useState } from 'react';
-import type { MobileRoomGroup, MobileSessionList, MobileSessionRow } from './groupSessions';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { MobileHiddenRoom, MobileRoomGroup, MobileSessionList, MobileSessionRow } from './groupSessions';
+import type { Session } from '../types';
+import { sessionDisplayName } from '../lib/sessionRef';
+import { ago, fetchInactive } from './roomActions';
 import { StatusBadge } from './StatusBadge';
 import { STARRED_ROOM_ID } from '../lib/sessionStar';
 import styles from './mobile.module.css';
@@ -41,32 +44,87 @@ const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: 
   );
 });
 
-function RoomSection({ room, collapsed, onToggle, onOpen }: {
+/** The room's closed sessions. Folded by default; the list is fetched when it
+ *  opens and again when the count changes while it is open. */
+function InactiveGroup({ room, onOpenId }: { room: MobileRoomGroup; onOpenId: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<Session[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setFailed(false);
+    fetchInactive(room.id)
+      .then(list => { if (alive) setRows(list); })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [open, room.id, room.inactiveCount]);
+
+  return (
+    <div className={styles.inactive}>
+      <button className={styles.groupHeader} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className={styles.sectionChevron} aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span className={styles.groupName}>Inactive</span>
+        <span className={styles.sectionCount}>{room.inactiveCount}</span>
+      </button>
+      {open && (
+        rows === null
+          ? <p className={styles.groupNote}>{failed ? 'Could not load. Close and open to retry.' : 'Loading…'}</p>
+          : rows.map(s => (
+            <button key={s.overlordId ?? s.sessionId} className={`${styles.row} ${styles.rowClosed}`}
+              onClick={() => onOpenId(s.overlordId ?? s.sessionId)}>
+              <span className={styles.rowName}>{s.starred && <span className={styles.rowStar} aria-label="starred">★ </span>}{sessionDisplayName(s)}</span>
+              <span className={styles.rowWhen}>Closed{s.lastActivity ? ` · ${ago(s.lastActivity)}` : ''}</span>
+            </button>
+          ))
+      )}
+    </div>
+  );
+}
+
+function RoomSection({ room, collapsed, onToggle, onOpen, onOpenId, onMenu }: {
   room: MobileRoomGroup;
   collapsed: boolean;
   onToggle: (id: string) => void;
   onOpen: (row: MobileSessionRow) => void;
+  onOpenId: (id: string) => void;
+  onMenu: (room: MobileRoomGroup) => void;
 }) {
   return (
     <section className={styles.section}>
-      <button className={styles.sectionHeader} aria-expanded={!collapsed} onClick={() => onToggle(room.id)}>
-        <span className={styles.sectionChevron} aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-        <span className={styles.sectionName}>{room.name}</span>
-        <span className={styles.sectionCount}>{room.rows.length}</span>
-      </button>
+      <div className={styles.sectionHeaderRow}>
+        <button className={styles.sectionHeader} aria-expanded={!collapsed} onClick={() => onToggle(room.id)}>
+          <span className={styles.sectionChevron} aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+          <span className={styles.sectionName}>{room.name}</span>
+          <span className={styles.sectionCount}>{room.rows.length}</span>
+        </button>
+        <button className={styles.roomMenuBtn} aria-label={`Actions for ${room.name}`} onClick={() => onMenu(room)}>
+          <span aria-hidden="true">⋯</span>
+        </button>
+      </div>
       {!collapsed && room.rows.map(row => <Row key={row.id} row={row} showRoom={false} onOpen={onOpen} />)}
+      {!collapsed && room.inactiveCount > 0 && <InactiveGroup room={room} onOpenId={onOpenId} />}
     </section>
   );
 }
 
-export function SessionList({ list, loading, query, onQueryChange, onOpen }: {
+export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpenId, onNewSession, onHideRoom, onShowRoom, notice }: {
   list: MobileSessionList;
   loading: boolean;
   query: string;
   onQueryChange: (q: string) => void;
   onOpen: (row: MobileSessionRow) => void;
+  /** Open a session by route id — the inactive rows are not live rows. */
+  onOpenId: (id: string) => void;
+  onNewSession: (room: MobileRoomGroup) => void;
+  onHideRoom: (room: { id: string; cwd: string }) => void;
+  onShowRoom: (room: MobileHiddenRoom) => void;
+  /** A one-line status, e.g. a session being started. */
+  notice?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [menuRoom, setMenuRoom] = useState<MobileRoomGroup | null>(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   const toggle = useCallback((id: string) => {
     setCollapsed(prev => {
       const next = new Set(prev);
@@ -99,6 +157,7 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen }: {
           <button className={styles.searchClear} onClick={() => onQueryChange('')}>Clear</button>
         )}
       </div>
+      {notice && <div className={styles.notice} role="status">{notice}</div>}
       <main className={styles.scroll}>
         {list.starred.length > 0 && (
           <section className={`${styles.section} ${styles.sectionStarred}`}>
@@ -125,14 +184,47 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen }: {
             collapsed={!searching && collapsed.has(room.id)}
             onToggle={toggle}
             onOpen={onOpen}
+            onOpenId={onOpenId}
+            onMenu={setMenuRoom}
           />
         ))}
         {empty && (
           <p className={styles.empty}>
-            {loading ? 'Loading sessions…' : searching ? 'Nothing matches the search.' : 'No active sessions.'}
+            {loading ? 'Loading sessions…' : searching ? 'Nothing matches the search.' : 'No rooms.'}
           </p>
         )}
+        {!searching && list.hiddenRooms.length > 0 && (
+          <section className={styles.section}>
+            <button className={styles.sectionHeader} aria-expanded={hiddenOpen} onClick={() => setHiddenOpen(o => !o)}>
+              <span className={styles.sectionChevron} aria-hidden="true">{hiddenOpen ? '▾' : '▸'}</span>
+              <span className={`${styles.sectionName} ${styles.sectionNameMuted}`}>Hidden rooms</span>
+              <span className={styles.sectionCount}>{list.hiddenRooms.length}</span>
+            </button>
+            {hiddenOpen && list.hiddenRooms.map(room => (
+              <div key={room.id} className={styles.hiddenRoom}>
+                <span className={styles.hiddenRoomName}>{room.name}</span>
+                <button className={styles.showBtn} onClick={() => onShowRoom(room)}>Show</button>
+              </div>
+            ))}
+          </section>
+        )}
       </main>
+      {menuRoom && (
+        <div className={styles.sheetBackdrop} onClick={() => setMenuRoom(null)}>
+          <div className={styles.sheet} role="menu" aria-label={`Actions for ${menuRoom.name}`} onClick={e => e.stopPropagation()}>
+            <div className={styles.sheetTitle}>{menuRoom.name}</div>
+            <button className={styles.primaryBtn} role="menuitem"
+              onClick={() => { onNewSession(menuRoom); setMenuRoom(null); }}>
+              New session
+            </button>
+            <button className={styles.secondaryBtn} role="menuitem"
+              onClick={() => { onHideRoom(menuRoom); setMenuRoom(null); }}>
+              Hide room
+            </button>
+            <button className={styles.secondaryBtn} onClick={() => setMenuRoom(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

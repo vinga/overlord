@@ -178,6 +178,109 @@
   text-align: left;
 }
 
+.sectionHeaderRow {
+  display: flex;
+  align-items: center;
+}
+
+.sectionHeaderRow .sectionHeader {
+  flex: 1;
+  min-width: 0;
+}
+
+.roomMenuBtn {
+  flex: none;
+  width: var(--m-tap);
+  height: var(--m-tap);
+  margin-right: -0.4rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--m-text-2) !important;
+}
+
+/* A group inside a room ("Inactive"): same shape as a room header, smaller. */
+.inactive {
+  margin-top: 0.4rem;
+}
+
+.groupHeader {
+  width: 100%;
+  min-height: 2.6rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.2rem;
+  text-align: left;
+}
+
+.groupName {
+  flex: 1;
+  font-size: 0.89rem;
+  font-weight: 600;
+  color: var(--m-text-2);
+}
+
+.groupNote {
+  padding: 0.5rem 0.2rem;
+  font-size: 0.89rem;
+  color: var(--m-text-2);
+}
+
+.rowWhen {
+  font-size: 0.83rem;
+  color: var(--m-text-2);
+}
+
+.rowClosed .rowName {
+  color: var(--m-text-2);
+}
+
+.sectionNameMuted {
+  color: var(--m-text-2);
+}
+
+.hiddenRoom {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--m-tap);
+  padding: 0 0.2rem;
+}
+
+.hiddenRoomName {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.94rem;
+  color: var(--m-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.showBtn {
+  flex: none;
+  min-height: 2.6rem;
+  padding: 0 0.9rem;
+  font-size: 0.89rem;
+  font-weight: 600;
+  color: var(--m-accent) !important;
+  border: 1px solid var(--m-border) !important;
+  border-radius: 0.6rem;
+}
+
+.sheetTitle {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.notice {
+  flex: none;
+  padding: 0.5rem var(--m-pad);
+  font-size: 0.89rem;
+  font-weight: 600;
+  color: var(--m-accent);
+}
+
 .sectionChevron {
   flex: none;
   width: 1.1rem;
