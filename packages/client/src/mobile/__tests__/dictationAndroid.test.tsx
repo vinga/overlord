@@ -139,5 +139,14 @@ describe('voice note on Android (no phrase end)', () => {
     act(() => { vi.advanceTimersByTime(2100); });
     expect(api.error).toMatch(/did not start/);
   });
+
+  it('still sends when a revision drops the stop word and adds nothing', () => {
+    act(() => api.start(''));
+    const rec = AndroidRecognition.last!;
+    act(() => { rec.onaudiostart?.(); rec.say('popraw testy over', false); });
+    act(() => { vi.advanceTimersByTime(400); rec.say('Popraw testy.'); });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(sent).toEqual(['popraw testy']);
+  });
 });
 

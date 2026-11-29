@@ -4,6 +4,16 @@ export interface CueSettings { sound: boolean; vibrate: boolean }
 
 const SOUND_KEY = 'overlord:mobileCueSound';
 const VIBRATE_KEY = 'overlord:mobileCueVibrate';
+const DEBUG_KEY = 'overlord:mobileVoiceDebug';
+
+/** The test readout under the listening bar. On until switched off. */
+export function readVoiceDebug(): boolean {
+  try { return localStorage.getItem(DEBUG_KEY) !== '0'; } catch { return true; }
+}
+
+export function writeVoiceDebug(on: boolean): void {
+  try { localStorage.setItem(DEBUG_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+}
 
 /** Both on unless switched off. */
 export function readCueSettings(): CueSettings {

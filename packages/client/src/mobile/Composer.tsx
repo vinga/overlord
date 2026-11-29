@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DICTATION_LANGS, SPOKEN_QUESTION_MARK, useDictation, type DictationWords } from './useDictation';
-import { readCueSettings, writeCueSettings, type CueSettings } from './cueSettings';
+import { readCueSettings, readVoiceDebug, writeCueSettings, writeVoiceDebug, type CueSettings } from './cueSettings';
 import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import styles from './mobile.module.css';
 
@@ -102,6 +102,8 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   const [helpOpen, setHelpOpen] = useState(false);
   const [cues, setCuesState] = useState<CueSettings>(readCueSettings);
   const setCues = (next: CueSettings) => { setCuesState(next); writeCueSettings(next); };
+  const [showDebug, setShowDebug] = useState(readVoiceDebug);
+  const toggleDebug = () => setShowDebug(on => { writeVoiceDebug(!on); return !on; });
   const quote = (setting: string | undefined, max = 3) =>
     (setting ?? '').split(',').map(w => w.trim()).filter(Boolean).slice(0, max).map(w => `“${w}”`).join(' / ');
   const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
@@ -140,11 +142,18 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
               <button className={`${styles.langBtn} ${cues.vibrate ? styles.langBtnOn : ''}`} aria-pressed={cues.vibrate}
                 onClick={() => setCues({ ...cues, vibrate: !cues.vibrate })}>Vibration</button>
             </div>
+            <div className={styles.toggleRow}>
+              <button className={`${styles.langBtn} ${showDebug ? styles.langBtnOn : ''}`} aria-pressed={showDebug}
+                onClick={toggleDebug}>Show what was heard (testing)</button>
+            </div>
             <button className={styles.secondaryBtn} onClick={() => setHelpOpen(false)}>Close</button>
           </div>
         </div>
       )}
       {hint && <div className={styles.composerHint} role="status">{hint}</div>}
+      {showDebug && dictation.debug && (
+        <div className={styles.voiceDebug} aria-live="off">{dictation.debug}</div>
+      )}
       {dictation.listening && (
         <div className={styles.dictationBar} role="status">
           <span className={styles.dictationLive}>● Listening</span>

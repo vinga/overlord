@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs, spokenPunctuation } from '../useDictation';
+import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs, spokenPunctuation, sameWords } from '../useDictation';
 import { wordsFor } from '../Composer';
 
 describe('joinDictation', () => {
@@ -114,6 +114,13 @@ describe('spokenPunctuation', () => {
   it('leaves other words alone', () => {
     expect(spokenPunctuation('to jest znak drogowy')).toBe('to jest znak drogowy');
     expect(spokenPunctuation('the question is')).toBe('the question is');
+  });
+});
+
+describe('sameWords', () => {
+  it('ignores case, punctuation and spacing', () => {
+    expect(sameWords('popraw testy', 'Popraw  testy.')).toBe(true);
+    expect(sameWords('popraw testy', 'popraw testy jutro')).toBe(false);
   });
 });
 

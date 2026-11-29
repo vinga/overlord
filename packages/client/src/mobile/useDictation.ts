@@ -40,6 +40,13 @@ export type PhraseOutcome =
  * its end is "word + pause" — send, as on the desktop. A cancel word throws
  * away what this voice note added.
  */
+/** Equal ignoring case, punctuation and spacing — how a revision restates
+ *  the same words. */
+export function sameWords(a: string, b: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return norm(a) === norm(b);
+}
+
 export function phraseOutcome(before: string, phrase: string, words: DictationWords | null): PhraseOutcome {
   if (words && phrase) {
     if (words.cancel && matchTrailingPhrase(phrase, words.cancel).hit) return { kind: 'cancel' };
@@ -167,6 +174,9 @@ export function useDictation(onText: (text: string) => void, opts: {
   const [listening, setListening] = useState(false);
   const [lang, setLangState] = useState<DictationLang>(readLang);
   const [error, setError] = useState<string | null>(null);
+  /** What the recognizer last said and what was made of it — for the test
+   *  readout in the listening bar. */
+  const [debug, setDebug] = useState('');
 
   const recRef = useRef<Recognition | null>(null);
   const wantRef = useRef(false);
@@ -198,6 +208,8 @@ export function useDictation(onText: (text: string) => void, opts: {
   const restartsRef = useRef(0);
   const clearStartWatch = () => { if (startWatch.current) { clearTimeout(startWatch.current); startWatch.current = null; } };
   const clearPause = () => { if (pauseTimer.current) { clearTimeout(pauseTimer.current); pauseTimer.current = null; } };
+  /** The send / cancel waiting out its pause, if any. */
+  const pendingRef = useRef<PhraseOutcome | null>(null);
 
   /** Act on a stop or cancel word: end listening, then send or restore. */
   const finish = useCallback((outcome: PhraseOutcome) => {
@@ -211,6 +223,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     setListening(false);
     // The desktop voice control's quiet blips: a rising one for sent, a
     // falling one for cancelled — the screen may not be in view.
+    setDebug(outcome.kind === 'cancel' ? 'cancel word → cleared' : outcome.kind === 'send' ? `stop word → sent: “${outcome.text}”` : '');
     if (outcome.kind === 'cancel') { phoneCue('cancel'); onTextRef.current(startTextRef.current); return; }
     beforeRef.current = outcome.text;
     onTextRef.current(outcome.text);
@@ -230,11 +243,27 @@ export function useDictation(onText: (text: string) => void, opts: {
       phraseRef.current = spokenPunctuation(sessionTranscript(e.results));
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
       // Any new words reset the pause; a stop word at the end starts it.
-      clearPause();
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
-      if (outcome.kind === 'continue') return;
+      const lastResult = e.results[e.results.length - 1];
+      const heard = `heard (${lastResult?.isFinal ? 'final' : 'guess'}): “${phraseRef.current}”`;
+      if (outcome.kind === 'continue') {
+        const keep = pendingRef.current && pendingRef.current.kind !== 'cancel' && sameWords(outcome.text, pendingRef.current.text);
+        setDebug(`${heard} · ${keep ? 'stop word dropped by a revision, still sending' : pendingRef.current ? 'more words, send called off' : 'no stop word'}`);
+        // Android revises a phrase after the fact and sometimes drops the last
+        // word from the final version: "… odbiór" becomes "…". Nothing new was
+        // said, so the stop word still stands and the pending send goes on.
+        const pending = pendingRef.current;
+        if (pending && pending.kind !== 'cancel' && sameWords(outcome.text, pending.text)) return;
+        clearPause();
+        pendingRef.current = null;
+        return;
+      }
+      clearPause();
+      pendingRef.current = outcome;
       const last = e.results[e.results.length - 1];
+      setDebug(`${heard} · ${outcome.kind} word, waiting ${stopPauseMs(last?.isFinal === true)} ms`);
       pauseTimer.current = setTimeout(() => {
+        pendingRef.current = null;
         if (recRef.current === rec) finish(outcome);
       }, stopPauseMs(last?.isFinal === true));
     };
@@ -244,6 +273,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     };
     rec.onend = () => {
       if (recRef.current !== rec) return;
+      setDebug(d => `${d} · phrase ended`);
       clearPause();
       clearStartWatch();
       recRef.current = null;
@@ -285,6 +315,7 @@ export function useDictation(onText: (text: string) => void, opts: {
         return;
       }
       restartsRef.current += 1;
+      setDebug(`mic did not open in ${MIC_START_TIMEOUT_MS} ms → restarted (${restartsRef.current})`);
       detach(rec);
       recRef.current = null;
       listen();
@@ -318,6 +349,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     recRef.current = null;
     unlockCues();
     restartsRef.current = 0;
+    setDebug('started');
     beforeRef.current = current;
     startTextRef.current = current;
     setError(null);
@@ -338,5 +370,5 @@ export function useDictation(onText: (text: string) => void, opts: {
   // Leaving the conversation must release the microphone.
   useEffect(() => () => { clearPause(); clearStartWatch(); wantRef.current = false; detach(recRef.current); recRef.current = null; }, []);
 
-  return { supported, listening, lang, error, start, stop, setLang };
+  return { supported, listening, lang, error, start, stop, setLang, debug };
 }
