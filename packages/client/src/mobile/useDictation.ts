@@ -112,6 +112,10 @@ interface Recognition {
  *  happens on Android, mostly right after the previous one was stopped):
  *  replaced by a fresh one, as tapping the mic off and on did by hand. */
 export const MIC_START_TIMEOUT_MS = 2000;
+/** Phrases in a row that may end with nothing heard before listening stops.
+ *  Android ends a phrase on a few seconds of silence — or on a stray empty
+ *  result — and one such end used to switch the microphone off mid-note. */
+export const MAX_EMPTY_PHRASES = 3;
 const MAX_MIC_RESTARTS = 2;
 
 function recognitionCtor(): (new () => Recognition) | null {
@@ -206,6 +210,7 @@ export function useDictation(onText: (text: string) => void, opts: {
   const pauseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startWatch = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartsRef = useRef(0);
+  const emptyRef = useRef(0);
   const clearStartWatch = () => { if (startWatch.current) { clearTimeout(startWatch.current); startWatch.current = null; } };
   const clearPause = () => { if (pauseTimer.current) { clearTimeout(pauseTimer.current); pauseTimer.current = null; } };
   /** The send / cancel waiting out its pause, if any. */
@@ -240,7 +245,15 @@ export function useDictation(onText: (text: string) => void, opts: {
     phraseRef.current = '';
     rec.onresult = (e) => {
       clearStartWatch();
-      phraseRef.current = spokenPunctuation(sessionTranscript(e.results));
+      const next = spokenPunctuation(sessionTranscript(e.results));
+      // An empty result says nothing new; taken at face value it would wipe
+      // the words already shown, and the phrase would end as "nothing heard".
+      if (next.trim() === '') {
+        setDebug(phraseRef.current ? `empty result ignored, keeping “${phraseRef.current}”` : 'empty result');
+        return;
+      }
+      emptyRef.current = 0;
+      phraseRef.current = next;
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
       // Any new words reset the pause; a stop word at the end starts it.
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
@@ -297,7 +310,14 @@ export function useDictation(onText: (text: string) => void, opts: {
         return;
       }
       onTextRef.current(outcome.text);
+      if (wantRef.current && !heard && emptyRef.current < MAX_EMPTY_PHRASES) {
+        emptyRef.current += 1;
+        setDebug(d => `${d} · nothing heard, listening again (${emptyRef.current}/${MAX_EMPTY_PHRASES})`);
+        listen();
+        return;
+      }
       if (wantRef.current && heard) { listen(); return; }
+      if (wantRef.current) setDebug(d => `${d} · silent too long, microphone off`);
       wantRef.current = false;
       setListening(false);
     };
@@ -349,6 +369,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     recRef.current = null;
     unlockCues();
     restartsRef.current = 0;
+    emptyRef.current = 0;
     setDebug('started');
     beforeRef.current = current;
     startTextRef.current = current;

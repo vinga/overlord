@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useDictation } from '../useDictation';
+import { MAX_EMPTY_PHRASES, useDictation } from '../useDictation';
 import { playCue } from '../../lib/voiceSounds';
 
 vi.mock('../../lib/voiceSounds', () => ({ playCue: vi.fn(), unlockCues: vi.fn() }));
@@ -24,6 +24,14 @@ class AndroidRecognition {
   constructor() { AndroidRecognition.last = this; }
   start() {}
   abort() { this.aborted = true; }
+  /** Android ending the phrase on its own (silence, or after an empty result). */
+  end() { this.onend?.(); }
+  /** Android restating the session as exactly these results. */
+  revise(phrases: string[], isFinal = false) {
+    this.heard = [...phrases];
+    const results = this.heard.map(t => ({ isFinal, 0: { transcript: t } }));
+    this.onresult?.({ results });
+  }
   say(phrase: string, isFinal = true) {
     this.heard.push(phrase);
     const results = Object.assign(this.heard.map(t => ({ isFinal, 0: { transcript: t } })), {});
@@ -148,5 +156,35 @@ describe('voice note on Android (no phrase end)', () => {
     act(() => { vi.advanceTimersByTime(2000); });
     expect(sent).toEqual(['popraw testy']);
   });
-});
 
+  it('keeps the words shown when a result comes back empty', () => {
+    act(() => api.start(''));
+    const rec = AndroidRecognition.last!;
+    act(() => { rec.say('popraw testy', false); });
+    expect(box).toBe('popraw testy');
+    act(() => { rec.revise([''], false); });
+    expect(box).toBe('popraw testy');
+    expect(api.listening).toBe(true);
+  });
+
+  it('listens again when a phrase ends with nothing heard', () => {
+    act(() => api.start(''));
+    const first = AndroidRecognition.last!;
+    act(() => { first.revise([''], false); first.end(); });
+    expect(api.listening).toBe(true);
+    const second = AndroidRecognition.last!;
+    expect(second).not.toBe(first);
+    act(() => { second.say('popraw testy over'); });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(sent).toEqual(['popraw testy']);
+  });
+
+  it('switches off after several silent phrases in a row', () => {
+    act(() => api.start(''));
+    for (let i = 0; i <= MAX_EMPTY_PHRASES; i++) {
+      expect(api.listening).toBe(true);
+      act(() => { AndroidRecognition.last!.end(); });
+    }
+    expect(api.listening).toBe(false);
+  });
+});
