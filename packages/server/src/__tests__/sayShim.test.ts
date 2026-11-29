@@ -14,7 +14,6 @@ describe('bin/say shim', () => {
   let server: http.Server;
   let base = '';
   let muted = false;
-  let lastMuteQuery = '';
   let posts: Array<Record<string, string>> = [];
   let dir = '';
   let realSay = '';
@@ -22,7 +21,7 @@ describe('bin/say shim', () => {
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
-      if (req.url?.startsWith('/api/speech/agent-muted')) { lastMuteQuery = req.url; res.end(JSON.stringify({ muted })); return; }
+      if (req.url === '/api/speech/agent-muted') { res.end(JSON.stringify({ muted })); return; }
       if (req.url === '/api/speech/muted-say' && req.method === 'POST') {
         let body = '';
         req.on('data', c => { body += c; });
@@ -66,13 +65,6 @@ describe('bin/say shim', () => {
     // Reported in the background after the shim exits.
     for (let i = 0; i < 40 && posts.length === 0; i++) await new Promise(r => setTimeout(r, 50));
     expect(posts).toEqual([{ ptyId: 'pty-1', text: 'hello', heard: true }]);
-  });
-
-  it('the mute check carries the session id', async () => {
-    muted = false;
-    await run(['hi'], { pty: 'pty-42' });
-    expect(lastMuteQuery).toBe('/api/speech/agent-muted?ptyId=pty-42');
-    for (let i = 0; i < 40 && posts.length === 0; i++) await new Promise(r => setTimeout(r, 50));
   });
 
   it('Polish text without -v gets the installed pl_PL voice', async () => {

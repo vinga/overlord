@@ -89,8 +89,6 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.review != null) out.review = session.review;
   if (session.isCompacting) out.isCompacting = true;
   if (session.starred) out.starred = true;
-  // The phone's ⋯ menu shows Mute / Unmute voice from it.
-  if (session.speechMuted) out.speechMuted = true;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
 
   if (session.needsPermission) {

@@ -309,8 +309,6 @@ export interface Session {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
-  /** This session's `say` is muted (on top of the global toggle). Unset = not. */
-  speechMuted?: boolean;
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
   subagents: Subagent[];
@@ -477,8 +475,6 @@ export interface OverlordSession {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
-  /** This session's `say` is muted (on top of the global toggle). Unset = not. */
-  speechMuted?: boolean;
   proposedName?: string;
 
   /** Atomic unit — currentSessionId and history must stay in sync. */

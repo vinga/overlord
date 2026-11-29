@@ -41,8 +41,7 @@ if [ -z "$text" ]; then
 fi
 
 is_muted() {
-  # With the session id the server also honours that session's own mute.
-  case $(curl -fsS -m 1 "$BASE/api/speech/agent-muted${OVERLORD_PTY_ID:+?ptyId=$OVERLORD_PTY_ID}" 2>/dev/null) in *'"muted":true'*) return 0 ;; esac
+  case $(curl -fsS -m 1 "$BASE/api/speech/agent-muted" 2>/dev/null) in *'"muted":true'*) return 0 ;; esac
   return 1
 }
 

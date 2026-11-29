@@ -3,7 +3,6 @@ import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { putStar } from '../lib/sessionStar';
-import { putSpeechMuted } from '../lib/sessionSpeechMute';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
@@ -499,12 +498,6 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
                 <span aria-hidden="true">ⓘ</span> Details
               </button>
             </div>
-            <button className={styles.actionRow} role="menuitem"
-              onClick={() => { void putSpeechMuted(session.sessionId, !session.speechMuted); setMenuOpen(false); }}>
-              <span className={styles.actionIcon} aria-hidden="true">{session.speechMuted ? '🔊' : '🔇'}</span>
-              <span className={styles.actionLabel}>{session.speechMuted ? 'Unmute voice' : 'Mute voice'}
-                <span className={styles.actionHint}>{session.speechMuted ? 'say speaks again' : 'say shows as text only'}</span></span>
-            </button>
             {onNewSessionHere && (
               <button className={styles.actionRow} role="menuitem"
                 onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>

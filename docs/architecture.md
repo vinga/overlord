@@ -380,14 +380,6 @@ PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-mute
 Toggle: `settings.agentSpeechMuted` — header speaker button, Settings → Voice, or
 `ovr mute on|off|status`. The default agent rules tell agents not to work around it.
 
-**Per session.** `OverlordSession.speechMuted` (snapshot: `Session.speechMuted`), set by
-`PUT /api/sessions/:id/speech-muted` — session menu "Mute voice" on desktop (`DeskMenu`) and
-phone (⋯ sheet), or `ovr mute session on|off|status`. The shim's check sends
-`?ptyId=$OVERLORD_PTY_ID`; the server answers global OR that session's flag
-(`stateManager.isSpeechMutedFor`). Muting a session kills only the real `say` under its
-process tree (`stopSayUnder`: `collectDescendants` + `pickSayPids`). A `say` without a session
-id follows the global toggle only.
-
 **Heard speech is shown too.** After a `say` finishes aloud the shim reports it in the
 background (`muted-say` with `heard: true` → item `speechMuted: false`), so a phone user,
 who cannot hear the laptop, still reads it. Bubbles are tagged "🔊 said aloud" or

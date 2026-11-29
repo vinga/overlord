@@ -20,7 +20,6 @@ import { migrateKnownSessions } from './migrateKnownSessions.js';
 import { migratePendingResumes } from './migratePendingResumes.js';
 import { migrateDeletedSessions } from './migrateDeletedSessions.js';
 import { globalSettingsStore, type VoiceInputConfig } from './globalSettingsStore.js';
-import { stopSayUnder } from '../speech/stopAgentSpeech.js';
 import { getCachedJiraMeta, invalidateJiraKeys } from './jiraTitleCache.js';
 import { jiraKeyOfPin, prRefOfPin, pinnedJiraKeys, pinnedPrRefs, withoutPinsFor, frontPin, classifyPinUrl, upsertPin } from './pins.js';
 import { ClearLifecycleManager } from './clearLifecycleManager.js';
@@ -3415,7 +3414,6 @@ export class StateManager {
       out.deskSpan = overlord.deskSpan;
       out.group = overlord.group;
       if (overlord.starred) out.starred = true;
-      if (overlord.speechMuted) out.speechMuted = true;
       out.pins = overlord.pins;
       out.slug = overlord.slug ?? session.slug;
       out.model = overlord.model ?? session.model;
@@ -3623,27 +3621,6 @@ export class StateManager {
 
   /** Star or unstar a session. On the OverlordSession record, like `group`, so
    *  it follows the lineage across /clear, resume and restart. */
-  /** Mute (or unmute) one session's `say`. Muting cuts off speech already
-   *  running under that session's process tree. */
-  setSessionSpeechMuted(sessionId: string, muted: boolean): boolean {
-    let rec = sessionStore.getBySessionId(sessionId) ?? sessionStore.getByOverlordId(sessionId);
-    const live = this.sessions.get(sessionId) ?? this.getActiveClaudeByOvr(sessionId);
-    if (!rec && live) rec = sessionStore.ensureFromLive(live);
-    if (!rec) return false;
-    sessionStore.patch(rec.overlordId, { speechMuted: muted || undefined });
-    if (muted && live?.pid) stopSayUnder(live.pid);
-    this.onChange();
-    return true;
-  }
-
-  /** `say` is muted for this session: the global toggle or its own flag. */
-  isSpeechMutedFor(sessionIdOrOvr: string | undefined): boolean {
-    if (globalSettingsStore.get().agentSpeechMuted) return true;
-    if (!sessionIdOrOvr) return false;
-    const rec = sessionStore.getByOverlordId(sessionIdOrOvr) ?? sessionStore.getBySessionId(sessionIdOrOvr);
-    return !!rec?.speechMuted;
-  }
-
   setSessionStarred(sessionId: string, starred: boolean): boolean {
     let rec = sessionStore.getBySessionId(sessionId);
     const live = this.sessions.get(sessionId);

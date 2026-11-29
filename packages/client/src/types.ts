@@ -237,8 +237,6 @@ interface Session {
   group?: string;
   /** Starred by the user: also listed in the virtual "Starred" room. Unset = not starred. */
   starred?: boolean;
-  /** This session's `say` is muted (on top of the global toggle). */
-  speechMuted?: boolean;
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;

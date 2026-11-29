@@ -6,7 +6,6 @@ import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { fetchShellHistoryLines, trimShellHistory, SHELL_HISTORY_KEEP_LINES } from '../lib/shellHistory';
 import { groupNames, putGroup, renameGroup } from '../lib/sessionGroups';
 import { putStar } from '../lib/sessionStar';
-import { putSpeechMuted } from '../lib/sessionSpeechMute';
 import { continueSession } from '../lib/sessionContinuation';
 import { MergeSessionPicker } from './MergeSessionPicker';
 
@@ -229,9 +228,6 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
           <MenuItem icon={ICONS.star} label={session.starred ? 'Unstar' : 'Star'}
             title="Starred sessions are also listed in the Starred room at the top of the room list"
             onClick={act(() => { void putStar(session.sessionId, !session.starred); })} />
-          <MenuItem icon={session.speechMuted ? ICONS.voiceOn : ICONS.voiceOff} label={session.speechMuted ? 'Unmute voice' : 'Mute voice'}
-            title={session.speechMuted ? "This session's say speaks again" : "This session's say shows as text only and stops speaking"}
-            onClick={act(() => { void putSpeechMuted(session.sessionId, !session.speechMuted); })} />
           <MenuItem icon={ICONS.palette} label="Icon & color…" onClick={act(() => setAppearanceOpen(true))} />
           {(!session.isArchived || (roomId && roomSessions)) && <MenuDivider />}
           {!session.isArchived && (
@@ -304,8 +300,6 @@ const svg = (d: React.ReactNode) => (
 const ICONS = {
   present: svg(<><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></>),
   star: svg(<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />),
-  voiceOff: svg(<><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" /><path d="M16 9.5l5 5M21 9.5l-5 5" /></>),
-  voiceOn: svg(<><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" /><path d="M15.5 9c1 .8 1.5 1.8 1.5 3s-.5 2.2-1.5 3M18 6.5c1.8 1.4 2.8 3.3 2.8 5.5s-1 4.1-2.8 5.5" /></>),
   close: svg(<><circle cx="12" cy="12" r="9" /><path d="M15 9l-6 6M9 9l6 6" /></>),
   archive: svg(<><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" /></>),
   copy: svg(<><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></>),
