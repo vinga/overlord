@@ -87,16 +87,14 @@
 
 .backBtn {
   flex: none;
-  /* A wide target with the icon at its usual size: it is the most used
-     button on the screen. Runs to the screen edge and the header's height. */
-  width: 4rem;
-  align-self: stretch;
+  /* A little wider than the icon needs, icon centred in it. */
+  width: 3rem;
   min-height: var(--m-tap);
-  margin: -0.4rem 0 -0.4rem calc(-1 * var(--m-pad));
-  padding-left: var(--m-pad);
+  margin-left: -0.5rem;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
+  border-radius: 0.6rem;
   color: var(--m-accent) !important;
 }
 
