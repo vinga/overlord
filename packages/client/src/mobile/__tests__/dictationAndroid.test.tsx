@@ -18,6 +18,7 @@ class AndroidRecognition {
   onresult: ((e: unknown) => void) | null = null;
   onerror: ((e: unknown) => void) | null = null;
   onend: (() => void) | null = null;
+  onaudiostart: (() => void) | null = null;
   aborted = false;
   private heard: string[] = [];
   constructor() { AndroidRecognition.last = this; }
@@ -110,6 +111,33 @@ describe('voice note on Android (no phrase end)', () => {
     expect(sent).toEqual(['gotowe']);
     expect(playCue).not.toHaveBeenCalled();
     cueSettings = { sound: true, vibrate: false };
+  });
+
+  it('replaces a recognizer that never opens the microphone', () => {
+    act(() => api.start(''));
+    const stuck = AndroidRecognition.last!;
+    act(() => { vi.advanceTimersByTime(2100); });
+    const fresh = AndroidRecognition.last!;
+    expect(fresh).not.toBe(stuck);
+    expect(stuck.aborted).toBe(true);
+    expect(api.listening).toBe(true);
+    act(() => { fresh.onaudiostart?.(); fresh.say('teraz działa'); });
+    expect(box).toBe('teraz działa');
+  });
+
+  it('leaves a working recognizer alone', () => {
+    act(() => api.start(''));
+    const rec = AndroidRecognition.last!;
+    act(() => { rec.onaudiostart?.(); vi.advanceTimersByTime(5000); });
+    expect(AndroidRecognition.last).toBe(rec);
+  });
+
+  it('gives up after two retries and says so', () => {
+    act(() => api.start(''));
+    act(() => { vi.advanceTimersByTime(2100); });
+    act(() => { vi.advanceTimersByTime(2100); });
+    act(() => { vi.advanceTimersByTime(2100); });
+    expect(api.error).toMatch(/did not start/);
   });
 });
 

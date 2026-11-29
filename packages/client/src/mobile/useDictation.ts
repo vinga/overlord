@@ -96,7 +96,16 @@ interface Recognition {
   onresult: ((e: { results: ResultList }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onsoundstart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
 }
+
+/** A recognizer that has not opened the microphone by then is stuck (it
+ *  happens on Android, mostly right after the previous one was stopped):
+ *  replaced by a fresh one, as tapping the mic off and on did by hand. */
+export const MIC_START_TIMEOUT_MS = 2000;
+const MAX_MIC_RESTARTS = 2;
 
 function recognitionCtor(): (new () => Recognition) | null {
   if (typeof window === 'undefined') return null;
@@ -185,11 +194,15 @@ export function useDictation(onText: (text: string) => void, opts: {
   // going across pauses, so "… over" waited for an end that came only when
   // the speaker stopped talking altogether — or never, if they went on.
   const pauseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startWatch = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartsRef = useRef(0);
+  const clearStartWatch = () => { if (startWatch.current) { clearTimeout(startWatch.current); startWatch.current = null; } };
   const clearPause = () => { if (pauseTimer.current) { clearTimeout(pauseTimer.current); pauseTimer.current = null; } };
 
   /** Act on a stop or cancel word: end listening, then send or restore. */
   const finish = useCallback((outcome: PhraseOutcome) => {
     clearPause();
+    clearStartWatch();
     wantRef.current = false;
     const rec = recRef.current;
     recRef.current = null;
@@ -213,6 +226,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     rec.interimResults = true;
     phraseRef.current = '';
     rec.onresult = (e) => {
+      clearStartWatch();
       phraseRef.current = spokenPunctuation(sessionTranscript(e.results));
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
       // Any new words reset the pause; a stop word at the end starts it.
@@ -231,6 +245,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     rec.onend = () => {
       if (recRef.current !== rec) return;
       clearPause();
+      clearStartWatch();
       recRef.current = null;
       const heard = phraseRef.current !== '';
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
@@ -256,10 +271,30 @@ export function useDictation(onText: (text: string) => void, opts: {
       wantRef.current = false;
       setListening(false);
     };
+    // Watch the start: the microphone must open within MIC_START_TIMEOUT_MS.
+    clearStartWatch();
+    const alive = () => { clearStartWatch(); restartsRef.current = 0; };
+    rec.onaudiostart = alive;
+    rec.onsoundstart = alive;
+    rec.onspeechstart = alive;
+    startWatch.current = setTimeout(() => {
+      startWatch.current = null;
+      if (recRef.current !== rec || !wantRef.current) return;
+      if (restartsRef.current >= MAX_MIC_RESTARTS) {
+        setError('The microphone did not start. Tap it off and on.');
+        return;
+      }
+      restartsRef.current += 1;
+      detach(rec);
+      recRef.current = null;
+      listen();
+    }, MIC_START_TIMEOUT_MS);
+
     recRef.current = rec;
     try {
       rec.start();
     } catch {
+      clearStartWatch();
       recRef.current = null;
       wantRef.current = false;
       setListening(false);
@@ -268,6 +303,7 @@ export function useDictation(onText: (text: string) => void, opts: {
 
   const stop = useCallback(() => {
     clearPause();
+    clearStartWatch();
     wantRef.current = false;
     const rec = recRef.current;
     recRef.current = null;
@@ -281,6 +317,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     detach(recRef.current);
     recRef.current = null;
     unlockCues();
+    restartsRef.current = 0;
     beforeRef.current = current;
     startTextRef.current = current;
     setError(null);
@@ -299,7 +336,7 @@ export function useDictation(onText: (text: string) => void, opts: {
   }, [start]);
 
   // Leaving the conversation must release the microphone.
-  useEffect(() => () => { clearPause(); wantRef.current = false; detach(recRef.current); recRef.current = null; }, []);
+  useEffect(() => () => { clearPause(); clearStartWatch(); wantRef.current = false; detach(recRef.current); recRef.current = null; }, []);
 
   return { supported, listening, lang, error, start, stop, setLang };
 }
