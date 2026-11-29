@@ -104,13 +104,13 @@ function recognitionCtor(): (new () => Recognition) | null {
 }
 
 /**
- * Confirm a spoken send / cancel: a short buzz and the voice-control blip.
- * Louder than the desktop's (a phone speaker, at arm's length) and a moment
- * after the recognizer lets go of the microphone — while it holds it, Android
- * can route or duck page audio so the blip is lost.
+ * Confirm a spoken send / cancel with the voice-control blip. Louder than the
+ * desktop's (a phone speaker, at arm's length) and a moment after the
+ * recognizer lets go of the microphone — while it holds it, Android can route
+ * or duck page audio so the blip is lost. Sound only: a buzz on top was too
+ * much.
  */
 function phoneCue(cue: 'send' | 'cancel'): void {
-  try { navigator.vibrate?.(cue === 'send' ? 30 : [20, 60, 20]); } catch { /* no vibration */ }
   setTimeout(() => playCue(cue, 3.5), 180);
 }
 
