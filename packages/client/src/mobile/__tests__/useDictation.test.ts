@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome } from '../useDictation';
+import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs } from '../useDictation';
 import { wordsFor } from '../Composer';
 
 describe('joinDictation', () => {
@@ -86,6 +86,13 @@ describe('wordsFor (Polish spellings of the stop word)', () => {
   it('leaves English dictation and other stop words alone', () => {
     expect(wordsFor(words, 'en-US')).toBe(words);
     expect(wordsFor({ stop: 'send', cancel: 'cancel' }, 'pl-PL')).toEqual({ stop: 'send', cancel: 'cancel' });
+  });
+});
+
+describe('stopPauseMs', () => {
+  it('waits longer while the words are still a guess', () => {
+    expect(stopPauseMs(false)).toBeGreaterThan(stopPauseMs(true));
+    expect(stopPauseMs(true)).toBeGreaterThanOrEqual(500);
   });
 });
 

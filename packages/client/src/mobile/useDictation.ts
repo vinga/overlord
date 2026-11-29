@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchTrailingPhrase } from '../lib/voiceGrammar';
+import { INTERIM_STOP_PAUSE_MS, STOP_PAUSE_MS } from '../lib/voiceConfig';
 
 /** Languages the mic can be switched between. The first is the fallback. */
 export const DICTATION_LANGS = [
@@ -46,7 +47,14 @@ export function phraseOutcome(before: string, phrase: string, words: DictationWo
   return { kind: 'continue', text: joinDictation(before, phrase) };
 }
 
-interface ResultList { length: number; [i: number]: { 0: { transcript: string } } }
+interface ResultList { length: number; [i: number]: { isFinal?: boolean; 0: { transcript: string } } }
+
+/** How long a trailing stop word must stand with nothing said after it before
+ *  it counts: shorter once Chrome has finalized the words, longer while they
+ *  are still a guess ("over" may yet become "overall"). */
+export function stopPauseMs(isFinal: boolean): number {
+  return isFinal ? STOP_PAUSE_MS + 300 : INTERIM_STOP_PAUSE_MS;
+}
 
 /**
  * What one recognition session has heard so far.
@@ -143,6 +151,28 @@ export function useDictation(onText: (text: string) => void, opts: {
     try { rec.abort(); } catch { /* already ended */ }
   };
 
+  // A trailing stop / cancel word acts after a pause we time ourselves. The
+  // phrase ending cannot be relied on: Chrome on Android keeps one recognition
+  // going across pauses, so "… over" waited for an end that came only when
+  // the speaker stopped talking altogether — or never, if they went on.
+  const pauseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearPause = () => { if (pauseTimer.current) { clearTimeout(pauseTimer.current); pauseTimer.current = null; } };
+
+  /** Act on a stop or cancel word: end listening, then send or restore. */
+  const finish = useCallback((outcome: PhraseOutcome) => {
+    clearPause();
+    wantRef.current = false;
+    const rec = recRef.current;
+    recRef.current = null;
+    if (rec) { rec.onresult = null; rec.onerror = null; rec.onend = null; try { rec.abort(); } catch { /* ended */ } }
+    phraseRef.current = '';
+    setListening(false);
+    if (outcome.kind === 'cancel') { onTextRef.current(startTextRef.current); return; }
+    beforeRef.current = outcome.text;
+    onTextRef.current(outcome.text);
+    if (outcome.kind === 'send') optsRef.current.onSend?.(outcome.text);
+  }, []);
+
   const listen = useCallback(() => {
     const Ctor = recognitionCtor();
     if (!Ctor) return;
@@ -154,6 +184,14 @@ export function useDictation(onText: (text: string) => void, opts: {
     rec.onresult = (e) => {
       phraseRef.current = sessionTranscript(e.results);
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
+      // Any new words reset the pause; a stop word at the end starts it.
+      clearPause();
+      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
+      if (outcome.kind === 'continue') return;
+      const last = e.results[e.results.length - 1];
+      pauseTimer.current = setTimeout(() => {
+        if (recRef.current === rec) finish(outcome);
+      }, stopPauseMs(last?.isFinal === true));
     };
     rec.onerror = (e) => {
       const message = explain(e.error);
@@ -161,6 +199,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     };
     rec.onend = () => {
       if (recRef.current !== rec) return;
+      clearPause();
       recRef.current = null;
       const heard = phraseRef.current !== '';
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
@@ -195,6 +234,7 @@ export function useDictation(onText: (text: string) => void, opts: {
   }, []);
 
   const stop = useCallback(() => {
+    clearPause();
     wantRef.current = false;
     const rec = recRef.current;
     recRef.current = null;
@@ -225,7 +265,7 @@ export function useDictation(onText: (text: string) => void, opts: {
   }, [start]);
 
   // Leaving the conversation must release the microphone.
-  useEffect(() => () => { wantRef.current = false; detach(recRef.current); recRef.current = null; }, []);
+  useEffect(() => () => { clearPause(); wantRef.current = false; detach(recRef.current); recRef.current = null; }, []);
 
   return { supported, listening, lang, error, start, stop, setLang };
 }
