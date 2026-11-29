@@ -3048,6 +3048,8 @@
 .convMenuAnchor {
   position: relative;
   flex-shrink: 0;
+  margin-left: auto;
+  align-self: center;
 }
 
 .convMenuTrigger {
@@ -3396,6 +3398,12 @@
   font-size: 11px;
   font-style: italic;
 }
+
+/* Thinking text is rendered as markdown (links, ticket keys, paths), so the
+   markdown block rules apply — keep the thinking look on top of them. */
+.markdownContent.thinkingContent { white-space: normal; color: rgba(255, 255, 255, 0.72); }
+.markdownContent.thinkingNarrationText { white-space: normal; font-size: 12.5px; line-height: 1.5; color: rgba(255, 255, 255, 0.42); }
+.markdownContent.thinkingNarrationText p { margin: 0 0 4px; }
 
 /* Visible narration (Fable / Mythos): one dim inline line, mirrors the TUI. */
 .thinkingNarration {
@@ -4343,106 +4351,6 @@
   padding: 0;
 }
 
-.notesFirstLineRow {
-  margin-top: 10px;
-  padding-bottom: 12px;
-}
-
-.notesFirstLine {
-  font-size: 12px;
-  line-height: 1.5;
-  color: rgba(255, 255, 255, 0.62);
-  padding: 4px 8px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  cursor: text;
-  word-break: break-word;
-  white-space: pre-wrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-}
-
-.notesFirstLine:hover {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.notesFirstLineInput {
-  flex: 1;
-  min-width: 0;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  outline: none;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 12px;
-  line-height: 1.4;
-  font-family: inherit;
-}
-
-.notesEditable {
-  cursor: text;
-  border-radius: 3px;
-  padding: 1px 4px;
-  margin: -1px -4px;
-  transition: background 0.12s ease, color 0.12s ease;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.notesEditable:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.notesEditIndicator {
-  font-size: 10px;
-  opacity: 0;
-  color: rgba(212, 175, 55, 0.8);
-  font-style: normal;
-  transition: opacity 0.12s ease;
-  flex-shrink: 0;
-}
-
-.notesEditable:hover .notesEditIndicator {
-  opacity: 0.85;
-}
-
-/* Empty subtitle: still clickable, reads as a prompt rather than content.
-   Declared after .notesEditable:hover so the muted hover colour wins. */
-.notesFirstLineEmpty {
-  color: rgba(255, 255, 255, 0.3);
-  font-style: italic;
-}
-
-.notesFirstLineEmpty:hover {
-  color: rgba(255, 255, 255, 0.55);
-}
-
-.notesFirstLineEmpty .notesEditIndicator {
-  opacity: 0.5;
-}
-
-.notesFirstLineInput:focus {
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-.notesFirstLineLink {
-  color: #f5c518;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.notesFirstLineLink:hover {
-  color: #ffd84a;
-}
-
 .watchingSection {
   margin: 10px 14px 6px;
   padding: 8px 12px;
@@ -4744,26 +4652,6 @@
 
 /* Presentation mode: the conversation alone fills the window, above the app
    bar. A centred column keeps lines readable on wide screens. */
-.presentBtn {
-  margin-left: auto;
-  align-self: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  color: rgba(255, 255, 255, 0.4);
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.presentBtn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.85);
-}
 .panel.presenting {
   inset: 0;
   width: auto;

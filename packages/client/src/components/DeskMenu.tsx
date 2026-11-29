@@ -10,10 +10,12 @@ import { continueSession } from '../lib/sessionContinuation';
 import { MergeSessionPicker } from './MergeSessionPicker';
 
 /** Session burger menu — shared by the desk card (Room) and the detail panel header. */
-export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNewSession, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
+export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
   onDelete: () => void; onClone?: () => void; onClear?: () => void; onArchive?: () => void; onClose?: () => void;
   /** Adds a "New session here" item: quick spawn in the same room (detail panel only). */
   onNewSession?: () => void;
+  /** Conversation-only presentation view; omitted for notes and shells. */
+  onPresent?: () => void;
   /** Adds a "Copy conversation" item (detail panel only). */
   getConversationText?: () => string;
   sessionRef: string; session: Session;
@@ -222,20 +224,23 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
               onClick={(e) => copy(e, 'conv', getConversationText())}
             />
           )}
+          {onPresent && <MenuItem icon={ICONS.present} label="Presentation mode" title="Conversation fills the window; press Esc to leave" onClick={act(onPresent)} />}
           <MenuItem icon={ICONS.star} label={session.starred ? 'Unstar' : 'Star'}
             title="Starred sessions are also listed in the Starred room at the top of the room list"
             onClick={act(() => { void putStar(session.sessionId, !session.starred); })} />
           <MenuItem icon={ICONS.palette} label="Icon & color…" onClick={act(() => setAppearanceOpen(true))} />
-          {roomId && roomSessions && (
-            <MenuItem icon={ICONS.group} label="Group…" hint={session.group}
-              title="File this session under a group in the side room list"
-              onClick={(e) => { e.stopPropagation(); setGroupView('list'); }} />
-          )}
+          {(!session.isArchived || (roomId && roomSessions)) && <MenuDivider />}
           {!session.isArchived && (
             <MenuItem icon={ICONS.room} label="Move to room…" hint={session.roomCwd ? 'moved' : undefined}
               title="Show this session in another room. It keeps running in its own folder."
               onClick={(e) => { e.stopPropagation(); setRoomView(true); }} />
           )}
+          {roomId && roomSessions && (
+            <MenuItem icon={ICONS.group} label="Move to group…" hint={session.group}
+              title="Move this session to a group in this room"
+              onClick={(e) => { e.stopPropagation(); setGroupView('list'); }} />
+          )}
+          {(!session.isArchived || (roomId && roomSessions)) && <MenuDivider />}
           {onNewSession && <MenuItem icon={ICONS.newSession} label="New session here" title="Quick spawn in this room and switch to it" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onNewSession)} />}
           {onClone && <MenuItem icon={ICONS.clone} label="Clone" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onClone)} />}
           {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
@@ -293,6 +298,7 @@ const svg = (d: React.ReactNode) => (
 );
 
 const ICONS = {
+  present: svg(<><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></>),
   star: svg(<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />),
   close: svg(<><circle cx="12" cy="12" r="9" /><path d="M15 9l-6 6M9 9l6 6" /></>),
   archive: svg(<><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" /></>),
@@ -356,7 +362,7 @@ function GroupPicker({ view, current, names, onView, onFile, onRename }: {
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
   return (
     <>
-      <MenuItem icon={ICONS.back} label={current ? `Group: ${current}` : 'Move to group'} color="rgba(255,255,255,0.45)" onClick={stop(() => onView(null))} />
+      <MenuItem icon={ICONS.back} label="Move to group" hint={current} color="rgba(255,255,255,0.45)" onClick={stop(() => onView(null))} />
       <MenuDivider />
       {names.map(g => <MenuItem key={g} icon={ICONS.group} label={g} onClick={stop(() => onFile(g))} />)}
       {view === 'new'

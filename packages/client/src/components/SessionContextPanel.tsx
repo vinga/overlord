@@ -15,7 +15,7 @@ import { useSessionQuestions } from '../lib/questions';
 import { ContextViewSwitch, GlobalContextNotes, RoomContextNotes, SessionContextNotes, useContextView, useNotesFilled, type ContextTab } from './ContextView';
 
 const SESSION_TABS: readonly ContextTab[] = [
-  { view: 'context', label: 'Tickets & PRs' },
+  { view: 'context', label: 'Pins' },
   { view: 'questions', label: 'Q&A', title: 'Your questions in this session, with the answers' },
   { view: 'notes', label: 'Notes', title: "This session's notes" },
   { view: 'room', label: 'Room', title: "This room's notes" },
@@ -209,7 +209,6 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
         })}
         {loneSessionTicketPins.length > 0 && <PinBar pins={loneSessionTicketPins} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard roomCwd={room?.cwd} roomPins={roomPins} />}
         {room && <PinBar pins={roomPins.filter(p => p.kind === 'ticket' && !listedKeys.has(jiraKeyOf(p) ?? ''))} cwd={room.cwd} multiline adoptSessionId={session.sessionId} hideAdder hoverCard />}
-        {!orderedKeys.length && !allPins.some(p => p.kind === 'ticket') && <p className={styles.muted}>No ticket attached</p>}
       </section>
       <section ref={setPrSection} className={styles.card} aria-label="Pull requests">
         <PrHoverCard container={prSection} />
@@ -243,11 +242,10 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
             )}
           </>}
         </>}
-        {!prs.length && !showRoomPr && !allPins.some(p => p.kind === 'pr' && !isCardPin(p)) && <p className={styles.muted}>No PR attached</p>}
       </section>
       <section className={styles.card} aria-label="Plan">
         <h3>Plan</h3>
-        {plan ? <>
+        {plan && <>
           {/* A small card like the ticket ones; the full plan opens in a dialog. */}
           <div className={styles.planWrap}>
           <button type="button" className={styles.planCard} onClick={() => setPlanOpen(true)} title="Open plan">
@@ -280,10 +278,10 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
           </div>
           {error && <button className={styles.retry} onClick={() => setRetry(n => n + 1)}>Retry</button>}
           {planOpen && <PlanDialog title={plan.title} status={plan.status} body={body} onClose={() => setPlanOpen(false)} />}
-        </> : <p className={styles.muted}>No plan attached</p>}
+        </>}
       </section>
-      <section className={styles.card} aria-label="Pins">
-        <h3 className={styles.sectionHead}>Pins<span className={styles.headAdder}><PinAdder overlordId={id} /></span></h3>
+      <section className={styles.card} aria-label="Other pins">
+        <h3 className={styles.sectionHead}>Other<span className={styles.headAdder}><PinAdder overlordId={id} /></span></h3>
         {pinsOfKind('other')}
       </section>
       <section className={styles.card} aria-label="TODO">

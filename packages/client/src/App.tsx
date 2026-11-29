@@ -1012,6 +1012,8 @@ export function App() {
           key={selectedSessionId ?? selectedSession?.sessionId}
           sessionId={selectedSessionId ?? selectedSession?.sessionId ?? ''}
           session={selectedSession ?? undefined}
+          room={selectedSessionRoom ?? undefined}
+          onNavigateRoom={handleNavigateRoom}
           customName={displayNames[selectedSession?.sessionId ?? '']}
           onRename={rename}
           onDelete={(sessionId) => {
@@ -1033,13 +1035,17 @@ export function App() {
         <PtyTerminalPanel
           sessionId={selectedSessionId ?? selectedSession?.sessionId ?? ''}
           session={selectedSession ?? undefined}
+          room={selectedSessionRoom ?? undefined}
+          onNavigateRoom={handleNavigateRoom}
+          onCloseShell={handleCloseSession}
+          onClose={handleClose}
           customName={displayNames[selectedSession?.sessionId ?? '']}
           isExited={terminal.exitedSessions.has(selectedSessionId ?? '')}
           sendInput={terminal.sendInput}
           resizePty={terminal.resizePty}
           registerOutputHandler={terminal.registerOutputHandler}
           onKill={(sessionId) => {
-            terminal.killSession(sessionId);
+            handleDeleteSession(selectedSession?.sessionId ?? sessionId);
             handleClose();
           }}
           onRestart={(sessionId) => terminal.restartShell(sessionId)}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Session } from '../types';
+import type { Room, Session } from '../types';
 import { ColorPicker } from './ColorPicker';
 import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { useMarkdownEditor, MarkdownToolbar, MarkdownEditorContent } from './MarkdownEditor';
@@ -7,6 +7,8 @@ import panelStyles from './PtyTerminalPanel.module.css';
 import styles from './NotePanel.module.css';
 import { ROOM_GRID_ENABLED } from '../config/featureFlags';
 import { useResizableWidth } from '../hooks/useResizableWidth';
+import { DeskMenu } from './DeskMenu';
+import { formatSessionRef } from '../lib/sessionRef';
 
 // Same sizing and storage keys as DetailPanel / PtyTerminalPanel so panel size
 // persists across panel types.
@@ -22,6 +24,8 @@ type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 interface NotePanelProps {
   sessionId: string;
   session?: Session;
+  room?: Room;
+  onNavigateRoom?: (cwd: string, open: boolean) => void;
   customName?: string;
   onRename?: (sessionId: string, name: string) => void;
   onDelete: (sessionId: string) => void;
@@ -54,6 +58,8 @@ function formatEdited(iso: string | undefined): string | null {
 export function NotePanel({
   sessionId,
   session,
+  room,
+  onNavigateRoom,
   customName,
   onRename,
   onDelete,
@@ -73,25 +79,34 @@ export function NotePanel({
   const [editValue, setEditValue] = useState('');
 
   const saveTimer = useRef<number | undefined>(undefined);
+  const saveInFlight = useRef<Promise<boolean> | null>(null);
   const dirtyRef = useRef(false);
   const contentRef = useRef('');
   const dragging = useRef(false);
   const startPos = useRef(0);
   const startSize = useRef(0);
 
-  const flushSave = useCallback((keepalive = false): Promise<void> => {
+  const flushSave = useCallback(async (keepalive = false): Promise<boolean> => {
     window.clearTimeout(saveTimer.current);
-    if (!dirtyRef.current) return Promise.resolve();
+    if (saveInFlight.current && !keepalive && !await saveInFlight.current) return false;
+    if (!dirtyRef.current && !(keepalive && saveInFlight.current)) return saveInFlight.current ?? true;
     dirtyRef.current = false;
     setSaveStatus('saving');
-    return fetch(`/api/notes/${encodeURIComponent(sessionId)}`, {
+    const pending = fetch(`/api/notes/${encodeURIComponent(sessionId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: contentRef.current }),
       keepalive,
     })
-      .then(res => setSaveStatus(res.ok ? 'saved' : 'error'))
-      .catch(() => setSaveStatus('error'));
+      .then(res => {
+        setSaveStatus(res.ok ? 'saved' : 'error');
+        if (!res.ok) dirtyRef.current = true;
+        return res.ok;
+      })
+      .catch(() => { dirtyRef.current = true; setSaveStatus('error'); return false; });
+    saveInFlight.current = pending;
+    void pending.then(() => { if (saveInFlight.current === pending) saveInFlight.current = null; });
+    return pending;
   }, [sessionId]);
 
   const { editor, openLinkEditor, handleKeyDown, linkBar } = useMarkdownEditor({
@@ -177,7 +192,11 @@ export function NotePanel({
   // Save first — archiving drops the live session, and a later PUT would 404.
   const handleArchive = () => {
     if (!onArchive) return;
-    void flushSave().then(() => onArchive(sessionId));
+    void flushSave().then(saved => { if (saved) onArchive(sessionId); });
+  };
+
+  const handleCloseNote = () => {
+    void flushSave().then(saved => { if (saved) onCloseNote?.(sessionId); });
   };
 
   // Any save reopens a closed note server-side (touchNote clears noteClosed).
@@ -243,24 +262,22 @@ export function NotePanel({
               autoFocus
               maxLength={60}
             />
-          ) : (
+          ) : <div className={panelStyles.nameRow}>
+            {room && <button type="button" className={panelStyles.roomCrumb}
+              title={room.cwd} disabled={!onNavigateRoom} onClick={() => onNavigateRoom?.(room.cwd, true)}>{room.name}<span aria-hidden="true"> ›</span></button>}
             <span
               className={`${panelStyles.sessionName} ${onRename ? styles.renamable : ''}`}
-              onDoubleClick={() => { if (onRename) { setEditValue(displayName); setIsEditing(true); } }}
-              title={onRename ? 'Double-click to rename' : undefined}
+              role={onRename ? 'button' : undefined}
+              tabIndex={onRename ? 0 : undefined}
+              onClick={() => { if (onRename) { setEditValue(displayName); setIsEditing(true); } }}
+              onKeyDown={e => { if (onRename && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setEditValue(displayName); setIsEditing(true); } }}
+              title={onRename ? 'Click to rename' : undefined}
             >
               {displayName}
             </span>
-          )}
+          </div>}
         </div>
         <div className={panelStyles.headerRight}>
-          {onCloseNote && !isClosed && (
-            <button className={styles.headerBtn} onClick={() => onCloseNote(sessionId)} title="Close note — keeps it in the room, dimmed" aria-label="Close note">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 2v5.5M4.4 4.2a5 5 0 107.2 0" />
-              </svg>
-            </button>
-          )}
           {isClosed && loaded && (
             <button className={styles.headerBtn} onClick={handleReopen} title="Reopen note" aria-label="Reopen note">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -268,15 +285,17 @@ export function NotePanel({
               </svg>
             </button>
           )}
-          {onArchive && (
-            <button className={styles.headerBtn} onClick={handleArchive} title="Archive note" aria-label="Archive note">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="1.8" y="2.5" width="12.4" height="3.2" rx="0.8" />
-                <path d="M3 5.7v7a1 1 0 001 1h8a1 1 0 001-1v-7M6.5 8.5h3" />
-              </svg>
-            </button>
-          )}
-          <button
+          {session ? <DeskMenu
+            session={session}
+            roomId={room?.id}
+            roomSessions={room?.sessions}
+            sessionRef={formatSessionRef({ name: displayName, sessionId: session.sessionId, overlordId: session.overlordId })}
+            anchorStyle={{ position: 'relative' }}
+            buttonSize={28}
+            onClose={onCloseNote && !isClosed ? handleCloseNote : undefined}
+            onArchive={onArchive ? handleArchive : undefined}
+            onDelete={() => onDelete(sessionId)}
+          /> : <button
             className={styles.deleteBtn}
             onClick={() => onDelete(sessionId)}
             title="Delete note"
@@ -285,7 +304,7 @@ export function NotePanel({
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4" />
             </svg>
-          </button>
+          </button>}
           {onClose && !fillsOffice && (
             <button className={panelStyles.closeButton} onClick={onClose} title="Close panel">×</button>
           )}

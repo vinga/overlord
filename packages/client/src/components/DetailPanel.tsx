@@ -275,50 +275,6 @@ function getContextWindow(model: string | undefined, inputTokens: number | undef
   return 200_000;
 }
 
-function getFirstLineInfo(content: string): { index: number; text: string } {
-  const lines = content.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim()) return { index: i, text: lines[i] };
-  }
-  return { index: 0, text: '' };
-}
-
-/** A notes line without its markdown markers (the Notes tab is rich text). */
-function plainNoteLine(line: string): string {
-  return line
-    .replace(/^[\s#>*\-+]+/, '')
-    .replace(/^\[[ xX]\]\s*/, '')
-    .replace(/(\*\*|__|`|~~)/g, '')
-    .replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1 $2')
-    .trim();
-}
-
-function renderWithLinks(text: string, linkClass: string): React.ReactNode[] {
-  const urlRe = /(https?:\/\/[^\s]+)/g;
-  const parts: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = urlRe.exec(text)) !== null) {
-    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    parts.push(
-      <a
-        key={key++}
-        href={match[0]}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={linkClass}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {match[0]}
-      </a>
-    );
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
-}
-
 function assistantLabel(provider?: Session['provider']): string {
   if (provider === 'codex') return 'codex';
   if (provider === 'opencode') return 'opencode';
@@ -1414,7 +1370,6 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
   return (
     <>
       {segments.map((seg, segIdx) => {
-          // A `say` muted (or cut off by muting) reads as the agent's reply.
         if (seg.type === 'progress') {
           const card = progressCards?.get(seg.toolUseId);
           if (!card || !progressSessionId) return null;
@@ -1459,6 +1414,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
           );
         }
         if (seg.type === 'speech') {
+          // A `say` muted (or cut off by muting) reads as the agent's reply.
           const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
           return (
             <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
@@ -1494,7 +1450,10 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
             // dim text, so mirror that — no toggle, nothing hidden.
             return (
               <div key={segIdx} className={`${styles.thinkingBlock} ${styles.thinkingNarration}`} data-ts={seg.item.timestamp}>
-                <span className={styles.thinkingNarrationText}>{seg.item.content.trim()}</span>
+                <div
+                  className={`${styles.markdownContent} ${styles.thinkingNarrationText}`}
+                  dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trim()) }}
+                />
               </div>
             );
           }
@@ -1512,11 +1471,14 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                 <span>{isExpanded ? 'Hide thinking' : 'Show thinking'}</span>
                 <span className={styles.thinkingChevron}>{isExpanded ? '▴' : '▾'}</span>
               </button>
-              {isExpanded && (
-                <div className={styles.thinkingContent}>
-                  {seg.item.content || <em>Empty</em>}
-                </div>
-              )}
+              {isExpanded && (seg.item.content.trim() ? (
+                <div
+                  className={`${styles.markdownContent} ${styles.thinkingContent}`}
+                  dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trimEnd()) }}
+                />
+              ) : (
+                <div className={styles.thinkingContent}><em>Empty</em></div>
+              ))}
             </div>
           );
         }
@@ -2276,8 +2238,6 @@ export function DetailPanel({
   const [notesContent, setNotesContent] = useState('');
   const notesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notesSessionIdRef = useRef<string | undefined>(undefined);
-  const [notesFirstEditing, setNotesFirstEditing] = useState(false);
-  const [notesFirstDraft, setNotesFirstDraft] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -2321,15 +2281,24 @@ export function DetailPanel({
   // is typing in.
   const hasChoicePrompt = !!selectedSession?.needsPermission
     || (!!selectedSession?.pendingQuestion && !selectedSession.questionStale);
+  // A new session opens with no session record (composer unmounted) or a
+  // disabled composer; re-run once it mounts / enables, and on session switch,
+  // so the user can type straight away.
+  const hasSelectedSession = !!selectedSession;
+  const composerEnabled = connected && !(selectedSession?.ideName
+    && selectedSession.sessionType !== 'bridge' && selectedSession.sessionType !== 'embedded');
   useEffect(() => {
-    if (activeTab !== 'conversation') return;
+    if (activeTab !== 'conversation' || !hasSelectedSession || !composerEnabled) return;
     const id = requestAnimationFrame(() => {
       const ae = document.activeElement as HTMLElement | null;
-      if (ae && ae !== document.body && !ae.closest('.xterm')) return;
+      // Steal from body, buttons, the terminal — never from a field being typed in.
+      const typing = ae && !ae.closest('.xterm')
+        && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+      if (typing) return;
       sendTextareaRef.current?.focus();
     });
     return () => cancelAnimationFrame(id);
-  }, [activeTab, hasChoicePrompt]);
+  }, [activeTab, hasChoicePrompt, effectiveOvrId, hasSelectedSession, composerEnabled]);
   const [showConvMenu, setShowConvMenu] = useState(false);
   const [copiedConv, setCopiedConv] = useState(false);
   const convMenuRef = useRef<HTMLDivElement>(null);
@@ -3216,6 +3185,7 @@ const currentDisplayName =
                         // "New session here" lives in the header toolbar (Fast session), not here.
                         onNewSession={!contextPanel && onFastSession && room ? () => onFastSession(room) : undefined}
                         getConversationText={() => conversationText(mergedFeed)}
+                        onPresent={() => { setActiveTab('conversation'); setPresenting(true); }}
                       />
                     )}
     </>
@@ -3645,73 +3615,14 @@ const currentDisplayName =
                   </div>
                   </div>
 
-                  {/* Notes line is always rendered (empty shows a click-to-edit placeholder)
-                      so the subtitle can be written without opening the Notes tab. */}
-                  {!selectedSession.isWorker && (!selectedSession.isArchived || notesContent.trim() || selectedSession.intent) && ((() => {
-                    const noteFirst = getFirstLineInfo(notesContent).text;
-                    return (
+                  {!selectedSession.isWorker && selectedSession.intent && (
                     <div className={styles.currentTaskCard}>
-                      {(!selectedSession.isArchived || notesContent.trim()) && (
-                        <div className={styles.currentTaskLine}>
-                          <span className={styles.currentTaskLabel}>Notes:</span>
-                          {notesFirstEditing ? (
-                            <input
-                              className={styles.notesFirstLineInput}
-                              value={notesFirstDraft}
-                              autoFocus
-                              onChange={(e) => setNotesFirstDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  (e.currentTarget as HTMLInputElement).blur();
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setNotesFirstEditing(false);
-                                }
-                              }}
-                              onBlur={() => {
-                                const sessionId = selectedSession.sessionId;
-                                const { index } = getFirstLineInfo(notesContent);
-                                const lines = notesContent.split('\n');
-                                while (lines.length <= index) lines.push('');
-                                lines[index] = notesFirstDraft;
-                                const next = lines.join('\n');
-                                setNotesContent(next);
-                                setNotesFirstEditing(false);
-                                if (notesSaveTimerRef.current) clearTimeout(notesSaveTimerRef.current);
-                                fetch(`/api/sessions/${sessionId}/notes`, {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ notes: next }),
-                                }).then(() => updateNoteFirstLine(sessionId, next)).catch(() => {});
-                              }}
-                            />
-                          ) : (
-                            <span
-                              className={`${styles.currentTaskTitle} ${styles.headerSummaryText} ${styles.notesEditable} ${noteFirst ? '' : styles.notesFirstLineEmpty}`}
-                              onClick={(e) => {
-                                const t = e.target as HTMLElement;
-                                if (t.closest('a')) return;
-                                setNotesFirstDraft(noteFirst);
-                                setNotesFirstEditing(true);
-                              }}
-                              title="Click to edit"
-                            >
-                              {noteFirst ? renderWithLinks(plainNoteLine(noteFirst), styles.notesFirstLineLink) : 'Add a note…'}
-                              <span className={styles.notesEditIndicator} aria-hidden="true">✎</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {selectedSession.intent && (
-                        <span className={styles.currentTaskLine}>
-                          <span className={styles.currentTaskLabel}>Intent:</span>
-                          <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText}`}>{selectedSession.intent}</span>
-                        </span>
-                      )}
+                      <span className={styles.currentTaskLine}>
+                        <span className={styles.currentTaskLabel}>Intent:</span>
+                        <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText}`}>{selectedSession.intent}</span>
+                      </span>
                     </div>
-                    );
-                  })())}
+                  )}
 
                   {/* State / assistant / model: in the context column when it is shown
                       (archived sessions keep the row here — it holds Resume). */}
@@ -3799,17 +3710,6 @@ const currentDisplayName =
                       )}
                     </button>
                   )}
-                  <button
-                    className={styles.presentBtn}
-                    onClick={() => { setActiveTab('conversation'); setPresenting(true); }}
-                    title="Presentation mode — conversation fills the window (Esc to leave)"
-                    aria-label="Presentation mode"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" />
-                      <line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" />
-                    </svg>
-                  </button>
                   {/* Conversation menu — archived sessions only; live ones use the header burger */}
                   {selectedSession.isArchived && (
                   <div className={styles.convMenuAnchor} ref={convMenuRef}>
@@ -3822,6 +3722,10 @@ const currentDisplayName =
                     </button>
                     {showConvMenu && (
                       <div className={styles.convMenu}>
+                        <button className={styles.quickMenuItem}
+                          onClick={() => { setShowConvMenu(false); setActiveTab('conversation'); setPresenting(true); }}>
+                          Presentation mode
+                        </button>
                         <button
                           className={styles.quickMenuItem}
                           onClick={() => {
@@ -4396,14 +4300,13 @@ const currentDisplayName =
                   </div>
                 )}
 
-                {/* Tab: Notes — free-form session description. First line also renders
-                    inline in the header and on the worker card. */}
                 {activeTab === 'files' && room && (
                   <div className={styles.filesTab}>
                     <RoomFilesPanel cwd={room.cwd} hasPr={!!room.pullRequest} />
                   </div>
                 )}
 
+                {/* Notes editor for layouts without the context column. */}
                 {activeTab === 'notes' && (
                   <div className={styles.notesTab}>
                     <SessionNotesEditor

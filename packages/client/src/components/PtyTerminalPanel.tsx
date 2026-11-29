@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Session, WorkerState } from '../types';
+import type { Room, Session, WorkerState } from '../types';
 import { XtermTerminal } from './XtermTerminal';
 import { ColorPicker } from './ColorPicker';
 import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
@@ -57,6 +57,10 @@ function formatModel(model: string): string {
 interface PtyTerminalPanelProps {
   sessionId: string;
   session?: Session;
+  room?: Room;
+  onNavigateRoom?: (cwd: string, open: boolean) => void;
+  onCloseShell?: (sessionId: string) => void;
+  onClose?: () => void;
   customName?: string;
   isExited: boolean;
   sendInput: (sessionId: string, data: string) => void;
@@ -77,6 +81,10 @@ interface PtyTerminalPanelProps {
 export function PtyTerminalPanel({
   sessionId,
   session,
+  room,
+  onNavigateRoom,
+  onCloseShell,
+  onClose,
   customName,
   isExited,
   sendInput,
@@ -212,6 +220,7 @@ export function PtyTerminalPanel({
           />
         )}
         <div className={styles.headerLeft}>
+          <span className={styles.label}>Shell{shellDead ? ' · closed' : ''}</span>
           {isEditing ? (
             <div className={styles.nameEditRow}>
               <input
@@ -228,7 +237,9 @@ export function PtyTerminalPanel({
             </div>
           ) : (
             <div className={styles.nameRow}>
-              <span className={styles.sessionName}>{displayName}</span>
+              {room && <button type="button" className={styles.roomCrumb}
+                title={room.cwd} disabled={!onNavigateRoom} onClick={() => onNavigateRoom?.(room.cwd, true)}>{room.name}<span aria-hidden="true"> ›</span></button>}
+              <span className={styles.sessionName} onClick={onRename ? startEdit : undefined} title={onRename ? 'Click to rename' : undefined}>{displayName}</span>
               {onRename && (
                 <button className={styles.iconBtn} onClick={startEdit} title="Rename">✎</button>
               )}
@@ -261,10 +272,13 @@ export function PtyTerminalPanel({
           {session ? (
             <DeskMenu
               session={session}
+              roomId={room?.id}
+              roomSessions={room?.sessions}
               sessionRef={formatSessionRef({ name: displayName, sessionId: session.sessionId, overlordId: session.overlordId })}
               anchorStyle={{ position: 'relative' }}
               buttonSize={28}
               onDelete={() => onKill(sessionId)}
+              onClose={onCloseShell && !shellDead ? () => onCloseShell(session.sessionId) : undefined}
             />
           ) : (
             <button
@@ -278,6 +292,7 @@ export function PtyTerminalPanel({
               ⏻
             </button>
           )}
+          {onClose && !fillsOffice && <button className={styles.closeButton} onClick={onClose} title="Close panel">×</button>}
         </div>
       </div>
 
