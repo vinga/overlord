@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { matchTrailingPhrase } from '../lib/voiceGrammar';
 
 /** Languages the mic can be switched between. The first is the fallback. */
 export const DICTATION_LANGS = [
@@ -20,6 +21,29 @@ export function joinDictation(before: string, spoken: string): string {
   if (!said) return before;
   if (!before.trim()) return said;
   return /\s$/.test(before) ? before + said : `${before} ${said}`;
+}
+
+/** The stop / cancel words, as in the desktop's voice settings (comma-separated
+ *  spellings, e.g. "over"). */
+export interface DictationWords { stop: string; cancel: string }
+
+export type PhraseOutcome =
+  | { kind: 'continue'; text: string }
+  | { kind: 'send'; text: string }
+  | { kind: 'cancel' };
+
+/**
+ * What a finished phrase means. A phrase ends at a pause, so a stop word at
+ * its end is "word + pause" — send, as on the desktop. A cancel word throws
+ * away what this voice note added.
+ */
+export function phraseOutcome(before: string, phrase: string, words: DictationWords | null): PhraseOutcome {
+  if (words && phrase) {
+    if (words.cancel && matchTrailingPhrase(phrase, words.cancel).hit) return { kind: 'cancel' };
+    const stop = words.stop ? matchTrailingPhrase(phrase, words.stop) : { hit: false, stripped: phrase };
+    if (stop.hit) return { kind: 'send', text: joinDictation(before, stop.stripped) };
+  }
+  return { kind: 'continue', text: joinDictation(before, phrase) };
 }
 
 interface ResultList { length: number; [i: number]: { 0: { transcript: string } } }
@@ -88,7 +112,11 @@ function explain(code: string): string | null {
  *
  * Chrome sends the microphone audio to Google while this runs.
  */
-export function useDictation(onText: (text: string) => void) {
+export function useDictation(onText: (text: string) => void, opts: {
+  words?: DictationWords | null;
+  /** The stop word ended a phrase: send this text. */
+  onSend?: (text: string) => void;
+} = {}) {
   const supported = recognitionCtor() !== null;
   const [listening, setListening] = useState(false);
   const [lang, setLangState] = useState<DictationLang>(readLang);
@@ -102,6 +130,10 @@ export function useDictation(onText: (text: string) => void) {
   const phraseRef = useRef('');
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  /** The box before this voice note started — what a cancel word restores. */
+  const startTextRef = useRef('');
 
   const detach = (rec: Recognition | null) => {
     if (!rec) return;
@@ -131,8 +163,23 @@ export function useDictation(onText: (text: string) => void) {
       if (recRef.current !== rec) return;
       recRef.current = null;
       const heard = phraseRef.current !== '';
-      beforeRef.current = joinDictation(beforeRef.current, phraseRef.current);
+      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
       phraseRef.current = '';
+      if (outcome.kind === 'cancel') {
+        onTextRef.current(startTextRef.current);
+        wantRef.current = false;
+        setListening(false);
+        return;
+      }
+      beforeRef.current = outcome.text;
+      if (outcome.kind === 'send') {
+        onTextRef.current(outcome.text);
+        wantRef.current = false;
+        setListening(false);
+        optsRef.current.onSend?.(outcome.text);
+        return;
+      }
+      onTextRef.current(outcome.text);
       if (wantRef.current && heard) { listen(); return; }
       wantRef.current = false;
       setListening(false);
@@ -161,6 +208,7 @@ export function useDictation(onText: (text: string) => void) {
     detach(recRef.current);
     recRef.current = null;
     beforeRef.current = current;
+    startTextRef.current = current;
     setError(null);
     wantRef.current = true;
     setListening(true);

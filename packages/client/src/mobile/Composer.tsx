@@ -1,5 +1,6 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { DICTATION_LANGS, useDictation } from './useDictation';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { DICTATION_LANGS, useDictation, type DictationWords } from './useDictation';
+import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import styles from './mobile.module.css';
 
 const DRAFT_PREFIX = 'overlord:mobileDraft:';
@@ -18,6 +19,30 @@ function writeDraft(key: string, value: string): void {
  * Message box. Enter makes a new line and only the button sends: on a touch
  * keyboard a send-on-Enter fires half-written messages at a running agent.
  */
+/** The voice words from the desktop's settings, fetched once per page. Not in
+ *  the lite snapshot, which carries only what the list needs. */
+let wordsCache: Promise<DictationWords | null> | null = null;
+function loadWords(): Promise<DictationWords | null> {
+  wordsCache ??= fetch('/api/settings')
+    .then(r => (r.ok ? r.json() as Promise<{ voiceInput?: Partial<VoiceInputConfig> }> : null))
+    .then(s => {
+      const cfg = resolveVoiceConfig(s?.voiceInput);
+      return { stop: cfg.stopWord, cancel: cfg.cancelWord };
+    })
+    .catch(() => { wordsCache = null; return null; });
+  return wordsCache;
+}
+
+function useDictationWords(): DictationWords | null {
+  const [words, setWords] = useState<DictationWords | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadWords().then(w => { if (alive) setWords(w); });
+    return () => { alive = false; };
+  }, []);
+  return words;
+}
+
 export function Composer({ draftKey, connected, compacting, onSend }: {
   draftKey: string;
   connected: boolean;
@@ -42,21 +67,28 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
     writeDraft(draftKey, value);
   }, [draftKey]);
 
-  // Voice note: speech lands in the box as text, to be read and sent by hand.
-  const dictation = useDictation(onChange);
-  const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
-
-  const submit = useCallback(() => {
-    const value = text.trim();
+  const sendText = useCallback((raw: string): void => {
+    const value = raw.trim();
     if (!value) return;
-    dictation.stop();
     if (onSend(value)) {
       setText('');
       writeDraft(draftKey, '');
     } else {
       setFailed(true);
     }
-  }, [text, onSend, draftKey, dictation.stop]);
+  }, [onSend, draftKey]);
+
+  // Voice note: speech lands in the box as text. Ending with the stop word
+  // and a pause ("… over") sends it, as with the desktop's voice control;
+  // the cancel word clears what was said.
+  const words = useDictationWords();
+  const dictation = useDictation(onChange, { words, onSend: sendText });
+  const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
+
+  const submit = useCallback(() => {
+    dictation.stop();
+    sendText(text);
+  }, [text, sendText, dictation.stop]);
 
   const canSend = connected && !compacting && text.trim() !== '';
   const hint = !connected ? 'No connection. Your message stays in the box.'
@@ -70,7 +102,9 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
       {hint && <div className={styles.composerHint} role="status">{hint}</div>}
       {dictation.listening && (
         <div className={styles.dictationBar} role="status">
-          <span className={styles.dictationLive}>● Listening</span>
+          <span className={styles.dictationLive}>
+            ● Listening{words?.stop ? <span className={styles.dictationTip}> · say “{words.stop.split(',')[0].trim()}” to send</span> : null}
+          </span>
           {DICTATION_LANGS.map(l => (
             <button
               key={l.code}

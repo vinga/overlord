@@ -914,6 +914,11 @@
   margin-bottom: 0.5rem;
 }
 
+.dictationTip {
+  font-weight: 500;
+  color: var(--m-text-2);
+}
+
 .dictationLive {
   flex: 1;
   font-size: 0.94rem;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initialDictationLang, joinDictation, sessionTranscript } from '../useDictation';
+import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome } from '../useDictation';
 
 describe('joinDictation', () => {
   it('uses the spoken text alone in an empty box', () => {
@@ -48,6 +48,31 @@ describe('sessionTranscript', () => {
 
   it('is empty before anything is heard', () => {
     expect(sessionTranscript(results())).toBe('');
+  });
+});
+
+describe('phraseOutcome', () => {
+  const words = { stop: 'over', cancel: 'cancel' };
+
+  it('sends when a phrase ends with the stop word, without the word', () => {
+    expect(phraseOutcome('', 'fix the build over', words)).toEqual({ kind: 'send', text: 'fix the build' });
+    expect(phraseOutcome('Typed first', 'and push it over', words)).toEqual({ kind: 'send', text: 'Typed first and push it' });
+  });
+
+  it('works in Polish sentences too', () => {
+    expect(phraseOutcome('', 'popraw testy over', words)).toEqual({ kind: 'send', text: 'popraw testy' });
+  });
+
+  it('does not send when the word is inside the phrase', () => {
+    expect(phraseOutcome('', 'go over the plan again', words)).toEqual({ kind: 'continue', text: 'go over the plan again' });
+  });
+
+  it('cancels on the cancel word', () => {
+    expect(phraseOutcome('typed', 'never mind cancel', words)).toEqual({ kind: 'cancel' });
+  });
+
+  it('just appends while the words are not known yet', () => {
+    expect(phraseOutcome('a', 'b over', null)).toEqual({ kind: 'continue', text: 'a b over' });
   });
 });
 
