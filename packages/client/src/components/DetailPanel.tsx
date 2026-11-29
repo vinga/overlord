@@ -842,7 +842,39 @@ type FeedSegment =
   | { type: 'compact'; item: ActivityItem }
   | { type: 'recap'; item: ActivityItem }
   | { type: 'speech'; item: ActivityItem }
+  | { type: 'summary'; item: ActivityItem }
   | { type: 'progress'; toolUseId: string; timestamp?: string };
+
+/** Ask the server to generate a title / summary aside (hidden `claude -p`);
+ *  the result lands in the session via the snapshot. */
+function startSideTask(sessionId: string, kind: 'title' | 'summary'): void {
+  void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/side-task`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+  }).then(async r => {
+    if (!r.ok) console.warn('side task refused', r.status, await r.text().catch(() => ''));
+  }).catch(err => console.warn('side task failed', err));
+}
+
+/** "Generating title…" above the composer; on failure, a retry. */
+function SideTaskLine({ sessionId, task }: { sessionId: string; task: NonNullable<Session['sideTask']> }) {
+  const what = task.kind === 'title' ? 'title' : 'summary';
+  if (task.state === 'running') {
+    return (
+      <div className={styles.sideTaskLine} role="status">
+        <span className={styles.sideTaskDot} aria-hidden />
+        {task.kind === 'title' ? 'Generating title aside…' : 'Summarizing aside…'}
+      </div>
+    );
+  }
+  return (
+    <div className={`${styles.sideTaskLine} ${styles.sideTaskFailed}`} role="status" title={task.error}>
+      {`${what[0].toUpperCase()}${what.slice(1)} failed`}
+      <button type="button" className={styles.sideTaskRetry} onClick={() => startSideTask(sessionId, task.kind)}>Retry</button>
+    </div>
+  );
+}
 
 function buildSegments(feed: ActivityItem[]): FeedSegment[] {
   const segments: FeedSegment[] = [];
@@ -853,6 +885,8 @@ function buildSegments(feed: ActivityItem[]): FeedSegment[] {
       segments.push({ type: 'recap', item });
     } else if (item.kind === 'speech') {
       segments.push({ type: 'speech', item });
+    } else if (item.kind === 'summary') {
+      segments.push({ type: 'summary', item });
     } else if (item.kind === 'tool' && item.toolName === 'AskUserQuestion') {
       // AskUserQuestion is rendered as its own prominent Q&A block, never grouped
       segments.push({ type: 'question', item });
@@ -1424,6 +1458,21 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
                   {t && <span className={styles.speechTime}>{t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
                 <div className={styles.speechText}>{seg.item.content}</div>
+              </div>
+            </div>
+          );
+        }
+        if (seg.type === 'summary') {
+          // Generated aside by the server's hidden worker — not the agent's reply.
+          const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
+          return (
+            <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
+              <div className={`${styles.transcriptBubble} ${styles.summaryBubble}`}>
+                <div className={styles.speechHeader} title="Generated aside from the transcript — the agent was not prompted">
+                  <span aria-hidden>📋</span> Summary — generated aside
+                  {t && <span className={styles.speechTime}>{t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+                </div>
+                <div className={styles.markdownContent} dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trimEnd()) }} />
               </div>
             </div>
           );
@@ -3929,6 +3978,7 @@ const currentDisplayName =
                                 <path d="M 6 3.2 L 6 6 L 8 7.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                               </svg>
                             ) : stateBarBackgroundTask ? (
+                      {selectedSession.sideTask && <SideTaskLine sessionId={selectedSession.sessionId} task={selectedSession.sideTask} />}
                               <svg className={styles.stateBarClock} width="13" height="13" viewBox="0 0 12 12" aria-hidden="true">
                                 <circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="3.5 2.5" />
                               </svg>
@@ -4065,7 +4115,8 @@ const currentDisplayName =
                                     onMouseDown={e => {
                                       e.preventDefault();
                                       setShowQuickMenu(false);
-                                      sendText(p.body);
+                                      if (p.side && selectedSession) startSideTask(selectedSession.sessionId, p.side);
+                                      else sendText(p.body);
                                     }}
                                   >
                                     {p.label}

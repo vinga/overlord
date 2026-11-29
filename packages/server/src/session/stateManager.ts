@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
-import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin } from '../types.js';
+import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
 import { PrCache } from '../git/prCache.js';
@@ -224,6 +224,17 @@ export function shouldAdoptArchived(
 
 /** Muted `say` lines kept per session (in memory). */
 export const MUTED_SPEECH_MAX = 50;
+export const SIDE_SUMMARIES_MAX = 5;
+
+function sideItemsFromRecord(list: { content: string; timestamp: string }[] | undefined): ActivityItem[] | undefined {
+  return list?.length ? list.map(s => ({ kind: 'summary' as const, content: s.content, timestamp: s.timestamp })) : undefined;
+}
+
+function overlayFeed(feed: ActivityItem[] | undefined, ...overlays: (ActivityItem[] | undefined)[]): ActivityItem[] | undefined {
+  let out = feed;
+  for (const o of overlays) if (o?.length) out = mergeByTime(out ?? [], o);
+  return out;
+}
 
 /** `extra` items (oldest first, each with a timestamp) inserted into an
  *  oldest-first feed before the first item that is newer. Feed order is kept
@@ -1267,6 +1278,7 @@ export class StateManager {
     const spawnIcon = this.pendingSpawnIcons.peek(overlordId);
 
     // Pin startedAt to the lineage's first-observed value, not just this sid's.
+    const sideItems = existingSession?.sideItems ?? sideItemsFromRecord(sessionStore.getByOverlordId(overlordId)?.sideSummaries);
     // Auto-resume / /clear creates a fresh sid for the same lineage; matching
     // only by sessionId loses the link and lets raw.startedAt (= recent boot
     // time) win, which reorders rooms by recency on every restart. Sources, in
@@ -1314,11 +1326,12 @@ export class StateManager {
       state,
       lastActivity,
       lastMessage: transcript?.lastMessage,
-      // Muted `say` lines live only on the Session object — carry them across a rebuild.
-      activityFeed: existingSession?.mutedSpeechItems?.length
-        ? mergeByTime(transcript?.activityFeed ?? [], existingSession.mutedSpeechItems)
-        : transcript?.activityFeed,
+      // Muted `say` lines live only on the Session object — carry them across a
+      // rebuild. Side summaries too, seeded from the record after a restart.
+      activityFeed: overlayFeed(transcript?.activityFeed, existingSession?.mutedSpeechItems, sideItems),
       mutedSpeechItems: existingSession?.mutedSpeechItems,
+      sideItems,
+      sideTask: existingSession?.sideTask,
       model: transcript?.model,
       inputTokens: transcript?.inputTokens,
       compactCount: transcript?.compactCount,
@@ -2117,6 +2130,10 @@ export class StateManager {
       session.lastMessage = undefined;
       session.ptyCompactItems = undefined;
       session.mutedSpeechItems = undefined;
+      if (session.sideItems?.length) {
+        session.sideItems = undefined;
+        if (session.overlordId) sessionStore.patch(session.overlordId, { sideSummaries: undefined });
+      }
       session.ptyCompactBaseline = undefined;
       session.ptyCompactBaselineAt = undefined;
       session.ptyCompactBoundarySeen = undefined;
@@ -2242,6 +2259,7 @@ export class StateManager {
         }
       }
       if (session.mutedSpeechItems?.length) mergedFeed = mergeByTime(mergedFeed, session.mutedSpeechItems);
+      if (session.sideItems?.length) mergedFeed = mergeByTime(mergedFeed, session.sideItems);
       session.activityFeed = mergedFeed.length > 0 ? mergedFeed : undefined;
       session.feedTruncated = (result as { feedTruncated?: boolean }).feedTruncated;
       if (session.model !== result.model) {
@@ -2724,6 +2742,45 @@ export class StateManager {
     session.mutedSpeechItems = [...(session.mutedSpeechItems ?? []), item].slice(-MUTED_SPEECH_MAX);
     // Oldest-first feed; the next transcript refresh re-merges by time.
     session.activityFeed = [...(session.activityFeed ?? []), item];
+    this.onChange();
+    return true;
+  }
+
+  /** Checked-out branch of a folder (already watched for its room). */
+  gitBranchFor(cwd: string): string | undefined {
+    return this.gitWatcher.watch(cwd) || undefined;
+  }
+
+  /** Mark a title/summary as running in the hidden worker (or failed / done). */
+  setSideTask(sessionId: string, task: Session['sideTask']): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    session.sideTask = task;
+    this.onChange();
+  }
+
+  /** Rename from a title generated aside — same path as the title sentinel. */
+  applySideTitle(sessionId: string, title: string): boolean {
+    const rec = sessionStore.getBySessionId(sessionId);
+    if (!rec) return false;
+    const nextName = nextNameForTitle(rec.proposedName, title);
+    sessionStore.patch(rec.overlordId, { proposedName: nextName });
+    const live = this.sessions.get(sessionId);
+    if (live) live.proposedName = nextName;
+    this.onChange();
+    log('info', 'Title set aside', { sessionId, sessionName: nextName });
+    return true;
+  }
+
+  /** Show a summary generated aside in the conversation, and persist it. */
+  addSideSummary(sessionId: string, text: string, now = Date.now()): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    const item: ActivityItem = { kind: 'summary', content: text, timestamp: new Date(now).toISOString() };
+    session.sideItems = [...(session.sideItems ?? []), item].slice(-SIDE_SUMMARIES_MAX);
+    session.activityFeed = [...(session.activityFeed ?? []), item];
+    const ovr = session.overlordId;
+    if (ovr) sessionStore.patch(ovr, { sideSummaries: session.sideItems.map(i => ({ content: i.content, timestamp: i.timestamp! })) });
     this.onChange();
     return true;
   }
@@ -3439,6 +3496,8 @@ export class StateManager {
     }
     // Never read by the client (verified: zero references outside types).
     out.transcriptPath = undefined;
+    // Already merged into activityFeed; the client reads only the feed.
+    out.sideItems = undefined;
     return out;
   }
 

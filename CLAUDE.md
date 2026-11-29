@@ -53,6 +53,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Starred sessions:** `OverlordSession.starred` via `PUT /api/sessions/:id/star`; listed in a virtual "Starred" room above the chips (desktop + phone) and still in their own room. See `docs/architecture.md#starred-sessions`.
 
+**Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
+
 ## Bridge Binary
 
 Source: `packages/bridge/` (Go). Binary resolved via `getBridgePath()` in `packages/server/src/pty/pipeInjector.ts` → **`bridge/overlord-bridge`** at project root.

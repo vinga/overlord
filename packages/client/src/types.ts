@@ -6,8 +6,9 @@ type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
 /** How a new terminal session should be spawned */
 type TerminalSpawnMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
 
-/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text. */
-type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech';
+/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text.
+ *  'summary': a conversation summary generated aside by the server. */
+type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech' | 'summary';
 
 interface ActivityItem {
   kind: ActivityItemKind;
@@ -273,6 +274,8 @@ interface Session {
   prRefs?: string[];
   /** The prRefs this session opened itself (`gh pr create`). */
   prRefsAuthored?: string[];
+  /** A title/summary running aside in the server's hidden worker, or the last one failed. */
+  sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   /** Branches this session pushed, as `owner/repo:branch`. */
   branches?: string[];
   skillsUsed?: string[];         // skill/command names invoked in this session, accumulated server-side

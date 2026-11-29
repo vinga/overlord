@@ -458,3 +458,12 @@ A session can be starred; starred sessions are listed in a virtual "Starred" roo
 - **Desktop** (`RoomTabs.tsx`): the virtual tab `STARRED_ROOM_ID` is drawn before the real ones, only when something is starred. Not draggable or hideable; folds like a room. Rows come from `roomsForStarred(rooms, allRooms)` — listed rooms in order, then the rest — so a starred session in a hidden room is reachable. A starred session stays listed after it closes (like a grouped one). Toggle: session menu (`DeskMenu`) or right-click on a row. Needs `showRoomTabSessions` on, like every session row.
 - **Phone:** a "Starred" section at the top of the list (`groupSessions().starred`), and a star button in the conversation header. Live sessions only.
 
+
+## Title & summary aside
+
+The composer menu's "Generate a title" and "Summarize this conversation" do not prompt the session's agent. `POST /api/sessions/:id/side-task {kind}` answers 202 and runs a hidden `claude -p` in the query worker (`ai/sideTasks.ts` → `runClaudeQuery`, priority, no MCP). Its input is a text excerpt of the transcript: user and assistant text only (no tool calls/results, thinking or `isMeta`), the newest ~40k chars plus the first user message, with the session's ticket keys and branch.
+
+- Title → `stateManager.applySideTitle` (same `nextNameForTitle` rename as the `<<overlord:title>>` sentinel).
+- Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (last 5). `/clear` drops them.
+- `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
+- Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.

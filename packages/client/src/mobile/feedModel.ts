@@ -81,7 +81,7 @@ export function buildFeed(items: ActivityItem[]): FeedBlock[] {
       blocks.push({ kind: 'user', key, text: item.content, pending: item.pending, timestamp: item.timestamp });
       return;
     }
-    if ((item.kind === 'message' && item.role === 'assistant') || item.kind === 'speech') {
+    if ((item.kind === 'message' && item.role === 'assistant') || item.kind === 'speech' || item.kind === 'summary') {
       if (!item.content.trim()) return;
       flush();
       blocks.push({ kind: 'assistant', key, text: item.content, timestamp: item.timestamp });

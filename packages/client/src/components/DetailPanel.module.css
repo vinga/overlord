@@ -4746,3 +4746,38 @@
   color: rgba(203, 213, 225, 0.7);
   font-variant-numeric: tabular-nums;
 }
+
+/* A summary generated aside by the server's hidden worker. */
+.summaryBubble {
+  border-left: 3px solid rgba(167, 139, 250, 0.6);
+}
+
+/* "Generating title aside…" / "Summary failed — Retry" above the composer. */
+.sideTaskLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 6px;
+  font: 500 13px/1.5 'Inter', system-ui, sans-serif;
+  color: rgba(203, 213, 225, 0.85);
+}
+.sideTaskDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a78bfa;
+  animation: sideTaskPulse 1.2s ease-in-out infinite;
+}
+@keyframes sideTaskPulse { 50% { opacity: 0.3; } }
+.sideTaskFailed { color: #f2a0a0; }
+.sideTaskRetry {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  background: transparent;
+  color: #e8e8e8;
+  font: inherit;
+  cursor: pointer;
+}
+.sideTaskRetry:hover, .sideTaskRetry:focus-visible { background: rgba(255, 255, 255, 0.08); }

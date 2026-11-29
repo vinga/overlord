@@ -35,8 +35,9 @@ export type WorkerState = 'working' | 'thinking' | 'waiting' | 'closed';
 // Include 'aider' to support Aider provider sessions (MVP: detection/tracking only, no Overlord spawn).
 export type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
 
-/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text. */
-export type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech';
+/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text.
+ *  'summary': a conversation summary generated aside (see ai/sideTasks.ts). */
+export type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech' | 'summary';
 
 export interface ActivityItem {
   kind: ActivityItemKind;
@@ -272,6 +273,11 @@ export interface Session {
   ptyCompactItems?: ActivityItem[];  // compact items sourced from PTY output, merged into activityFeed
   /** Muted `say` calls (kind 'speech'), merged into activityFeed. In memory only. */
   mutedSpeechItems?: ActivityItem[];
+  /** Summaries generated aside (kind 'summary'), merged into activityFeed.
+   *  Seeded from OverlordSession.sideSummaries on rebuild. */
+  sideItems?: ActivityItem[];
+  /** A title/summary running in the hidden query worker, or the last one failed. */
+  sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   ptyCompactBaseline?: number;  // compactCount at the moment PTY detected "Compacting conversation"; keeps isCompacting sticky until a new boundary lands
   ptyCompactBaselineAt?: number;  // Date.now() of baseline snapshot; used for TTL safety release
   ptyCompactBoundarySeen?: boolean;  // transcript's isCompacting seen true while baseline held — release when it goes back to false
@@ -495,6 +501,8 @@ export interface OverlordSession {
    *  Used to dedupe sentinel-driven renames across transcript rereads and restarts:
    *  the apply path is a no-op when the extracted title matches this. */
   titleSentinel?: string;
+  /** Summaries generated aside (newest last, capped). Survive a restart. */
+  sideSummaries?: { content: string; timestamp: string }[];
 
   intent?: string;
   intentTurnCount?: number;

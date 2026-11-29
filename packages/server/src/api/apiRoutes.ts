@@ -29,6 +29,7 @@ import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { registerSessionContinuationRoutes } from './sessionContinuationRoutes.js';
 import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
 import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
+import { runSideTask } from '../ai/sideTasks.js';
 import { readGitStatus } from '../git/gitStatus.js';
 import { globalSettingsStore, sanitizeVoiceOverride } from '../session/globalSettingsStore.js';
 import { getLazyMcpStatus } from '../pty/lazyMcp.js';
@@ -248,6 +249,39 @@ export function registerApiRoutes(
       log('info', 'btw query failed', { extra: message });
       res.status(502).json({ error: message });
     }
+  });
+
+  // "Generate a title" / "Summarize this conversation" without prompting the
+  // session's agent: a hidden `claude -p` reads the transcript and the result
+  // is applied to the session (rename / summary card). Answers 202 at once.
+  app.post('/api/sessions/:sessionId/side-task', express.json(), (req, res) => {
+    const { sessionId } = req.params;
+    const kind = (req.body ?? {}).kind;
+    if (kind !== 'title' && kind !== 'summary') return res.status(400).json({ error: "kind must be 'title' or 'summary'" });
+    const session = stateManager.getSession(sessionId);
+    if (!session) return res.status(404).json({ error: 'session not found' });
+    if (session.sideTask?.state === 'running') return res.status(409).json({ error: `${session.sideTask.kind} already running` });
+    const transcriptPath = resolveTranscriptPath(session);
+    if (!transcriptPath) return res.status(422).json({ error: 'no transcript yet' });
+    stateManager.setSideTask(sessionId, { kind, state: 'running' });
+    res.status(202).json({ ok: true });
+    void runSideTask(kind, transcriptPath, {
+      jiraKeys: session.jiraKeys,
+      branch: stateManager.gitBranchFor(session.cwd),
+      currentName: session.proposedName,
+    }).then((result) => {
+      if (kind === 'title') stateManager.applySideTitle(sessionId, result);
+      else stateManager.addSideSummary(sessionId, result);
+      stateManager.setSideTask(sessionId, undefined);
+    }).catch((err: Error) => {
+      log('info', 'side task failed', { sessionId, extra: `${kind}: ${err.message}` });
+      const failed = { kind, state: 'failed' as const, error: err.message.slice(0, 200) };
+      stateManager.setSideTask(sessionId, failed);
+      // The failure line is a notice, not state: clear it after a minute.
+      setTimeout(() => {
+        if (stateManager.getSession(sessionId)?.sideTask === failed) stateManager.setSideTask(sessionId, undefined);
+      }, 60_000).unref?.();
+    });
   });
 
   app.get('/api/scratchpad', (_req, res) => {
@@ -2238,8 +2272,9 @@ export function registerApiRoutes(
     }
     try {
       const result = readActivityBefore(transcriptPath, timestamp, Number(limit) || 100);
-      // Muted `say` lines live only in memory; add the ones in this page's window.
-      const muted = stateManager.getSession(sessionId)?.mutedSpeechItems;
+      // Muted `say` lines and side summaries are not in the transcript; add the ones in this page's window.
+      const live = stateManager.getSession(sessionId);
+      const muted = [...(live?.mutedSpeechItems ?? []), ...(live?.sideItems ?? [])];
       if (muted?.length) {
         const from = result.hasMore ? result.items.find(i => i.timestamp)?.timestamp : undefined;
         const inWindow = muted.filter(m => m.timestamp && m.timestamp < timestamp && (!from || m.timestamp >= from));
