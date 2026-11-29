@@ -440,10 +440,12 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
               onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
               {session.starred ? '★ Remove star' : '☆ Star this session'}
             </button>
-            {!closed && (
-              <button className={styles.secondaryBtn} role="menuitem" disabled={!busy}
+            {/* Only while the agent works: there is nothing to stop otherwise, and a
+                greyed-out item read as "not implemented". */}
+            {!closed && busy && (
+              <button className={styles.secondaryBtn} role="menuitem"
                 onClick={() => { stop(); setMenuOpen(false); }}>
-                {busy ? '■ Stop the agent' : '■ Stop the agent (not working now)'}
+                ■ Stop the agent
               </button>
             )}
             {onNewSessionHere && (
