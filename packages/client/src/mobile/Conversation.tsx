@@ -80,7 +80,10 @@ const Block = React.memo(function Block({ block, assistantName, live = false }: 
   if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
   const mine = block.kind === 'user';
   return (
-    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant}`} data-msg={mine ? 'user' : 'assistant'}>
+    // `live`: the agent is working and this is the last thing on screen (no
+    // tool row to show it). A dot in the corner, drawn over the padding, so it
+    // comes and goes without moving anything.
+    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant} ${live ? styles.messageLive : ''}`} data-msg={mine ? 'user' : 'assistant'}>
       {/* The yellow bar already says whose message it is; no "You" line. */}
       {mine
         ? block.pending && <div className={styles.messageAuthor}><span className={styles.messagePending}>sending…</span></div>
@@ -388,11 +391,16 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         {(feed !== undefined || olderDone) && blocks.length === 0 && pendingBlocks.length === 0 && (
           <p className={styles.empty}>No messages in this session yet.</p>
         )}
+        {/* While the agent works, the last thing on screen carries the working
+            sign: a steps row turns violet; a message gets a violet dot. */}
         {blocks.map((block, i) => (
           <Block key={block.key} block={block} assistantName={assistantName}
-            live={busy && block.kind === 'steps' && i === blocks.length - 1} />
+            live={busy && pendingBlocks.length === 0 && i === blocks.length - 1} />
         ))}
-        {pendingBlocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
+        {pendingBlocks.map((block, i) => (
+          <Block key={block.key} block={block} assistantName={assistantName}
+            live={busy && i === pendingBlocks.length - 1} />
+        ))}
         {question?.preamble && (
           <article className={`${styles.message} ${styles.messageAssistant}`}>
             <div className={styles.messageAuthor}>{assistantName}</div>

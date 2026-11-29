@@ -483,6 +483,31 @@
   animation: mDotPulse 1.5s ease-in-out infinite;
 }
 
+/* Working, with no tool row to show it: a small violet dot in the corner of
+   the last message. Absolutely placed in the corner padding, so it never
+   changes the layout when it appears or goes. */
+.messageLive {
+  position: relative;
+}
+
+.messageLive::after {
+  content: '';
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #a78bfa;
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.8);
+  animation: mDotPulse 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messageLive::after { animation: none; }
+}
+
 @keyframes mDotPulse {
   0%, 100% { opacity: 0.4; transform: scale(0.8); }
   50% { opacity: 1; transform: scale(1.2); }
