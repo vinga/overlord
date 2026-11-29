@@ -253,9 +253,9 @@ const WHY_REFACTOR = [
 ].join("\n");
 
 export const QUICK_PROMPTS: QuickPrompt[] = [
-  { id: 'remind',         label: 'Summarize this conversation', body: REMIND, side: 'summary' },
+  { id: 'remind',         label: 'Summarize conversation', body: REMIND, side: 'summary' },
   { id: 'cut-fluff',      label: 'Cut the fluff',               body: CUT_FLUFF },
-  { id: 'propose-title',  label: 'Generate a title',            body: PROPOSE_TITLE, side: 'title' },
+  { id: 'propose-title',  label: 'Generate session title', body: PROPOSE_TITLE, side: 'title' },
   { id: 'pr-review',      label: 'Handle PR Review Comments',   body: PR_REVIEW },
   { id: 'change-summary', label: 'Code Change Summary',         body: CHANGE_SUMMARY },
   { id: 'self-improve',   label: 'Self-improve guidance',       body: SELF_IMPROVE },

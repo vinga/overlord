@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SessionNotesEditor } from './SessionNotesEditor';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
 import styles from './ContextView.module.css';
@@ -70,7 +70,10 @@ function readViews(storageKey: string): Record<string, ContextView> {
 
 function loadView(storageKey: string, id: string | undefined, allowed: readonly ContextView[]): ContextView {
   const v = id ? readViews(storageKey)[id] : undefined;
-  return v && VIEWS.includes(v) && allowed.includes(v) ? v : 'context';
+  if (v && VIEWS.includes(v) && allowed.includes(v)) return v;
+  // Room / Global notes used to be top-level tabs; they now live under Notes.
+  if ((v === 'room' || v === 'global') && allowed.includes('notes')) return 'notes';
+  return 'context';
 }
 
 function saveView(storageKey: string, id: string, view: ContextView): void {
@@ -115,6 +118,53 @@ export function ContextViewSwitch({ tabs, view, onChange, filled: hasContent }: 
           onClick={() => onChange(t.view)}
         >{t.label}{hasContent?.[t.view] && <span className={styles.filledDot} aria-label="has notes" />}</button>
       ))}
+    </div>
+  );
+}
+
+export type NotesScope = 'session' | 'room' | 'global';
+const NOTES_SCOPE_KEY = 'overlord.notesScope';
+
+function loadScope(allowed: readonly NotesScope[]): NotesScope {
+  try {
+    const v = localStorage.getItem(NOTES_SCOPE_KEY) as NotesScope | null;
+    if (v && allowed.includes(v)) return v;
+  } catch { /* per-viewer convenience only */ }
+  return allowed[0];
+}
+
+/** The Notes tab: Session / Room / Global notes as sub-tabs. Session is
+ *  omitted in the room column. The chosen scope is remembered per viewer. */
+export function NotesTabs({ sessionId, cwd }: { sessionId?: string; cwd?: string }) {
+  const scopes: NotesScope[] = [...(sessionId ? ['session' as const] : []), ...(cwd ? ['room' as const] : []), 'global'];
+  const scopeKey = scopes.join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const allowed = useMemo(() => scopes, [scopeKey]);
+  const [scope, setScope] = useState<NotesScope>(() => loadScope(allowed));
+  useEffect(() => { setScope(s => (allowed.includes(s) ? s : loadScope(allowed))); }, [allowed]);
+  const filledNow = useNotesFilled({ sessionId, cwd });
+  const has: Record<NotesScope, boolean> = { session: filledNow.notes, room: filledNow.room, global: filledNow.global };
+  const label: Record<NotesScope, string> = { session: 'Session', room: 'Room', global: 'Global' };
+  const title: Record<NotesScope, string> = {
+    session: "This session's notes", room: "This room's notes", global: 'Shared by every room and session',
+  };
+  const pick = (s: NotesScope) => {
+    setScope(s);
+    try { localStorage.setItem(NOTES_SCOPE_KEY, s); } catch { /* ignore */ }
+  };
+  return (
+    <div className={styles.notesTabs}>
+      <div className={styles.scopeSwitch} role="tablist" aria-label="Notes scope">
+        {allowed.map(s => (
+          <button key={s} type="button" role="tab" aria-selected={scope === s} title={title[s]}
+            className={scope === s ? styles.scopeActive : ''} onClick={() => pick(s)}>
+            {label[s]}{has[s] && <span className={styles.filledDot} aria-label="has notes" />}
+          </button>
+        ))}
+      </div>
+      {scope === 'session' && sessionId && <SessionContextNotes sessionId={sessionId} />}
+      {scope === 'room' && cwd && <RoomContextNotes cwd={cwd} />}
+      {scope === 'global' && <GlobalContextNotes />}
     </div>
   );
 }

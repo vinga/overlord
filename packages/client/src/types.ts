@@ -276,6 +276,8 @@ interface Session {
   prRefsAuthored?: string[];
   /** A title/summary running aside in the server's hidden worker, or the last one failed. */
   sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
+  /** The newest summary generated aside (Q&A "Summary" tab). */
+  lastSummary?: { content: string; timestamp: string };
   /** Branches this session pushed, as `owner/repo:branch`. */
   branches?: string[];
   skillsUsed?: string[];         // skill/command names invoked in this session, accumulated server-side

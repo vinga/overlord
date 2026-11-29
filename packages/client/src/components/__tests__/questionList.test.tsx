@@ -25,6 +25,29 @@ const qs: SessionQuestion[] = [
 ];
 
 describe('QuestionList', () => {
+  it('Summary sub-tab shows the last summary and asks for a new one aside', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, text: async () => '' }));
+    vi.stubGlobal('fetch', fetchMock);
+    act(() => root.render(<QuestionList sessionId="s1" questions={qs} starred={new Set()} loaded
+      lastSummary={{ content: '### 🎯 Goal\nShip it', timestamp: '2026-11-29T09:00:00.000Z' }} />));
+    const tab = [...container.querySelectorAll('button[role="radio"]')].find(b => b.textContent === 'Summary')!;
+    expect(tab.querySelector('[aria-label="has a summary"]')).not.toBeNull();
+    act(() => (tab as HTMLButtonElement).click());
+    expect(container.querySelector('li')).toBeNull();
+    expect(container.querySelector('h3')?.textContent).toContain('Goal');
+    expect(container.textContent).toContain('Ship it');
+    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === 'New summary')!;
+    await act(async () => { (btn as HTMLButtonElement).click(); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/sessions/s1/side-task', expect.objectContaining({ body: JSON.stringify({ kind: 'summary' }) }));
+  });
+
+  it('Summary sub-tab without a summary offers Summarize now', () => {
+    act(() => root.render(<QuestionList sessionId="s1" questions={qs} starred={new Set()} loaded sideTask={{ kind: 'summary', state: 'running' }} />));
+    act(() => ([...container.querySelectorAll('button[role="radio"]')].find(b => b.textContent === 'Summary') as HTMLButtonElement).click());
+    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Summarizing…') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+  });
+
   it('lists newest first, shows answers or a waiting label, and counts', () => {
     act(() => root.render(<QuestionList sessionId="s1" questions={qs} starred={new Set()} loaded />));
     const rows = [...container.querySelectorAll('li')].map(li => li.textContent ?? '');

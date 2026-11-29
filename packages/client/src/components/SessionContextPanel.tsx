@@ -13,14 +13,12 @@ import { ReadingDialog } from './ReadingDialog';
 import { JiraHoverCard } from './JiraHoverCard';
 import { QuestionList } from './QuestionList';
 import { useSessionQuestions } from '../lib/questions';
-import { ContextViewSwitch, GlobalContextNotes, RoomContextNotes, SessionContextNotes, useContextView, useNotesFilled, type ContextTab } from './ContextView';
+import { ContextViewSwitch, NotesTabs, useContextView, useNotesFilled, type ContextTab } from './ContextView';
 
 const SESSION_TABS: readonly ContextTab[] = [
   { view: 'context', label: 'Pins' },
   { view: 'questions', label: 'Q&A', title: 'Your questions in this session, with the answers' },
-  { view: 'notes', label: 'Notes', title: "This session's notes" },
-  { view: 'room', label: 'Room', title: "This room's notes" },
-  { view: 'global', label: 'Global', title: 'Global notes — shared by every room and session' },
+  { view: 'notes', label: 'Notes', title: 'Session, room and global notes' },
 ];
 const SESSION_VIEWS = SESSION_TABS.map(t => t.view);
 
@@ -183,11 +181,9 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
 
   return (
     <aside className={styles.panel} aria-label="Session context">
-      <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={notesFilled} />
-      {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} />}
-      {view === 'notes' && <SessionContextNotes sessionId={session.sessionId} />}
-      {view === 'room' && (room ? <RoomContextNotes cwd={room.cwd} /> : <p className={styles.muted}>No room</p>)}
-      {view === 'global' && <GlobalContextNotes />}
+      <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={{ notes: notesFilled.notes || notesFilled.room || notesFilled.global, questions: !!session.lastSummary }} />
+      {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} lastSummary={session.lastSummary} sideTask={session.sideTask} />}
+      {view === 'notes' && <NotesTabs sessionId={session.sessionId} cwd={room?.cwd} />}
       {view === 'context' && <>
       <section ref={setTicketSection} className={styles.card} aria-label="Ticket">
         <JiraHoverCard container={ticketSection} baseUrl={jiraBaseUrl} />

@@ -3496,7 +3496,10 @@ export class StateManager {
     }
     // Never read by the client (verified: zero references outside types).
     out.transcriptPath = undefined;
-    // Already merged into activityFeed; the client reads only the feed.
+    // Already merged into activityFeed; the Q&A "Summary" tab needs only the
+    // newest, which the trimmed feed may no longer hold.
+    const lastSide = session.sideItems?.at(-1);
+    out.lastSummary = lastSide ? { content: lastSide.content, timestamp: lastSide.timestamp! } : undefined;
     out.sideItems = undefined;
     return out;
   }

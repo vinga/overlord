@@ -12,7 +12,7 @@ import { GitSyncStatus } from './GitSyncStatus';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
 import { PrHoverCard } from './PrHoverCard';
 import { RoomFilesPanel } from './RoomFilesPanel';
-import { ContextViewSwitch, GlobalContextNotes, RoomContextNotes, useContextView, useNotesFilled, type ContextTab } from './ContextView';
+import { ContextViewSwitch, NotesTabs, useContextView, useNotesFilled, type ContextTab } from './ContextView';
 import { OPEN_ROOM_TAB_EVENT, takeRoomTab, type RoomPanelTab } from '../lib/roomPanelTab';
 import { ROOM_GRID_ENABLED } from '../config/featureFlags';
 
@@ -37,8 +37,7 @@ const TABS: { id: Tab; label: string }[] = [
 
 const ROOM_TABS: readonly ContextTab[] = [
   { view: 'context', label: 'Room' },
-  { view: 'room', label: 'Room Notes', title: "This room's notes" },
-  { view: 'global', label: 'Global', title: 'Global notes — shared by every room and session' },
+  { view: 'notes', label: 'Notes', title: 'Room and global notes' },
 ];
 const ROOM_VIEWS = ROOM_TABS.map(t => t.view);
 
@@ -204,9 +203,8 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
       {fillsOffice && (
         // Room context: branch and PR, then the room's pins.
         <aside className={styles.contextColumn} aria-label="Room context">
-          <ContextViewSwitch tabs={ROOM_TABS} view={contextView} onChange={setContextView} filled={notesFilled} />
-          {contextView === 'room' && <RoomContextNotes cwd={room.cwd} />}
-          {contextView === 'global' && <GlobalContextNotes />}
+          <ContextViewSwitch tabs={ROOM_TABS} view={contextView} onChange={setContextView} filled={{ notes: notesFilled.room || notesFilled.global }} />
+          {contextView === 'notes' && <NotesTabs cwd={room.cwd} />}
           {contextView === 'context' && <div className={styles.contextCards}>
           <div className={styles.contextField}>
             <span className={styles.contextFieldLabel}>Sessions</span>

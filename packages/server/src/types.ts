@@ -276,6 +276,8 @@ export interface Session {
   /** Summaries generated aside (kind 'summary'), merged into activityFeed.
    *  Seeded from OverlordSession.sideSummaries on rebuild. */
   sideItems?: ActivityItem[];
+  /** Snapshot only: the newest of `sideItems` (Q&A "Summary" tab). */
+  lastSummary?: { content: string; timestamp: string };
   /** A title/summary running in the hidden query worker, or the last one failed. */
   sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   ptyCompactBaseline?: number;  // compactCount at the moment PTY detected "Compacting conversation"; keeps isCompacting sticky until a new boundary lands

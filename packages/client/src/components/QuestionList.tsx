@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { fetchAnswer, jumpToMessage, setQuestionStar, shortAge, type SessionQuestion } from '../lib/questions';
 import { renderMarkdown } from '../lib/renderMarkdown';
+import { startSideTask } from '../lib/sideTask';
+import type { Session } from '../types';
 import styles from './QuestionList.module.css';
 
-type Filter = 'all' | 'starred';
+type Filter = 'all' | 'starred' | 'summary';
 
 /** Q&A tab of the session context column: the user's questions (and starred
  *  messages), newest first, each with the end of the agent's answer. A click
  *  on the question scrolls the conversation to the question, a click on the
  *  answer to the answer; the chevron expands the full answer in place. */
-export function QuestionList({ sessionId, questions, starred, loaded }: {
+export function QuestionList({ sessionId, questions, starred, loaded, lastSummary, sideTask }: {
   sessionId: string;
   questions: SessionQuestion[];
   starred: ReadonlySet<string>;
   loaded: boolean;
+  /** Newest summary generated aside — the "Summary" sub-tab. */
+  lastSummary?: Session['lastSummary'];
+  sideTask?: Session['sideTask'];
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -31,7 +36,7 @@ export function QuestionList({ sessionId, questions, starred, loaded }: {
   return (
     <div className={styles.wrap}>
       <div className={styles.filters} role="radiogroup" aria-label="Filter questions">
-        {(['all', 'starred'] as const).map(f => (
+        {(['all', 'starred', 'summary'] as const).map(f => (
           <button
             key={f}
             type="button"
@@ -40,10 +45,13 @@ export function QuestionList({ sessionId, questions, starred, loaded }: {
             className={filter === f ? styles.filterActive : ''}
             onClick={() => setFilter(f)}
           >
-            {f === 'all' ? `All ${questions.length}` : `Starred ${questions.filter(q => starred.has(q.id)).length}`}
+            {f === 'all' ? `All ${questions.length}` : f === 'starred' ? `Starred ${questions.filter(q => starred.has(q.id)).length}` : 'Summary'}
+            {f === 'summary' && lastSummary && <span className={styles.filledDot} aria-label="has a summary" />}
           </button>
         ))}
       </div>
+      {filter === 'summary' && <SummaryView sessionId={sessionId} summary={lastSummary} sideTask={sideTask} />}
+      {filter !== 'summary' && <>
       {!loaded && <p className={styles.muted}>Loading…</p>}
       {loaded && rows.length === 0 && (
         <p className={styles.muted}>
@@ -103,6 +111,28 @@ export function QuestionList({ sessionId, questions, starred, loaded }: {
           );
         })}
       </ul>
+      </>}
+    </div>
+  );
+}
+
+/** The newest summary generated aside, with a button for a fresh one. */
+function SummaryView({ sessionId, summary, sideTask }: { sessionId: string; summary?: Session['lastSummary']; sideTask?: Session['sideTask'] }) {
+  const running = sideTask?.kind === 'summary' && sideTask.state === 'running';
+  const failed = sideTask?.kind === 'summary' && sideTask.state === 'failed';
+  const html = useMemo(() => (summary ? renderMarkdown(summary.content) : ''), [summary]);
+  return (
+    <div className={styles.summary}>
+      <div className={styles.summaryHead}>
+        <span className={styles.age}>{summary ? new Date(summary.timestamp).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</span>
+        <button type="button" className={styles.summaryBtn} disabled={running} onClick={() => startSideTask(sessionId, 'summary')} title="Runs aside — the session keeps working">
+          {running ? 'Summarizing…' : summary ? 'New summary' : 'Summarize now'}
+        </button>
+      </div>
+      {failed && <p className={styles.muted}>Summary failed{sideTask?.error ? `: ${sideTask.error}` : ''}</p>}
+      {summary
+        ? <div className={styles.summaryBody} dangerouslySetInnerHTML={{ __html: html }} />
+        : !running && <p className={styles.muted}>No summary yet.</p>}
     </div>
   );
 }

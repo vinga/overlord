@@ -81,3 +81,30 @@
 .row:hover .star, .star:focus-visible, .star[aria-pressed='true'] { opacity: 1; }
 .star:hover { color: rgba(255,255,255,.75); }
 .star[aria-pressed='true'] { color: #d4af37; }
+
+/* "Summary" sub-tab: newest summary generated aside. */
+.summary { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.summaryHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.summaryHead .age { font-size: 12px; }
+.summaryBtn {
+  min-height: 30px; padding: 3px 12px; border: 1px solid rgba(167,139,250,.45); border-radius: 4px;
+  background: rgba(167,139,250,.1); color: #e8e8ee; font: inherit; font-size: 13px; cursor: pointer;
+}
+.summaryBtn:hover:not(:disabled), .summaryBtn:focus-visible { background: rgba(167,139,250,.2); border-color: rgba(167,139,250,.7); }
+.summaryBtn:disabled { opacity: .6; cursor: default; }
+.summaryBody {
+  padding: 8px 10px; border-radius: 4px; border-left: 3px solid rgba(167,139,250,.6); background: rgba(255,255,255,.025);
+  color: rgba(255,255,255,.88); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.summaryBody > :first-child { margin-top: 0; }
+.summaryBody > :last-child { margin-bottom: 0; }
+.summaryBody p, .summaryBody ul, .summaryBody ol { margin: 0 0 8px; }
+.summaryBody ul, .summaryBody ol { padding-left: 18px; }
+.summaryBody h1, .summaryBody h2, .summaryBody h3, .summaryBody h4 { margin: 10px 0 4px; font-size: 14px; font-weight: 600; color: #fff; }
+.summaryBody code { font-size: 12.5px; background: rgba(255,255,255,.07); padding: 0 3px; border-radius: 3px; }
+.summaryBody a { color: #d4af37; }
+/* Same dot as a filled notes tab: the Summary sub-tab holds a summary. */
+.filledDot {
+  display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: 2px;
+  border-radius: 50%; background: #d4af37;
+}

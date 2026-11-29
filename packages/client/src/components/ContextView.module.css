@@ -23,3 +23,14 @@
   display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: 2px;
   border-radius: 50%; background: #d4af37;
 }
+
+/* Notes tab: Session / Room / Global sub-tabs above the editor. */
+.notesTabs { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.scopeSwitch { display: flex; gap: 4px; flex-shrink: 0; }
+.scopeSwitch button {
+  min-height: 28px; padding: 4px 12px; cursor: pointer;
+  font: 500 12.5px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.6);
+  background: transparent; border: 1px solid rgba(255,255,255,.1); border-radius: 999px;
+}
+.scopeSwitch button:hover { color: rgba(255,255,255,.88); }
+.scopeSwitch button.scopeActive { color: #fff; background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); }

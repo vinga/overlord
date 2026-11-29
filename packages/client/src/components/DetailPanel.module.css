@@ -3016,34 +3016,6 @@
   color: #d1d5db;
 }
 
-/* Recent sends — same popover language as .quickMenu, wider for message text. */
-.historyMenu {
-  min-width: 320px;
-  max-width: 420px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.historyItem {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.historyItemText {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.historyItemTime {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: #6b7280;
-  font-variant-numeric: tabular-nums;
-}
 
 .convMenuAnchor {
   position: relative;
@@ -4781,3 +4753,18 @@
   cursor: pointer;
 }
 .sideTaskRetry:hover, .sideTaskRetry:focus-visible { background: rgba(255, 255, 255, 0.08); }
+
+/* Quick menu: "runs aside" hint and the collapsible "Other" group. */
+.quickMenuHint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(167, 139, 250, 0.85);
+}
+.quickMenuGroup { display: flex; align-items: center; justify-content: space-between; }
+.quickMenuChevron { color: rgba(255, 255, 255, 0.55); }
+.quickMenuSub {
+  margin-left: 8px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
