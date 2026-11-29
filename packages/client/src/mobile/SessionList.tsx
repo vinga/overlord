@@ -44,21 +44,35 @@ const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: 
   );
 });
 
+const INACTIVE_RETRIES = 2;
+const INACTIVE_RETRY_MS = 1500;
+
 /** The room's closed sessions. Folded by default; the list is fetched when it
  *  opens and again when the count changes while it is open. */
 function InactiveGroup({ room, onOpenId }: { room: MobileRoomGroup; onOpenId: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<Session[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setFailed(false);
-    fetchInactive(room.id)
-      .then(list => { if (alive) setRows(list); })
-      .catch(() => { if (alive) setFailed(true); });
-    return () => { alive = false; };
-  }, [open, room.id, room.inactiveCount]);
+    // A server restart or a dropped phone connection fails a single request;
+    // retry quietly before showing the error.
+    const load = (left: number) => {
+      fetchInactive(room.id)
+        .then(list => { if (alive) setRows(list); })
+        .catch(() => {
+          if (!alive) return;
+          if (left > 0) timer = setTimeout(() => load(left - 1), INACTIVE_RETRY_MS);
+          else setFailed(true);
+        });
+    };
+    load(INACTIVE_RETRIES);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [open, room.id, room.inactiveCount, attempt]);
 
   return (
     <div className={styles.inactive}>
@@ -69,7 +83,14 @@ function InactiveGroup({ room, onOpenId }: { room: MobileRoomGroup; onOpenId: (i
       </button>
       {open && (
         rows === null
-          ? <p className={styles.groupNote}>{failed ? 'Could not load. Close and open to retry.' : 'Loading…'}</p>
+          ? (failed
+            ? (
+              <div className={styles.groupNote}>
+                Could not load the closed sessions.{' '}
+                <button className={styles.inlineRetry} onClick={() => setAttempt(a => a + 1)}>Try again</button>
+              </div>
+            )
+            : <p className={styles.groupNote}>Loading…</p>)
           : rows.map(s => (
             <button key={s.overlordId ?? s.sessionId} className={`${styles.row} ${styles.rowClosed}`}
               onClick={() => onOpenId(s.overlordId ?? s.sessionId)}>

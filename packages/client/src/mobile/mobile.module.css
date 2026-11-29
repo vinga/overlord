@@ -980,6 +980,14 @@
   flex: 1;
 }
 
+.inlineRetry {
+  min-height: var(--m-tap);
+  padding: 0 0.6rem;
+  font-weight: 600;
+  color: var(--m-accent) !important;
+  text-decoration: underline;
+}
+
 .notesSheet {
   position: fixed;
   inset: 0;
