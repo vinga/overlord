@@ -9,6 +9,7 @@ import type { MobileSessionRow } from './groupSessions';
 import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
 import { StatusBadge } from './StatusBadge';
 import { Composer } from './Composer';
+import { NotesSheet } from './NotesSheet';
 import styles from './mobile.module.css';
 import questionStyles from './question.module.css';
 
@@ -130,7 +131,7 @@ function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
   );
 }
 
-export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere }: {
+export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere, onUpdateSettings, updateSeconds, autoUpdates }: {
   row: MobileSessionRow | null;
   loading: boolean;
   connected: boolean;
@@ -138,6 +139,9 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   onBack: () => void;
   /** Start a session in the same room (and open it). */
   onNewSessionHere?: () => void;
+  onUpdateSettings?: () => void;
+  updateSeconds?: number;
+  autoUpdates?: boolean;
 }) {
   const session = row?.session;
   const routeId = row?.id ?? '';
@@ -155,6 +159,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   const [pending, setPending] = useState<PendingSend[]>([]);
   const [atBottom, setAtBottom] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   /** Distance from the bottom to restore once older items have loaded. */
@@ -445,6 +450,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         <div className={styles.sheetBackdrop} onClick={() => setMenuOpen(false)}>
           <div className={styles.sheet} role="menu" aria-label="More actions" onClick={e => e.stopPropagation()}>
             <button className={styles.secondaryBtn} role="menuitem"
+              onClick={() => { setMenuOpen(false); setNotesOpen(true); }}>
+              ✎ Notes
+            </button>
+            <button className={styles.secondaryBtn} role="menuitem"
               onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
               {session.starred ? '★ Remove star' : '☆ Star this session'}
             </button>
@@ -472,10 +481,19 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
               onClick={() => { setMenuOpen(false); void archiveSession(); }}>
               Archive session
             </button>
+            {onUpdateSettings && <button className={styles.secondaryBtn} role="menuitem"
+              onClick={() => { setMenuOpen(false); onUpdateSettings(); }}>
+              Update frequency · {autoUpdates ? 'Auto' : `${updateSeconds}s`}
+            </button>}
             <a className={styles.sheetLink} role="menuitem" href="/?desktop=1">Open the full desktop view</a>
             <button className={styles.secondaryBtn} onClick={() => setMenuOpen(false)}>Close</button>
           </div>
         </div>
+      )}
+
+      {notesOpen && (
+        <NotesSheet sessionId={session.sessionId} cwd={session.roomCwd ?? session.cwd}
+          roomName={row.roomName} onClose={() => setNotesOpen(false)} />
       )}
 
       {closed ? (

@@ -979,6 +979,72 @@
   flex: 1;
 }
 
+.notesSheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: max(0.8rem, env(safe-area-inset-top)) var(--m-pad) max(0.8rem, env(safe-area-inset-bottom));
+  background: var(--m-bg);
+}
+
+.notesHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.notesTitle {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  color: var(--m-text);
+}
+
+.notesStatus {
+  flex: 1;
+  font-size: 0.89rem;
+  color: var(--m-text-2);
+}
+
+.notesDone {
+  flex: 0 0 auto;
+  width: auto !important;
+  padding: 0 1.4rem !important;
+}
+
+.notesFailed {
+  color: var(--m-danger);
+}
+
+.notesScopes {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.notesText {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0.8rem;
+  resize: none;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--m-text);
+  background: var(--m-surface);
+  border: 2px solid var(--m-border);
+  border-radius: 0.6rem;
+  outline: none;
+}
+
+.notesText:focus {
+  border-color: var(--m-accent);
+}
+
 .voiceDebug {
   margin-bottom: 0.4rem;
   padding: 0.35rem 0.5rem;
@@ -1026,3 +1092,29 @@
   border-color: var(--m-accent) !important;
 }
 
+
+.updateLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.updateButton {
+  flex: none;
+  min-height: var(--m-tap);
+  padding: 0 8px;
+  font-size: 14px;
+  color: var(--m-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.autoUpdateLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--m-tap);
+  font-size: 14px;
+}
+
+.autoUpdateLabel input { width: 20px; height: 20px; accent-color: var(--m-accent); }
