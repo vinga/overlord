@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DICTATION_LANGS, useDictation, type DictationWords } from './useDictation';
 import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
+import { addQuestionMarks, readAutoQuestion, writeAutoQuestion } from './punctuation';
 import styles from './mobile.module.css';
 
 const DRAFT_PREFIX = 'overlord:mobileDraft:';
@@ -97,12 +98,19 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   // and a pause ("… over") sends it, as with the desktop's voice control;
   // the cancel word clears what was said.
   const words = useDictationWords();
-  const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), onSend: sendText });
+  const [autoQuestion, setAutoQuestion] = useState(readAutoQuestion);
+  const toggleAutoQuestion = () => setAutoQuestion(on => { writeAutoQuestion(!on); return !on; });
+  const dictation = useDictation(onChange, {
+    words: wordsFor(words, dictationLang()),
+    onSend: sendText,
+    shape: autoQuestion ? addQuestionMarks : undefined,
+  });
   const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
 
   const submit = useCallback(() => {
-    dictation.stop();
-    sendText(text);
+    // Sending mid-sentence: the phrase being heard is finished first.
+    const finished = dictation.stop();
+    sendText(finished ?? text);
   }, [text, sendText, dictation.stop]);
 
   const canSend = connected && !compacting && text.trim() !== '';
@@ -118,7 +126,7 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
       {dictation.listening && (
         <div className={styles.dictationBar} role="status">
           <span className={styles.dictationLive}>
-            ● Listening{words?.stop ? <span className={styles.dictationTip}> · say “{words.stop.split(',')[0].trim()}” to send</span> : null}
+            ● Listening{words?.stop ? <span className={styles.dictationTip}> · end with {words.stop.split(',').slice(0, 2).map(w => `“${w.trim()}”`).join(' / ')}</span> : null}
           </span>
           {DICTATION_LANGS.map(l => (
             <button
@@ -130,6 +138,15 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
               {l.label}
             </button>
           ))}
+          <button
+            className={`${styles.langBtn} ${autoQuestion ? styles.langBtnOn : ''}`}
+            aria-pressed={autoQuestion}
+            aria-label={autoQuestion ? 'Question marks: on' : 'Question marks: off'}
+            title="Add ? to sentences that start with a question word"
+            onClick={toggleAutoQuestion}
+          >
+            ?
+          </button>
         </div>
       )}
       <div className={styles.composerRow}>
