@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toLiteSnapshot, clampFeedLimit, liteInactive } from '../session/liteSnapshot.js';
+import { toLiteSnapshot, clampFeedLimit, liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import type { ActivityItem, OfficeSnapshot, Session } from '../types.js';
 
 function session(over: Partial<Session> = {}): Session {
@@ -219,5 +219,20 @@ describe('liteInactive', () => {
     expect(rows.map(r => r.proposedName)).toEqual(['Recent', 'Old']);
     expect(rows[0]).toMatchObject({ sessionId: 'b', overlordId: 'ovr-b', state: 'closed' });
     expect(rows[0]).not.toHaveProperty('activityFeed');
+  });
+});
+
+describe('liteSessionDetails', () => {
+  it('carries what the phone shows, with session and room pins, and no feed', () => {
+    const pin = { id: 'p1', url: '', title: 'fix it', kind: 'todo', text: 'fix it', createdAt: 1 } as const;
+    const s = session({ provider: 'claude', permissionMode: 'plan', pins: [pin], activityFeed: [message('user', 'hi')] });
+    const room = { ...snapshot([s]).rooms[0], pins: [{ ...pin, id: 'p2', kind: 'link' as const, url: 'https://x' }] };
+    const d = liteSessionDetails(room, s);
+    expect(d).toMatchObject({
+      model: 'claude', permissionMode: 'plan', inputTokens: 123456, subagents: 1, gitBranch: 'main', roomName: 'room',
+    });
+    expect((d.pins as unknown[]).length).toBe(1);
+    expect((d.roomPins as unknown[]).length).toBe(1);
+    expect(d).not.toHaveProperty('activityFeed');
   });
 });

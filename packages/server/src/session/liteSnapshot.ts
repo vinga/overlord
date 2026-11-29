@@ -164,6 +164,38 @@ function liteRoom(room: Room, feedLimit: number, focusOvrId?: string): Record<st
   return out;
 }
 
+/** The phone's Details sheet: what a person may need about one session,
+ *  fetched when the sheet opens, never streamed. Pins (TODOs among them) of
+ *  the session and of its room, and the room's branch and PR. */
+export function liteSessionDetails(room: Room, session: Session): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    sessionId: session.sessionId,
+    state: session.state,
+    sessionType: session.sessionType,
+    startedAt: session.startedAt,
+    lastActivity: session.lastActivity,
+    cwd: session.cwd,
+    roomName: room.name,
+    pins: session.pins ?? [],
+    roomPins: room.pins ?? [],
+  };
+  if (session.overlordId) out.overlordId = session.overlordId;
+  if (session.provider) out.provider = session.provider;
+  if (session.claudeAuthMode) out.claudeAuthMode = session.claudeAuthMode;
+  if (session.model) out.model = session.model;
+  if (session.permissionMode) out.permissionMode = session.permissionMode;
+  if (session.inputTokens != null) out.inputTokens = session.inputTokens;
+  if (session.compactCount) out.compactCount = session.compactCount;
+  if (session.ptyAlive != null) out.ptyAlive = session.ptyAlive;
+  if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
+  if (session.prRefs?.length) out.prRefs = session.prRefs;
+  if (session.subagents?.length) out.subagents = session.subagents.length;
+  if (session.backgroundTasks?.length) out.background = backgroundLabel(session);
+  if (room.gitBranch) out.gitBranch = room.gitBranch;
+  if (room.pullRequest) out.pullRequest = room.pullRequest;
+  return out;
+}
+
 const INACTIVE_LIST_MAX = 100;
 
 /** The rows of a room's "Inactive" group, fetched on demand. */

@@ -10,6 +10,7 @@ import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
 import { StatusBadge } from './StatusBadge';
 import { Composer } from './Composer';
 import { NotesSheet, useNotesFilled } from './NotesSheet';
+import { DetailsSheet } from './DetailsSheet';
 import styles from './mobile.module.css';
 import questionStyles from './question.module.css';
 
@@ -160,6 +161,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   const [atBottom, setAtBottom] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [notesFilled, markNotes] = useNotesFilled(row?.session.sessionId, row?.roomCwd);
   const anyNotes = notesFilled.session || notesFilled.room || notesFilled.global;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -385,8 +387,6 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         </div>
         <button className={styles.menuBtn} aria-label="More actions" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
           <span aria-hidden="true">⋯</span>
-          {/* Session or room notes only: global notes are nearly always there. */}
-          {(notesFilled.session || notesFilled.room) && <span className={`${styles.notesDot} ${styles.menuDot}`} aria-label="has notes" />}
         </button>
       </header>
 
@@ -458,6 +458,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
               ✎ Notes{anyNotes && <span className={styles.notesDot} aria-label="has notes" />}
             </button>
             <button className={styles.secondaryBtn} role="menuitem"
+              onClick={() => { setMenuOpen(false); setDetailsOpen(true); }}>
+              ⓘ Details
+            </button>
+            <button className={styles.secondaryBtn} role="menuitem"
               onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
               {session.starred ? '★ Remove star' : '☆ Star this session'}
             </button>
@@ -493,6 +497,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
             <button className={styles.secondaryBtn} onClick={() => setMenuOpen(false)}>Close</button>
           </div>
         </div>
+      )}
+
+      {detailsOpen && (
+        <DetailsSheet id={session.overlordId ?? session.sessionId} onClose={() => setDetailsOpen(false)} />
       )}
 
       {notesOpen && (

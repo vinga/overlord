@@ -41,7 +41,7 @@ import { ArchivePrState } from '../archive/archivePrState.js';
 import { computeArchiveStats } from '../archive/archiveStats.js';
 import { getBrainContext, invalidateBrainCache, pruneMemoryIndex } from '../brain/brainContext.js';
 import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
-import { liteInactive } from '../session/liteSnapshot.js';
+import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
 import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, type TodoOwner } from '../session/pins.js';
 import type { Pin } from '../types.js';
@@ -1769,6 +1769,17 @@ export function registerApiRoutes(
     const room = stateManager.getSnapshot().rooms.find(r => r.id === roomId);
     if (!room) { res.status(404).json({ error: 'room not found' }); return; }
     res.json({ sessions: liteInactive(room) });
+  });
+
+  // The phone's Details sheet: GET /api/lite/details?id=<overlordId | sessionId>
+  app.get('/api/lite/details', (req, res) => {
+    const id = req.query.id;
+    if (typeof id !== 'string' || !id) { res.status(400).json({ error: 'id query param required' }); return; }
+    for (const room of stateManager.getSnapshot().rooms) {
+      const session = room.sessions.find(s => s.overlordId === id || s.sessionId === id);
+      if (session) { res.json(liteSessionDetails(room, session)); return; }
+    }
+    res.status(404).json({ error: 'session not found' });
   });
 
   // Star: PUT /api/sessions/:sessionId/star — { starred: boolean }
