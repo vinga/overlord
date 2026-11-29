@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../session/sessionStore.js', () => ({
   sessionStore: { resolveOverlordId: (sid: string) => sid, getBySessionId: () => undefined },
@@ -12,7 +12,7 @@ vi.mock('../session/codexSession.js', async (orig) => ({
   scheduleCodexTranscriptCapture: (...args: unknown[]) => capture(...args),
 }));
 
-import { autoResumePtySessions } from '../session/autoResumeBootstrap.js';
+import { autoResumePtySessions, setResumeProgressForTest, RESUME_CAP_MS, RESUME_LINK_GRACE_MS } from '../session/autoResumeBootstrap.js';
 import type { AutoResumeDeps } from '../session/autoResumeBootstrap.js';
 
 const CODEX_SID = 'codex-1790769391217-k6za5l';
@@ -57,5 +57,42 @@ describe('auto-resume of a Codex session', () => {
     expect(capture).toHaveBeenCalledWith(deps.stateManager, CODEX_SID, '/repo', expect.any(Number), { replaceExisting: true });
     // Clients connected before auto-resume ran must learn the PTY is live.
     expect(deps.broadcastRaw).toHaveBeenCalledWith(expect.objectContaining({ type: 'terminal:linked', ovrId: CODEX_SID, replay: true }));
+  });
+});
+
+describe('auto-resume progress reporting (the durable queue)', () => {
+  beforeEach(() => { capture.mockReset(); setResumeProgressForTest(null); });
+  afterEach(() => { vi.useRealTimers(); setResumeProgressForTest(null); });
+
+  it('reports what is still pending after every step, and an empty queue at the end', async () => {
+    vi.useFakeTimers();
+    const { deps, spawn } = makeDeps();
+    const item = (sid: string) => ({ sessionId: sid, cwd: '/repo', provider: 'codex', providerSessionId: PROVIDER_SID });
+    (deps.stateManager as unknown as { getPtySessionsToResume: () => unknown[] }).getPtySessionsToResume =
+      () => [item('codex-ok'), item('codex-fails')];
+    spawn.mockImplementation((sid: string) => { if (sid === 'codex-fails') throw new Error('spawn failed'); });
+    deps.liveAtShutdown = ['codex-ok', 'codex-fails', 'codex-not-resumable'].map(s => ({ ovrId: s, sessionId: s }));
+    const reports: string[][] = [];
+    deps.onProgress = (pending) => reports.push(pending.map(e => e.ovrId));
+
+    const run = autoResumePtySessions(deps);
+    await vi.advanceTimersByTimeAsync(RESUME_CAP_MS + 100);
+    await run;
+
+    // Never carried: a session that cannot be resumed at all, and — once it
+    // has failed — the one whose spawn threw (it would be retried every boot).
+    expect(reports.flat()).not.toContain('codex-not-resumable');
+    expect(reports[reports.length - 1]).toEqual(['codex-ok']); // spawned, inside the link grace window
+    await vi.advanceTimersByTimeAsync(RESUME_LINK_GRACE_MS + 1000);
+    expect(reports[reports.length - 1]).toEqual([]);
+  });
+
+  it('reports an empty queue at once when nothing in the capture is resumable', async () => {
+    const { deps } = makeDeps();
+    (deps.stateManager as unknown as { getPtySessionsToResume: () => unknown[] }).getPtySessionsToResume = () => [];
+    const onProgress = vi.fn();
+    deps.onProgress = onProgress;
+    await autoResumePtySessions(deps);
+    expect(onProgress).toHaveBeenCalledWith([]);
   });
 });

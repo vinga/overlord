@@ -33,6 +33,10 @@ export interface AutoResumeDeps {
    *  runs after the first client connected, so the connect-time link replay
    *  missed it; claude PTYs are announced by the marker check instead. */
   broadcastRaw?: (msg: object) => void;
+  /** Called whenever the set of not-yet-resumed sessions changes, with what is
+   *  still pending (empty once the queue has drained). The caller persists it,
+   *  so a server killed at any point leaves the remainder on disk. */
+  onProgress?: (pending: LiveAtShutdownEntry[]) => void;
 }
 
 function announceManagedPty(deps: AutoResumeDeps, sessionId: string): void {
@@ -72,8 +76,14 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
   // mistakenly persisted as plain before its name/PID linkage completed.
   const sessions = stateManager.getPtySessionsToResume(new Set([...capturedOvrs, ...capturedSids])).filter(({ sessionId }) =>
     capturedSids.has(sessionId) || capturedOvrs.has(sessionStore.resolveOverlordId(sessionId) ?? ''));
+  const report = () => {
+    try { deps.onProgress?.(pendingResumeEntries(captured)); } catch (err) { console.warn('[auto-resume] onProgress failed:', (err as Error).message); }
+  };
   if (sessions.length === 0) {
     console.log('[auto-resume] no live-at-shutdown sessions to resume');
+    // Nothing resumable: the queue is empty, not "not started yet".
+    resumeProgress = new Map();
+    report();
     return;
   }
   console.log(`[auto-resume] resuming ${sessions.length} of ${captured.length} live-at-shutdown session(s), ${RESUME_CONCURRENCY} at a time, most recent first`);
@@ -87,7 +97,7 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
     // The user may have resumed it by hand while it waited in the queue.
     alreadyLive: (item) => {
       const live = hasLivePty(item.sessionId, deps);
-      if (live) resumeProgress?.delete(ovrOf(item));
+      if (live) { resumeProgress?.delete(ovrOf(item)); report(); }
       return live;
     },
     resume: async (item) => {
@@ -99,11 +109,17 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
       // retried on every restart.
       if (ptyId) resumeProgress?.set(ovrOf(item), Date.now());
       else resumeProgress?.delete(ovrOf(item));
+      report();
       return ptyId;
     },
     settle: (ptyId) => waitForQuiet(ptyId, deps.ptyManager, RESUME_QUIET_MS, RESUME_CAP_MS),
   });
   console.log(`[auto-resume] done: ${ordered.length} session(s) in ${Math.round((Date.now() - started) / 1000)}s`);
+  report();
+  // The last spawns stay pending for the link grace window; report once more
+  // when it has passed, so the caller sees the queue empty.
+  const t = setTimeout(report, RESUME_LINK_GRACE_MS + 500);
+  (t as { unref?: () => void }).unref?.();
 }
 
 /** A spawned `claude --resume` links to its ovrId only once the child reports

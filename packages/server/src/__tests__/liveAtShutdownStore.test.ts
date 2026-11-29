@@ -52,13 +52,13 @@ afterEach(() => {
 
 describe('liveAtShutdownStore', () => {
   it('round-trips the captured entries', async () => {
-    const { writeLiveAtShutdown, consumeLiveAtShutdown } = await loadStore();
+    const { writeLiveAtShutdown, readLiveAtShutdown } = await loadStore();
     const entries = [
       { ovrId: 'ovr-a', sessionId: 'sid-a' },
       { ovrId: 'ovr-b', sessionId: 'sid-b' },
     ];
     writeLiveAtShutdown(entries);
-    const read = consumeLiveAtShutdown();
+    const read = readLiveAtShutdown();
     expect(read).toMatchObject(entries);
     // Every entry read back carries a timestamp — the capture's own by default.
     expect(read!.every(e => !Number.isNaN(Date.parse(e.capturedAt!)))).toBe(true);
@@ -83,7 +83,7 @@ describe('liveAtShutdownStore', () => {
   });
 
   it('a carried entry keeps its timestamp across boots and expires after 24h', async () => {
-    const { writeLiveAtShutdown, consumeLiveAtShutdown } = await loadStore();
+    const { writeLiveAtShutdown, readLiveAtShutdown } = await loadStore();
     const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
     const recent = hoursAgo(1);
     writeLiveAtShutdown([
@@ -91,45 +91,51 @@ describe('liveAtShutdownStore', () => {
       { ovrId: 'ovr-recent', sessionId: 'sid-recent', capturedAt: recent },
       { ovrId: 'ovr-stale', sessionId: 'sid-stale', capturedAt: hoursAgo(25) },
     ]);
-    const read = consumeLiveAtShutdown()!;
+    const read = readLiveAtShutdown()!;
     expect(read.map(e => e.ovrId)).toEqual(['ovr-live', 'ovr-recent']);
     expect(read[1].capturedAt).toBe(recent);
   });
 
-  it('consumes once — a second read returns null', async () => {
-    const { writeLiveAtShutdown, consumeLiveAtShutdown } = await loadStore();
+  it('reading does not delete the capture — a server killed during boot loses nothing', async () => {
+    const { writeLiveAtShutdown, readLiveAtShutdown, clearLiveAtShutdown } = await loadStore();
     writeLiveAtShutdown([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
-    expect(consumeLiveAtShutdown()).toHaveLength(1);
-    // Stale captures must never resume twice: the file is deleted on read, so a
-    // later restart with no fresh shutdown sees "unknown", not the old set.
-    expect(consumeLiveAtShutdown()).toBeNull();
-    expect(fs.existsSync(captureFile())).toBe(false);
+    // Boot 1 reads the set, then dies before resuming anything and without
+    // running shutdown() (second restart mid-boot, kill -9). Boot 2 must still
+    // find it: the file goes away only once the queue has drained.
+    const boot1 = readLiveAtShutdown();
+    const boot2 = readLiveAtShutdown();
+    expect(boot1).toHaveLength(1);
+    expect(boot2).toEqual(boot1);
+    expect(fs.existsSync(captureFile())).toBe(true);
+    clearLiveAtShutdown();
+    expect(readLiveAtShutdown()).toBeNull();
+    clearLiveAtShutdown(); // tolerates a missing file
   });
 
   it('returns null when no capture exists (crash / kill -9)', async () => {
-    const { consumeLiveAtShutdown } = await loadStore();
-    expect(consumeLiveAtShutdown()).toBeNull();
+    const { readLiveAtShutdown } = await loadStore();
+    expect(readLiveAtShutdown()).toBeNull();
   });
 
   it('writes an empty capture when nothing was live', async () => {
-    const { writeLiveAtShutdown, consumeLiveAtShutdown } = await loadStore();
+    const { writeLiveAtShutdown, readLiveAtShutdown } = await loadStore();
     writeLiveAtShutdown([]);
     // Empty array, NOT null — a clean shutdown with zero live PTYs is a known
     // answer ("resume nothing"), distinct from a missing capture.
-    expect(consumeLiveAtShutdown()).toEqual([]);
+    expect(readLiveAtShutdown()).toEqual([]);
   });
 
   it('drops malformed entries and survives corrupt JSON', async () => {
-    const { consumeLiveAtShutdown } = await loadStore();
+    const { readLiveAtShutdown } = await loadStore();
     const file = captureFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({
       entries: [{ ovrId: 'ovr-a', sessionId: 'sid-a' }, { ovrId: 'ovr-b' }, null, 'nope'],
     }));
-    expect(consumeLiveAtShutdown()).toMatchObject([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
+    expect(readLiveAtShutdown()).toMatchObject([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
 
     fs.writeFileSync(file, '{ not json');
-    expect(consumeLiveAtShutdown()).toBeNull();
+    expect(readLiveAtShutdown()).toBeNull();
     // Corrupt file is removed so it can't poison every subsequent boot.
     expect(fs.existsSync(file)).toBe(false);
   });

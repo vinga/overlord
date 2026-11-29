@@ -28,7 +28,7 @@ import { killClaudeWorker } from './ai/claudeQuery.js';
 import { sessionStore } from './session/sessionStore.js';
 import { globalSettingsStore } from './session/globalSettingsStore.js';
 import { installStopSpeechOnMute } from './speech/stopAgentSpeech.js';
-import { writeLiveAtShutdown, mergeForShutdown, consumeLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
+import { writeLiveAtShutdown, mergeForShutdown, readLiveAtShutdown, clearLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
 import { reapPreviousInstance } from './session/bootReaper.js';
 import { clearJiraTitleCache } from './session/jiraTitleCache.js';
 import { artifactStore } from './artifacts/artifactStore.js';
@@ -874,28 +874,40 @@ try {
   console.warn('[boot-reap] failed:', (err as Error).message);
 }
 
-// Consume the shutdown capture ONCE at boot, not when auto-resume runs: with
-// the toggle off the file would otherwise survive across boots, and a later
-// crash (which writes no capture) would resume a set from some much older
-// shutdown. One capture ⇒ exactly one boot.
-let liveAtShutdown = consumeLiveAtShutdown();
+// Read the shutdown capture at boot, not when auto-resume runs. The capture is a durable queue, NOT consumed on read: it stays on disk until
+// the sessions are back (persistResumeQueue below), so a server that dies again
+// before resuming them — a second restart mid-boot, kill -9 — loses nothing.
+// The heartbeat is merged in on every boot, not only when the capture is
+// missing: after an unclean death mid-queue the capture knows the sessions
+// still waiting and the heartbeat the ones already back. It only reports a set
+// it can prove is safe to resume (consumeLivePtyFallback's three guards), and a
+// clean shutdown deletes it, so the merge is a no-op then.
+const autoResumeOn = (): boolean =>
+  globalSettingsStore.get().autoResumeOnRestart || process.env.OVERLORD_AUTO_RESUME === '1';
+const fromCapture = readLiveAtShutdown();
+const fromHeartbeat = consumeLivePtyFallback();
+const liveAtShutdown: LiveAtShutdownEntry[] | null = fromCapture === null && fromHeartbeat === null
+  ? null
+  : mergeForShutdown([], [...(fromCapture ?? []), ...(fromHeartbeat ?? [])]);
 console.log(liveAtShutdown === null
   ? '[startup] no live-at-shutdown capture (crash or first run)'
-  : `[startup] live-at-shutdown capture: ${liveAtShutdown.length} session(s)`);
-if (liveAtShutdown === null) {
-  // No clean capture ⇒ the server died without running shutdown(): a computer
-  // restart (terminal teardown SIGHUPs/SIGKILLs us), a panic, or kill -9. Fall
-  // back to the heartbeat mirror, which only reports a set it can prove is
-  // safe to resume (see consumeLivePtyFallback's three guards).
-  liveAtShutdown = consumeLivePtyFallback();
-  if (liveAtShutdown) console.log(`[startup] recovered ${liveAtShutdown.length} session(s) from live-pty heartbeat (unclean shutdown)`);
-} else {
-  // The clean capture is authoritative; drop any heartbeat left behind.
-  clearLivePtyHeartbeat();
+  : `[startup] resume queue: ${liveAtShutdown.length} session(s) (${fromCapture?.length ?? 0} from capture, ${fromHeartbeat?.length ?? 0} from heartbeat)`);
+// Auto-resume off: a capture is good for exactly one boot — left on disk it
+// would resume a set from some much older shutdown once the toggle is flipped.
+if (liveAtShutdown === null || liveAtShutdown.length === 0 || !autoResumeOn()) clearLiveAtShutdown();
+else writeLiveAtShutdown(liveAtShutdown);
+
+/** Keep the on-disk queue equal to "live now + still waiting", so a death at
+ *  any moment leaves the full picture; drop it once nothing is waiting — from
+ *  then on the heartbeat mirror covers the live set. */
+function persistResumeQueue(pending: LiveAtShutdownEntry[]): void {
+  if (pending.length === 0) { clearLiveAtShutdown(); return; }
+  const live = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
+  writeLiveAtShutdown(mergeForShutdown(live, pending));
 }
 
 function autoResumePtySessions(): Promise<void> {
-  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown, broadcastRaw });
+  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown, broadcastRaw, onProgress: persistResumeQueue });
 }
 // auto-resume is now triggered on first client WebSocket connection (see wss.on('connection'))
 
@@ -1089,8 +1101,7 @@ async function shutdown(signal: string) {
     // Plus the sessions the previous capture listed that auto-resume has not
     // brought back yet — a restart mid-resume must not drop them. Only with
     // auto-resume on: off, a capture stays good for exactly one boot.
-    const autoResumeOn = globalSettingsStore.get().autoResumeOnRestart || process.env.OVERLORD_AUTO_RESUME === '1';
-    const merged = mergeForShutdown(live, autoResumeOn ? pendingResumeEntries(liveAtShutdown) : []);
+    const merged = mergeForShutdown(live, autoResumeOn() ? pendingResumeEntries(liveAtShutdown) : []);
     writeLiveAtShutdown(merged);
     console.log(`[shutdown] captured ${live.length} live + ${merged.length - live.length} pending PTY session(s) for auto-resume`);
     // The clean capture supersedes the heartbeat mirror.

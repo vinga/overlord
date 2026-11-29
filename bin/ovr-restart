@@ -48,9 +48,10 @@ if [ "$1" = "__run" ]; then
   listeners() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null; }
 
   # SIGTERM first: the server records its live sessions for auto-resume on the
-  # way down. Give it up to 5s before SIGKILL.
+  # way down. Give it up to 10s before SIGKILL — under load its event loop can
+  # take seconds to reach the signal handler.
   for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill $pids 2>/dev/null; done
-  for i in $(seq 1 50); do
+  for i in $(seq 1 100); do
     busy=0
     for p in $ports; do [ -n "$(listeners "$p")" ] && busy=1; done
     [ "$busy" = 0 ] && break
