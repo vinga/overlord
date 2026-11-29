@@ -38,6 +38,7 @@ import { RoomFilesPanel } from './RoomFilesPanel';
 import { useResizableWidth } from '../hooks/useResizableWidth';
 import { WorkBar } from './WorkBar';
 import { QUICK_PROMPTS } from './quickPrompts';
+import { startSideTask } from '../lib/sideTask';
 import { SkillPickerPopup } from './SkillPickerPopup';
 import { SkillChips } from './SkillChips';
 import { JiraChips } from './JiraChips';
@@ -558,16 +559,6 @@ function formatRelativeTime(isoTimestamp: string): string {
   }
 }
 
-/** "4h ago" from an epoch-ms timestamp. Twin of formatRelativeTime. */
-function formatAgeMs(ts: number): string {
-  const mins = Math.floor((Date.now() - ts) / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
 function useElapsedSeconds(isoTimestamp: string | undefined): number {
   const [, setTick] = React.useState(0);
   React.useEffect(() => {
@@ -844,18 +835,6 @@ type FeedSegment =
   | { type: 'speech'; item: ActivityItem }
   | { type: 'summary'; item: ActivityItem }
   | { type: 'progress'; toolUseId: string; timestamp?: string };
-
-/** Ask the server to generate a title / summary aside (hidden `claude -p`);
- *  the result lands in the session via the snapshot. */
-function startSideTask(sessionId: string, kind: 'title' | 'summary'): void {
-  void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/side-task`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind }),
-  }).then(async r => {
-    if (!r.ok) console.warn('side task refused', r.status, await r.text().catch(() => ''));
-  }).catch(err => console.warn('side task failed', err));
-}
 
 /** "Generating title…" above the composer; on failure, a retry. */
 function SideTaskLine({ sessionId, task }: { sessionId: string; task: NonNullable<Session['sideTask']> }) {
@@ -2311,11 +2290,13 @@ export function DetailPanel({
   const sendTimestampMs = useRef<number | null>(null);
   const [sendInput2, setSendInput2] = useState('');
   const [showQuickMenu, setShowQuickMenu] = useState(false);
+  // "Other ▸" in the quick menu: collapsed each time the menu opens.
+  const [showOtherPrompts, setShowOtherPrompts] = useState(false);
+  useEffect(() => { if (showQuickMenu) setShowOtherPrompts(false); }, [showQuickMenu]);
   const quickMenuRef = useRef<HTMLDivElement>(null);
   // Sent-message history: recall text the composer cleared but Claude never received.
   const [sentHistory, setSentHistory] = useState<SentEntry[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
-  const [showHistoryMenu, setShowHistoryMenu] = useState(false);
   const preHistoryDraft = useRef('');
   const [showSkillPicker, setShowSkillPicker] = useState(false);
   const [skillPickerInitial, setSkillPickerInitial] = useState<string | null>(null);
@@ -2361,16 +2342,6 @@ export function DetailPanel({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [showQuickMenu]);
-  useEffect(() => {
-    if (!showHistoryMenu) return;
-    const handler = (e: MouseEvent) => {
-      if (quickMenuRef.current && !quickMenuRef.current.contains(e.target as Node)) {
-        setShowHistoryMenu(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [showHistoryMenu]);
   useEffect(() => {
     if (!showConvMenu) return;
     const handler = (e: MouseEvent) => {
@@ -2785,7 +2756,6 @@ const currentDisplayName =
     setSendInput2(restoredDraft);
     setSentHistory(loadSentHistory(newOvr));
     setHistoryIndex(null);
-    setShowHistoryMenu(false);
     preHistoryDraft.current = '';
     setConfirmDeleteArchive(false);
     setPastedImage(null);
@@ -2904,9 +2874,6 @@ const currentDisplayName =
     }
     wasCompacting.current = now;
   }, [selectedSession?.isCompacting, sendInput2, effectiveOvrId]);
-
-  // Memoized: this panel re-renders on every WebSocket tick.
-  const recentSends = useMemo(() => sentHistory.slice(0, 10), [sentHistory]);
 
   /** Load a history entry into the composer without sending it. */
   function recallEntry(index: number) {
@@ -3961,6 +3928,7 @@ const currentDisplayName =
                         />
                       </div>
                       <ProgressDock cards={dockProgressCards} sessionId={selectedSession.sessionId} />
+                      {selectedSession.sideTask && <SideTaskLine sessionId={selectedSession.sessionId} task={selectedSession.sideTask} />}
                       {selectedSession.sessionType !== 'bridge' && (
                         <ConsolePreview
                           sessionId={selectedSession.sessionId}
@@ -3978,7 +3946,6 @@ const currentDisplayName =
                                 <path d="M 6 3.2 L 6 6 L 8 7.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                               </svg>
                             ) : stateBarBackgroundTask ? (
-                      {selectedSession.sideTask && <SideTaskLine sessionId={selectedSession.sessionId} task={selectedSession.sideTask} />}
                               <svg className={styles.stateBarClock} width="13" height="13" viewBox="0 0 12 12" aria-hidden="true">
                                 <circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="3.5 2.5" />
                               </svg>
@@ -4108,21 +4075,46 @@ const currentDisplayName =
                             </button>
                             {showQuickMenu && (
                               <div className={styles.quickMenu}>
-                                {QUICK_PROMPTS.map(p => (
+                                {/* Summary and title run aside (hidden worker) — first, with a hint. */}
+                                {QUICK_PROMPTS.filter(p => p.side).map(p => (
+                                  <button
+                                    key={p.id}
+                                    className={styles.quickMenuItem}
+                                    title="Runs aside — the session keeps working"
+                                    onMouseDown={e => {
+                                      e.preventDefault();
+                                      setShowQuickMenu(false);
+                                      startSideTask(selectedSession.sessionId, p.side!);
+                                    }}
+                                  >
+                                    {p.label}
+                                    <span className={styles.quickMenuHint}>runs aside</span>
+                                  </button>
+                                ))}
+                                <div className={styles.quickMenuDivider} />
+                                <button
+                                  type="button"
+                                  className={`${styles.quickMenuItem} ${styles.quickMenuGroup}`}
+                                  aria-expanded={showOtherPrompts}
+                                  onMouseDown={e => { e.preventDefault(); setShowOtherPrompts(v => !v); }}
+                                >
+                                  Other
+                                  <span aria-hidden className={styles.quickMenuChevron}>{showOtherPrompts ? '▾' : '▸'}</span>
+                                </button>
+                                {showOtherPrompts && <div className={styles.quickMenuSub}>
+                                {QUICK_PROMPTS.filter(p => !p.side).map(p => (
                                   <button
                                     key={p.id}
                                     className={styles.quickMenuItem}
                                     onMouseDown={e => {
                                       e.preventDefault();
                                       setShowQuickMenu(false);
-                                      if (p.side && selectedSession) startSideTask(selectedSession.sessionId, p.side);
-                                      else sendText(p.body);
+                                      sendText(p.body);
                                     }}
                                   >
                                     {p.label}
                                   </button>
                                 ))}
-                                <div className={styles.quickMenuDivider} />
                                 <button
                                   className={styles.quickMenuItem}
                                   onMouseDown={e => {
@@ -4133,18 +4125,7 @@ const currentDisplayName =
                                 >
                                   Skill…
                                 </button>
-                                <button
-                                  className={styles.quickMenuItem}
-                                  disabled={sentHistory.length === 0}
-                                  onMouseDown={e => {
-                                    e.preventDefault();
-                                    if (sentHistory.length === 0) return;
-                                    setShowQuickMenu(false);
-                                    setShowHistoryMenu(true);
-                                  }}
-                                >
-                                  Recent sends…
-                                </button>
+                                </div>}
                                 <div className={styles.quickMenuDivider} />
                                 <button
                                   type="button"
@@ -4163,25 +4144,6 @@ const currentDisplayName =
                                 >
                                   Force stop (Ctrl+C)
                                 </button>
-                              </div>
-                            )}
-                            {showHistoryMenu && (
-                              <div className={`${styles.quickMenu} ${styles.historyMenu}`}>
-                                {recentSends.map((entry, i) => (
-                                  <button
-                                    key={`${entry.ts}-${i}`}
-                                    className={`${styles.quickMenuItem} ${styles.historyItem}`}
-                                    title={entry.text}
-                                    onMouseDown={e => {
-                                      e.preventDefault();
-                                      setShowHistoryMenu(false);
-                                      recallEntry(i);
-                                    }}
-                                  >
-                                    <span className={styles.historyItemText}>{entry.text.replace(/\s+/g, ' ').trim()}</span>
-                                    <span className={styles.historyItemTime}>{formatAgeMs(entry.ts)}</span>
-                                  </button>
-                                ))}
                               </div>
                             )}
                           </div>
