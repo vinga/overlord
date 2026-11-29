@@ -703,10 +703,17 @@
   border-radius: 0.6rem;
 }
 
-.toBottom {
+.jumpNav {
   position: absolute;
   right: var(--m-pad);
   bottom: 5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.jumpUp,
+.toBottom {
   width: var(--m-tap);
   height: var(--m-tap);
   display: flex;
@@ -714,9 +721,18 @@
   justify-content: center;
   font-size: 1.3rem;
   font-weight: 600;
+  border-radius: 50%;
+}
+
+.jumpUp {
+  color: var(--m-text) !important;
+  background: var(--m-surface-2) !important;
+  border: 1px solid var(--m-border) !important;
+}
+
+.toBottom {
   color: var(--m-accent-ink) !important;
   background: var(--m-accent) !important;
-  border-radius: 50%;
 }
 
 /* ── Cards: question, permission ─────────────────────── */

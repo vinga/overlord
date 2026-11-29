@@ -74,7 +74,7 @@ const Block = React.memo(function Block({ block, assistantName }: { block: FeedB
   if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
   const mine = block.kind === 'user';
   return (
-    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant}`}>
+    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant}`} data-msg={mine ? 'user' : 'assistant'}>
       {/* The yellow bar already says whose message it is; no "You" line. */}
       {mine
         ? block.pending && <div className={styles.messageAuthor}><span className={styles.messagePending}>sending…</span></div>
@@ -151,6 +151,8 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
   /** Distance from the bottom to restore once older items have loaded. */
   const restoreRef = useRef<number | null>(null);
   const questionStage = useRef(0);
+  /** Session the opening scroll position was set for (once per opening). */
+  const positionedFor = useRef<string | null>(null);
 
   // A different session: back to the newest messages, nothing carried over.
   useEffect(() => {
@@ -238,11 +240,34 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
     if (stickRef.current) el.scrollTop = el.scrollHeight;
   }, [blocks, pendingBlocks, session?.needsPermission, session?.pendingQuestion]);
 
-  // The jump button shows only while the reader is scrolling away from the
-  // end, and leaves shortly after they stop — it sits on top of the text.
-  const [jumpVisible, setJumpVisible] = useState(false);
-  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (jumpTimer.current) clearTimeout(jumpTimer.current); }, []);
+  // Opening a conversation lands on your last message, with the reply below
+  // it — read from its start, not from its last line. While the agent is
+  // still working the view follows the end instead. Runs once per opening,
+  // after the first page of older items is in (a prepend would move it).
+  const busyNow = session ? isBusy(session) : false;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !sessionIdForFetch || positionedFor.current === sessionIdForFetch) return;
+    if (blocks.length === 0 || olderLoading) return;
+    if (oldestTimestamp && autoLoadedFor.current !== sessionIdForFetch) return;
+    positionedFor.current = sessionIdForFetch;
+    if (busyNow) return;
+    const mine = el.querySelectorAll<HTMLElement>('[data-msg="user"]');
+    const last = mine[mine.length - 1];
+    if (!last) return;
+    el.scrollTop = Math.max(0, el.scrollTop + last.getBoundingClientRect().top - el.getBoundingClientRect().top - 8);
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD;
+    setAtBottom(stickRef.current);
+  }, [blocks, olderLoading, oldestTimestamp, sessionIdForFetch, busyNow]);
+
+  // Two jump buttons, each shown only when it would take you somewhere, and
+  // only while you scroll — they sit on top of the text, so they leave
+  // shortly after you stop. ↑ goes to the start of the message you are in the
+  // middle of (long replies); ↓ goes to the latest.
+  const [navVisible, setNavVisible] = useState(false);
+  const [startOfCurrent, setStartOfCurrent] = useState<number | null>(null);
+  const navTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (navTimer.current) clearTimeout(navTimer.current); }, []);
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -250,10 +275,26 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD;
     stickRef.current = near;
     setAtBottom(near);
-    if (jumpTimer.current) clearTimeout(jumpTimer.current);
-    setJumpVisible(!near);
-    if (!near) jumpTimer.current = setTimeout(() => setJumpVisible(false), JUMP_VISIBLE_MS);
+    // The message whose top is above the viewport and still covers it.
+    const viewTop = el.getBoundingClientRect().top;
+    let start: number | null = null;
+    for (const msg of el.querySelectorAll<HTMLElement>('[data-msg]')) {
+      const r = msg.getBoundingClientRect();
+      if (r.top >= viewTop) break;
+      if (r.bottom > viewTop + 80 && r.top < viewTop - 60) start = el.scrollTop + r.top - viewTop - 8;
+    }
+    setStartOfCurrent(start);
+    if (navTimer.current) clearTimeout(navTimer.current);
+    setNavVisible(true);
+    navTimer.current = setTimeout(() => setNavVisible(false), JUMP_VISIBLE_MS);
   }, []);
+
+  const jumpToStart = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || startOfCurrent === null) return;
+    el.scrollTop = Math.max(0, startOfCurrent);
+    stickRef.current = false;
+  }, [startOfCurrent]);
 
   // Revealing older items must not move what is on screen.
   const showOlder = useCallback(() => {
@@ -371,8 +412,15 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         )}
       </div>
 
-      {!atBottom && jumpVisible && (
-        <button className={styles.toBottom} onClick={scrollToBottom} aria-label="Jump to the latest message">↓</button>
+      {navVisible && (startOfCurrent !== null || !atBottom) && (
+        <div className={styles.jumpNav}>
+          {startOfCurrent !== null && (
+            <button className={styles.jumpUp} onClick={jumpToStart} aria-label="Jump to the start of this message">↑</button>
+          )}
+          {!atBottom && (
+            <button className={styles.toBottom} onClick={scrollToBottom} aria-label="Jump to the latest message">↓</button>
+          )}
+        </div>
       )}
 
       {/* Rarely used actions live here, off the composer row. */}
