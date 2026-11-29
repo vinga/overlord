@@ -637,6 +637,8 @@ export interface Room {
     isDraft: boolean;
   };
   gitWarning?: string;  // present when gh/git pr lookup failed
+  /** `owner/repo` of the checkout's origin; absent until the PR lookup resolves it. */
+  repo?: string;
   description?: string;  // free-form per-room notes; first line renders in header
   hidden?: boolean;  // persisted room-config hidden flag; client union-seeds its local store from it
   pins?: Pin[];  // room-config pinned links

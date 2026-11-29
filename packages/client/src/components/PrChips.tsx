@@ -126,7 +126,6 @@ export function RoomPrCard({ pr, hoverCard = false, pinTo }: { pr: NonNullable<R
           <PrGlyph />
           <span className={styles.chipRef}>#{pr.number}</span>
           <CopyUrl url={pr.url} />
-          <PinUrl url={pr.url} overlordId={pinTo} />
           {hoverCard && ref && <PrPeek />}
           {repo && <span className={styles.chipRepo}>{repo}</span>}
           <span className={styles.chipTitle}>{pr.title}</span>
@@ -217,9 +216,11 @@ export function PrChips({ refs, sessionId, card = false, hoverCard = false, pinn
             >
               <PrGlyph />
               <span className={styles.chipRef}>{label || ref}</span>
-              {isPinned && <PinGlyph />}
+              {/* Cards live in the Pins tab's PR section: a PR there is just a
+                  pin of type PR, so no "pinned" mark and no "pin this" action. */}
+              {isPinned && !card && <PinGlyph />}
               <CopyUrl url={href} />
-              {!isPinned && <PinUrl url={href} overlordId={pinTo} />}
+              {!isPinned && !card && <PinUrl url={href} overlordId={pinTo} />}
               {hoverCard && <PrPeek />}
               <span className={styles.chipRepo}>{repo}</span>
               {m?.title && <span className={styles.chipTitle}>{m.title}</span>}

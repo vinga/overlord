@@ -317,6 +317,8 @@ interface Room {
     isDraft: boolean;
   };
   gitWarning?: string;
+  /** `owner/repo` of the checkout's origin; absent until the server resolves it. */
+  repo?: string;
   description?: string;
   hidden?: boolean;       // server-persisted hidden flag (room config)
   /** Lite snapshot only (phone): how many closed sessions the room has. The

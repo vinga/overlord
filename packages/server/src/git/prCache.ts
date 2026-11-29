@@ -205,6 +205,13 @@ export class PrCache {
     return inFlight;
   }
 
+  /** `owner/repo` of the cwd's origin, once a PR lookup has resolved it.
+   *  Sync and spawn-free — it only reads the cache the PR fetch fills. */
+  getRepo(cwd: string): string | undefined {
+    const ident = repoIdentCache.get(cwd);
+    return ident ? `${ident.owner}/${ident.repo}` : undefined;
+  }
+
   retain(activeCwds: Set<string>): void {
     for (const cwd of this.recent.keys()) {
       if (!activeCwds.has(cwd)) this.recent.delete(cwd);

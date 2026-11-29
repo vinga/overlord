@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import styles from './WorkBar.module.css';
 import { usePrMeta } from '../hooks/usePrMeta';
-import { buildWorkRows, type WorkRow } from '../lib/workRows';
+import { buildWorkRows, ownPrRefs, type WorkRow } from '../lib/workRows';
 import { useJiraMeta } from '../hooks/useJiraMeta';
 import type { Pin } from '../types';
 import { PinAdder, PinChip, deletePin, jiraKeyOf, pinRef, hiddenPinRefs } from './PinBar';
@@ -61,13 +61,7 @@ export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branche
   const [showMentioned, setShowMentioned] = useState(false);
   const [dismissing, setDismissing] = useState<Set<string>>(() => new Set());
   // A pinned PR is the session's own work, never just "mentioned".
-  const ownRefs = useMemo(() => {
-    const pinnedPrs = (pins ?? []).flatMap(p => {
-      const m = p.kind === 'pr' ? p.url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i) : null;
-      return m ? [`${m[1]}#${m[2]}`] : [];
-    });
-    return pinnedPrs.length ? [...(prRefsAuthored ?? []), ...pinnedPrs] : prRefsAuthored;
-  }, [pins, prRefsAuthored]);
+  const ownRefs = useMemo(() => ownPrRefs(pins, prRefsAuthored), [pins, prRefsAuthored]);
   const { own, mentioned } = useMemo(
     () => buildWorkRows(prRefs, ownRefs, branches, meta),
     [prRefs, ownRefs, branches, meta],

@@ -1,4 +1,4 @@
-import type { PrRefMeta } from '../types';
+import type { Pin, PrRefMeta } from '../types';
 
 /** One piece of a session's own work: a PR, a pushed branch, or both. */
 export interface WorkRow {
@@ -33,6 +33,16 @@ function splitBranch(ref: string): { repo: string; branch: string } | null {
 }
 
 const lc = (s: string) => s.toLowerCase();
+
+/** The refs that make a PR the session's own: `gh pr create` output plus
+ *  pinned PRs (a pinned PR is own work, never just "mentioned"). */
+export function ownPrRefs(pins: Pin[] | undefined, authored: string[] | undefined): string[] | undefined {
+  const pinnedPrs = (pins ?? []).flatMap(p => {
+    const m = p.kind === 'pr' ? p.url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i) : null;
+    return m ? [`${m[1]}#${m[2]}`] : [];
+  });
+  return pinnedPrs.length ? [...(authored ?? []), ...pinnedPrs] : authored;
+}
 
 /**
  * Fold a session's PR refs and pushed branches into rows.

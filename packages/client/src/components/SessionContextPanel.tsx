@@ -3,6 +3,7 @@ import type { Room, Session } from '../types';
 import { JiraChips } from './JiraChips';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
 import { PrHoverCard } from './PrHoverCard';
+import { RoomMismatchNotice } from './RoomMismatchNotice';
 import { usePrMeta } from '../hooks/usePrMeta';
 import { PinBar, PinAdder, deletePin, jiraKeyOf } from './PinBar';
 import { TodoList } from './TodoList';
@@ -215,6 +216,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
         <h3 className={styles.sectionHead}>PR<span className={styles.headAdder}><PinAdder overlordId={id} kind="pr" /></span></h3>
         <PrChips refs={prs} card sessionId={session.sessionId} hoverCard pinned={prPinned} pinTo={id} />
         {pinsOfKind('pr')}
+        {room && !session.isArchived && <RoomMismatchNotice session={session} room={room} />}
         {/* The room's branch PR, drawn as the same card as PrChips. */}
         {showRoomPr && roomPrOwn && <RoomPrCard pr={roomPr} hoverCard pinTo={id} />}
         {mentionedCount > 0 && <>

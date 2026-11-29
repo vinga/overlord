@@ -51,11 +51,19 @@ describe('PrChips', () => {
 
   it('a pinned ref gets the pin mark and an Unpin ×, even without a session', () => {
     const pinned = new Map([['o/r#12', () => {}]]);
-    const html = render(<PrChips refs={['O/R#12', 'o/r#13']} pinned={pinned} card />);
+    const html = render(<PrChips refs={['O/R#12', 'o/r#13']} pinned={pinned} />);
     expect(html).toContain('Unpin O/R#12');
     expect(html).toContain('aria-label="Pinned"');
     expect(html).not.toContain('Unpin o/r#13');
     expect(html).not.toContain('Dismiss');
+  });
+
+  it('cards (Pins tab PR section) have no pin mark and no pin action', () => {
+    const pinned = new Map([['o/r#12', () => {}]]);
+    const html = render(<PrChips refs={['o/r#12', 'o/r#13']} pinned={pinned} pinTo="ovr-1" card />);
+    expect(html).toContain('Unpin o/r#12');
+    expect(html).not.toContain('aria-label="Pinned"');
+    expect(html).not.toMatch(/Pin to|Pin this/);
   });
 
   it('prRefFromUrl keeps the case and ignores non-PR URLs', () => {

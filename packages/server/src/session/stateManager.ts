@@ -3114,6 +3114,8 @@ export class StateManager {
         if (pr) room.pullRequest = pr;
         const prErr = this.prCache.getError(room.cwd, branch);
         if (prErr) room.gitWarning = `PR lookup: ${prErr}`;
+        const repo = this.prCache.getRepo(room.cwd);
+        if (repo) room.repo = repo;
         const aheadEntry = this.gitAheadCache.get(room.cwd);
         if (aheadEntry) {
           if (aheadEntry.ahead > 0) room.gitAhead = aheadEntry.ahead;
@@ -3590,8 +3592,8 @@ export class StateManager {
 
   /** Replace a room's pinned links (room-config file). */
   /** Rooms a session can be moved to — the ones in the office right now. */
-  listRooms(): Array<RoomRef & { sessionCount: number }> {
-    return this.getSnapshot().rooms.map(r => ({ id: r.id, name: r.name, cwd: r.cwd, sessionCount: r.sessions.length }));
+  listRooms(): Array<RoomRef & { sessionCount: number; repo?: string; gitBranch?: string }> {
+    return this.getSnapshot().rooms.map(r => ({ id: r.id, name: r.name, cwd: r.cwd, sessionCount: r.sessions.length, repo: r.repo, gitBranch: r.gitBranch }));
   }
 
   /**

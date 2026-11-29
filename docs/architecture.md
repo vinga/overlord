@@ -308,6 +308,11 @@ room without touching its process — the move is **logical**.
   creates a room.
 - **UI:** session menu → *Move to room…* (`RoomPicker` in `DeskMenu.tsx`).
 - **CLI:** `ovr room ls`, `ovr room move <room>`, `ovr room move --home`.
+- **Wrong-room hint:** when none of a session's own PRs (`ownPrRefs` + `buildWorkRows`) is
+  in the room's repo (`Room.repo`, read from `prCache`'s origin cache — no extra spawn),
+  the Pins tab's PR section shows a small *Move to <room>* button for a room with that
+  repo checked out, preferring the one on the PR's head branch (`lib/roomMismatch.ts`,
+  `RoomMismatchNotice.tsx`). The reason is in the tooltip; no matching room → nothing shown.
 
 ## Lazy MCP
 
