@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs } from '../useDictation';
+import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs, spokenPunctuation } from '../useDictation';
 import { wordsFor } from '../Composer';
 
 describe('joinDictation', () => {
@@ -94,6 +94,26 @@ describe('stopPauseMs', () => {
   it('waits longer while the words are still a guess', () => {
     expect(stopPauseMs(false)).toBeGreaterThan(stopPauseMs(true));
     expect(stopPauseMs(true)).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('spokenPunctuation', () => {
+  it('turns the spoken question mark into "?" in both languages', () => {
+    expect(spokenPunctuation('czy to działa znak zapytania')).toBe('czy to działa?');
+    expect(spokenPunctuation('czy to działa pytajnik')).toBe('czy to działa?');
+    expect(spokenPunctuation('does it work question mark')).toBe('does it work?');
+    expect(spokenPunctuation('Czy to działa Znak zapytania.')).toBe('Czy to działa?');
+  });
+
+  it('works mid-text and before the stop word', () => {
+    expect(spokenPunctuation('czy to działa znak zapytania a tamto też')).toBe('czy to działa? a tamto też');
+    expect(phraseOutcome('', spokenPunctuation('czy to działa znak zapytania odbiór'), { stop: 'over, odbiór', cancel: 'cancel' }))
+      .toEqual({ kind: 'send', text: 'czy to działa?' });
+  });
+
+  it('leaves other words alone', () => {
+    expect(spokenPunctuation('to jest znak drogowy')).toBe('to jest znak drogowy');
+    expect(spokenPunctuation('the question is')).toBe('the question is');
   });
 });
 

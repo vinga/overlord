@@ -945,6 +945,27 @@
   margin-bottom: 0.5rem;
 }
 
+.cmdList {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.6rem 1rem;
+  font-size: 1rem;
+}
+
+.cmdList dt {
+  font-weight: 600;
+  color: var(--m-accent);
+}
+
+.cmdList dd {
+  color: var(--m-text);
+}
+
+.cmdNote {
+  font-size: 0.89rem;
+  color: var(--m-text-2);
+}
+
 .dictationTip {
   font-weight: 500;
   color: var(--m-text-2);

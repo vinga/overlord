@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { DICTATION_LANGS, useDictation, type DictationWords } from './useDictation';
+import { DICTATION_LANGS, SPOKEN_QUESTION_MARK, useDictation, type DictationWords } from './useDictation';
 import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import styles from './mobile.module.css';
 
@@ -98,6 +98,9 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   // the cancel word clears what was said.
   const words = useDictationWords();
   const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), onSend: sendText });
+  const [helpOpen, setHelpOpen] = useState(false);
+  const quote = (setting: string | undefined, max = 3) =>
+    (setting ?? '').split(',').map(w => w.trim()).filter(Boolean).slice(0, max).map(w => `“${w}”`).join(' / ');
   const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
 
   const submit = useCallback(() => {
@@ -114,12 +117,32 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
 
   return (
     <footer className={styles.composer}>
+      {helpOpen && (
+        <div className={styles.sheetBackdrop} onClick={() => setHelpOpen(false)}>
+          <div className={styles.sheet} role="dialog" aria-label="Voice commands" onClick={e => e.stopPropagation()}>
+            <div className={styles.sheetTitle}>Voice commands</div>
+            <dl className={styles.cmdList}>
+              <dt>Send</dt>
+              <dd>end with {quote(words?.stop) || '“over”'}, then pause</dd>
+              <dt>Cancel</dt>
+              <dd>end with {quote(words?.cancel) || '“cancel”'}</dd>
+              <dt>?</dt>
+              <dd>say {quote(SPOKEN_QUESTION_MARK.join(','))}</dd>
+            </dl>
+            <p className={styles.cmdNote}>All of them work in English and Polish dictation alike.</p>
+            <button className={styles.secondaryBtn} onClick={() => setHelpOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
       {hint && <div className={styles.composerHint} role="status">{hint}</div>}
       {dictation.listening && (
         <div className={styles.dictationBar} role="status">
-          <span className={styles.dictationLive}>
-            ● Listening{words?.stop ? <span className={styles.dictationTip}> · end with {words.stop.split(',').slice(0, 2).map(w => `“${w.trim()}”`).join(' / ')}</span> : null}
-          </span>
+          <span className={styles.dictationLive}>● Listening</span>
+          {/* The voice commands, one tap away: visible while dictating, and
+              out of the conversation's way until asked for. */}
+          <button className={styles.langBtn} onClick={() => setHelpOpen(true)} aria-label="Voice commands">
+            ⓘ
+          </button>
           {DICTATION_LANGS.map(l => (
             <button
               key={l.code}

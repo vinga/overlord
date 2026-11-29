@@ -47,6 +47,20 @@ export function phraseOutcome(before: string, phrase: string, words: DictationWo
   return { kind: 'continue', text: joinDictation(before, phrase) };
 }
 
+/** Spoken punctuation, in both languages whatever the recognizer's language:
+ *  the recognizer returns words only, never a "?" of its own. */
+export const SPOKEN_QUESTION_MARK = ['question mark', 'znak zapytania', 'pytajnik'];
+
+const SPOKEN_QUESTION_RE = new RegExp(
+  `\\s*(?:^|(?<=\\s))(?:${SPOKEN_QUESTION_MARK.map(w => w.replace(/ /g, '\\s+')).join('|')})(?=$|[\\s.,!?])[.,]?`,
+  'giu',
+);
+
+/** "czy to działa znak zapytania" → "czy to działa?" */
+export function spokenPunctuation(text: string): string {
+  return text.replace(SPOKEN_QUESTION_RE, '?').replace(/\?{2,}/g, '?').trim();
+}
+
 interface ResultList { length: number; [i: number]: { isFinal?: boolean; 0: { transcript: string } } }
 
 /** How long a trailing stop word must stand with nothing said after it before
@@ -182,7 +196,7 @@ export function useDictation(onText: (text: string) => void, opts: {
     rec.interimResults = true;
     phraseRef.current = '';
     rec.onresult = (e) => {
-      phraseRef.current = sessionTranscript(e.results);
+      phraseRef.current = spokenPunctuation(sessionTranscript(e.results));
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
       // Any new words reset the pause; a stop word at the end starts it.
       clearPause();
