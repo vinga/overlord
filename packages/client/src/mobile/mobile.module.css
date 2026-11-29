@@ -1573,3 +1573,22 @@
 .carouselDot[data-status="idle"] { background: #f5a524; }
 .carouselDot[data-status="closed"] { background: var(--m-border); }
 .carouselDot[data-current] { box-shadow: 0 0 0 2px var(--m-surface), 0 0 0 3px var(--m-accent); }
+
+/* App controls are at the top; conversation controls stay in the bottom bar. */
+.appMenuButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--m-tap);
+  height: var(--m-tap);
+  margin: -6px 0 -6px -8px;
+  border-radius: 8px;
+  color: var(--m-text-2) !important;
+}
+.appMenuButton[aria-expanded="true"], .appMenuButton:active { background: var(--m-surface-2) !important; }
+.appMenuError { margin: 6px 12px; color: var(--m-warn); font-size: 14px; }
+.appMenuError button { min-height: var(--m-tap); padding: 0 8px; text-decoration: underline; }
+
+.headerStar { margin: -6px -6px -6px 0; border-radius: 8px; }
+.headerStar[data-error] { color: var(--m-warn) !important; }

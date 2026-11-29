@@ -2,12 +2,13 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
-import { putStar } from '../lib/sessionStar';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
 import { buildFeed, stepsLabel, type FeedBlock } from './feedModel';
 import { Composer } from './Composer';
+import { AppMenuButton } from './AppMenu';
+import { SessionStarButton } from './SessionStarButton';
 import { SessionNavigation } from './SessionNavigation';
 import { revealExpanded } from './revealExpanded';
 import { StatusBadge } from './StatusBadge';
@@ -146,20 +147,18 @@ function PermissionCard({ sessionId, promptText, isLimitPrompt }: {
   );
 }
 
-export function Conversation({ row, loading, connected, sendMessage, onBack, onNewSessionHere, onUpdateSettings, updateSeconds, autoUpdates, starredSessions = NO_STARRED, onNavigateView, onSelectSession }: {
+export function Conversation({ row, loading, connected, sendMessage, onBack, onAppMenu, appMenuOpen, starredSessions = NO_STARRED, onNavigateView, onSelectSession, onStarChanged }: {
   row: MobileSessionRow | null;
   loading: boolean;
   connected: boolean;
   sendMessage: (msg: object) => boolean;
   onBack: () => void;
-  /** Start a session in the same room (and open it). */
-  onNewSessionHere?: () => void;
-  onUpdateSettings?: () => void;
-  updateSeconds?: number;
-  autoUpdates?: boolean;
+  onAppMenu?: () => void;
+  appMenuOpen?: boolean;
   starredSessions?: readonly MobileSessionRow[];
   onNavigateView?: (direction: -1 | 1) => void;
   onSelectSession?: (id: string) => void;
+  onStarChanged?: (id: string, starred: boolean) => void;
 }) {
   const session = row?.session;
   const routeId = row?.id ?? '';
@@ -402,7 +401,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
     // The role and label are what useMarkSeenOnOpen watches for interaction.
     <div className={styles.conversation} role="dialog" aria-label="Session details">
       <header className={styles.sessionHeading}>
-        <img className={styles.brandIcon} src="/favicon.svg" alt="Overlord" width="28" height="28" />
+        <AppMenuButton onOpen={onAppMenu} expanded={appMenuOpen} />
         <div className={styles.sessionHeadingText}>
           <h1 className={styles.sessionTitle}>{row.name}</h1>
           <div className={styles.sessionSubtitle}>
@@ -410,6 +409,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
             <StatusBadge status={row.status} detail={row.statusDetail} />
           </div>
         </div>
+        <SessionStarButton key={session.sessionId} sessionId={session.sessionId} starred={!!session.starred} onConfirmed={onStarChanged} />
       </header>
       <div className={styles.conversationViewport}>
 
@@ -476,16 +476,9 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
       {/* Rarely used actions live here, off the composer row. */}
       {menuOpen && (
         <div className={styles.sheetBackdrop} onClick={() => setMenuOpen(false)}>
-          <div className={`${styles.sheet} ${styles.actionSheet}`} role="menu" aria-label="More actions" onClick={e => e.stopPropagation()}>
+          <div className={`${styles.sheet} ${styles.actionSheet}`} role="menu" aria-label="Session actions" onClick={e => e.stopPropagation()}>
             <div className={styles.actionHeader}>
               <span className={styles.actionTitle}>{row.name}</span>
-              {/* A star needs no row of its own: one tap, kept beside the name. */}
-              <button className={`${styles.actionStar} ${session.starred ? styles.actionStarOn : ''}`}
-                role="menuitemcheckbox" aria-checked={!!session.starred}
-                aria-label={session.starred ? 'Remove star' : 'Star session'}
-                onClick={() => { void putStar(session.sessionId, !session.starred); setMenuOpen(false); }}>
-                {session.starred ? '★' : '☆'}
-              </button>
               <button className={styles.actionDismiss} aria-label="Close menu" onClick={() => setMenuOpen(false)}>×</button>
             </div>
             <div className={styles.actionQuick}>
@@ -498,23 +491,6 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
                 <span aria-hidden="true">ⓘ</span> Details
               </button>
             </div>
-            {onNewSessionHere && (
-              <button className={styles.actionRow} role="menuitem"
-                onClick={() => { setMenuOpen(false); onNewSessionHere(); }}>
-                <span className={styles.actionIcon} aria-hidden="true">＋</span>
-                <span className={styles.actionLabel}>New session<span className={styles.actionHint}>{row.roomName}</span></span>
-              </button>
-            )}
-            <div className={styles.actionDivider} role="separator" />
-            {onUpdateSettings && <button className={styles.actionRow} role="menuitem"
-              onClick={() => { setMenuOpen(false); onUpdateSettings(); }}>
-              <span className={styles.actionIcon} aria-hidden="true">↻</span>
-              <span className={styles.actionLabel}>Update frequency</span>
-              <span className={styles.actionMeta}>{autoUpdates ? 'Auto' : `${updateSeconds}s`}</span>
-            </button>}
-            <a className={styles.actionRow} role="menuitem" href="/?desktop=1">
-              <span className={styles.actionIcon} aria-hidden="true">↗</span> Desktop view
-            </a>
             <div className={styles.actionDivider} role="separator" />
             {!closed && busy && (
               <button className={`${styles.actionRow} ${styles.actionDanger}`} role="menuitem"

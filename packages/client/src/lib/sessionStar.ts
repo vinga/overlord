@@ -1,3 +1,5 @@
+import type { OfficeSnapshot } from '../types';
+
 /** Starred sessions — the virtual "Starred" room above the room chips. */
 
 export function putStar(sessionId: string, starred: boolean): Promise<Response> {
@@ -20,4 +22,19 @@ export function roomsForStarred<T extends { id: string }>(shown: readonly T[], a
   if (!all) return [...shown];
   const seen = new Set(shown.map(r => r.id));
   return [...shown, ...all.filter(r => !seen.has(r.id))];
+}
+
+/** Reflect a confirmed star immediately, without waiting for a throttled tick. */
+export function applySessionStar(snapshot: OfficeSnapshot, id: string, starred: boolean): OfficeSnapshot {
+  let changed = false;
+  const rooms = snapshot.rooms.map(room => {
+    let roomChanged = false;
+    const sessions = room.sessions.map(session => {
+      if (session.sessionId !== id || !!session.starred === starred) return session;
+      roomChanged = true; return { ...session, starred };
+    });
+    if (!roomChanged) return room;
+    changed = true; return { ...room, sessions };
+  });
+  return changed ? { ...snapshot, rooms } : snapshot;
 }

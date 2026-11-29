@@ -7,6 +7,7 @@ import { findRow, groupSessions, type MobileHiddenRoom, type MobileRoomGroup, ty
 import { newSession, setRoomHidden } from './roomActions';
 import { SessionList } from './SessionList';
 import { Conversation } from './Conversation';
+import { AppMenu } from './AppMenu';
 import { SessionNavigation } from './SessionNavigation';
 import { useSessionSwipe, swipeDestination } from './useSessionSwipe';
 import { useMobileNetwork, mobileUpdateInterval, readNetworkMode, type NetworkMode } from './useMobileNetwork';
@@ -44,11 +45,14 @@ export default function MobileApp() {
     setUpdateSeconds(seconds); setAutoUpdates(auto); setNetworkMode(mode);
   }, []);
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const openAppMenu = useCallback(() => setAppMenuOpen(true), []);
+  const closeAppMenu = useCallback(() => setAppMenuOpen(false), []);
   const openUpdates = useCallback(() => setUpdatesOpen(true), []);
   const closeUpdates = useCallback(() => setUpdatesOpen(false), []);
 
 
-  const { snapshot, connected, connecting, sendMessage, confirmRead } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true, minIntervalMs, autoUpdates });
+  const { snapshot, connected, connecting, sendMessage, confirmRead, confirmStar } = useOfficeData(undefined, { focusOvrId: selectedId, lite: true, minIntervalMs, autoUpdates });
 
   // Hide / show is applied at once here and kept until the server's snapshot
   // agrees, so the list does not jump back while a lite update is pending.
@@ -172,10 +176,7 @@ export default function MobileApp() {
     () => (selected ? rooms.find(r => r.sessions.some(s => s.sessionId === selected.session.sessionId)) : undefined),
     [selected, rooms],
   );
-  const newHere = useMemo(
-    () => (selectedRoom ? () => startSession(selectedRoom) : undefined),
-    [selectedRoom, startSession],
-  );
+  const appMenuRooms = useMemo(() => sortRooms(rooms), [sortRooms, rooms]);
 
   return (
     <div className={styles.app} {...swipe}>
@@ -194,17 +195,15 @@ export default function MobileApp() {
           starredSessions={starredSessions}
           onNavigateView={navigateView}
           onSelectSession={openCarouselSession}
-          onUpdateSettings={openUpdates}
-          updateSeconds={updateSeconds}
-          autoUpdates={autoUpdates}
-          onNewSessionHere={newHere}
+          onStarChanged={confirmStar}
+          onAppMenu={openAppMenu}
+          appMenuOpen={appMenuOpen}
         />
       ) : (
         <SessionList
           list={list}
-          onUpdateSettings={openUpdates}
-          updateSeconds={updateSeconds}
-          autoUpdates={autoUpdates}
+          onAppMenu={openAppMenu}
+          appMenuOpen={appMenuOpen}
           loading={!snapshot}
           query={query}
           onQueryChange={setQuery}
@@ -217,7 +216,8 @@ export default function MobileApp() {
         />
       )}
       {!selectedId && <SessionNavigation row={null} starred={starredSessions} onNavigate={navigateView} onSelect={openCarouselSession}
-        onBack={closeSession} onMore={openUpdates} menuOpen={updatesOpen} />}
+        onBack={closeSession} menuOpen={false} />}
+      {appMenuOpen && <AppMenu onClose={closeAppMenu} onUpdates={openUpdates} autoUpdates={autoUpdates} updateSeconds={updateSeconds} rooms={appMenuRooms} activeRoom={selectedRoom} onNewSession={startSession} />}
       {updatesOpen && <UpdateSettings seconds={updateSeconds} autoUpdates={autoUpdates} networkMode={networkMode} network={network} onSave={saveUpdates} onClose={closeUpdates} />}
     </div>
   );

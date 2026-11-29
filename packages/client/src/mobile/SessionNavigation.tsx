@@ -20,7 +20,7 @@ export function SessionNavigation({ row, starred, onNavigate, onSelect, onBack, 
   onNavigate?: (direction: -1 | 1) => void;
   onSelect?: (id: string) => void;
   onBack: () => void;
-  onMore: () => void;
+  onMore?: () => void;
   menuOpen: boolean;
 }) {
   const ids = useMemo(() => starred.map(s => s.id), [starred]);
@@ -41,7 +41,9 @@ export function SessionNavigation({ row, starred, onNavigate, onSelect, onBack, 
         </div>
         <button className={styles.viewArrow} aria-label="Next view" disabled={!onNavigate || swipeDestination(ids, current, 1) === undefined} onClick={() => onNavigate?.(1)}>›</button>
       </div>
-      <button className={styles.bottomMore} aria-label={row ? 'More actions' : 'Update frequency'} aria-expanded={menuOpen} onClick={onMore}>⋯</button>
+      {row && onMore
+        ? <button className={styles.bottomMore} aria-label="Session actions" aria-expanded={menuOpen} onClick={onMore}>⋯</button>
+        : <span className={styles.bottomMore} aria-hidden="true" />}
     </nav>
   );
 }

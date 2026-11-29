@@ -35,7 +35,7 @@ it('offers thumb controls without repeating the session title or swipe instructi
     expect(navigate).toHaveBeenLastCalledWith(1);
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Back to sessions"]')!.click());
     expect(back).toHaveBeenCalledOnce();
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Session actions"]')!.click());
     expect(more).toHaveBeenCalledOnce();
     expect(host.textContent).not.toContain('swipe');
     expect(host.textContent).not.toContain('Project');

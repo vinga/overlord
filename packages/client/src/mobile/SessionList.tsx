@@ -4,6 +4,7 @@ import type { Session } from '../types';
 import { sessionDisplayName } from '../lib/sessionRef';
 import { ago, fetchInactive } from './roomActions';
 import { StatusBadge } from './StatusBadge';
+import { AppMenuButton } from './AppMenu';
 import { STARRED_ROOM_ID } from '../lib/sessionStar';
 import styles from './mobile.module.css';
 
@@ -129,11 +130,10 @@ function RoomSection({ room, collapsed, onToggle, onOpen, onOpenId, onMenu }: {
   );
 }
 
-export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpenId, onNewSession, onHideRoom, onShowRoom, notice, onUpdateSettings, updateSeconds, autoUpdates }: {
+export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpenId, onNewSession, onHideRoom, onShowRoom, notice, onAppMenu, appMenuOpen }: {
   list: MobileSessionList;
-  onUpdateSettings?: () => void;
-  updateSeconds?: number;
-  autoUpdates?: boolean;
+  onAppMenu?: () => void;
+  appMenuOpen?: boolean;
   loading: boolean;
   query: string;
   onQueryChange: (q: string) => void;
@@ -164,9 +164,8 @@ export function SessionList({ list, loading, query, onQueryChange, onOpen, onOpe
   return (
     <>
       <header className={styles.topBar}>
-        <img className={styles.brandIcon} src="/favicon.svg" alt="Overlord" width="28" height="28" />
+        <AppMenuButton onOpen={onAppMenu} expanded={appMenuOpen} />
         <h1 className={styles.title}>Sessions</h1>
-        {onUpdateSettings && <button className={styles.updateButton} onClick={onUpdateSettings} aria-label="Update frequency">↻ {autoUpdates ? 'Auto' : `${updateSeconds}s`}</button>}
       </header>
       <div className={styles.searchWrap}>
         <input

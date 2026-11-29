@@ -3,6 +3,7 @@ import type { OfficeSnapshot, TerminalMessage } from '../types';
 import { shareSnapshot } from '../lib/shareSnapshot';
 import { settleStates } from '../lib/settleStates';
 import { wsUrl } from '../lib/wsUrl';
+import { applySessionStar } from '../lib/sessionStar';
 import { applyReadReceipt } from '../lib/sessionRead';
 import { applyLiteUpdate, type LiteUpdate } from '../lib/liteUpdates';
 
@@ -29,6 +30,7 @@ interface UseOfficeDataResult {
   connecting: boolean;
   sendMessage: (msg: object) => boolean;
   confirmRead: (sessionId: string, key: string) => void;
+  confirmStar: (sessionId: string, starred: boolean) => void;
 }
 
 export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void, options?: UseOfficeDataOptions): UseOfficeDataResult {
@@ -76,6 +78,14 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
   const confirmRead = useCallback((sessionId: string, key: string) => {
     if (!rawRef.current) return;
     const next = applyReadReceipt(rawRef.current, sessionId, key);
+    if (next === rawRef.current) return;
+    rawRef.current = next;
+    applySnapshot();
+  }, [applySnapshot]);
+
+  const confirmStar = useCallback((sessionId: string, starred: boolean) => {
+    if (!rawRef.current) return;
+    const next = applySessionStar(rawRef.current, sessionId, starred);
     if (next === rawRef.current) return;
     rawRef.current = next;
     applySnapshot();
@@ -219,5 +229,5 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
     } catch { /* ignore */ }
   }, [focus, connected, feedLimit, minIntervalMs, autoUpdates]);
 
-  return { snapshot, connected, connecting, sendMessage, confirmRead };
+  return { snapshot, connected, connecting, sendMessage, confirmRead, confirmStar };
 }
