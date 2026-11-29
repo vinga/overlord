@@ -27,6 +27,7 @@ import { IntentSummarizer } from './ai/intentSummary.js';
 import { killClaudeWorker } from './ai/claudeQuery.js';
 import { sessionStore } from './session/sessionStore.js';
 import { globalSettingsStore } from './session/globalSettingsStore.js';
+import { installStopSpeechOnMute } from './speech/stopAgentSpeech.js';
 import { writeLiveAtShutdown, mergeForShutdown, consumeLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
 import { reapPreviousInstance } from './session/bootReaper.js';
 import { clearJiraTitleCache } from './session/jiraTitleCache.js';
@@ -687,6 +688,7 @@ initLogger(broadcastLogEntry);
 
 // Hydrate in-memory mirrors from disk.
 globalSettingsStore.load();
+installStopSpeechOnMute();
 sessionStore.loadAll();
 artifactStore.loadAll();
 

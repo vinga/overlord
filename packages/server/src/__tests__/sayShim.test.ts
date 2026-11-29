@@ -35,16 +35,20 @@ describe('bin/say shim', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'say-shim-'));
     log = path.join(dir, 'log');
     realSay = path.join(dir, 'real-say');
-    fs.writeFileSync(realSay, `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+    // SAY_SLOW=1: keeps "speaking" until killed, like a long sentence.
+    fs.writeFileSync(realSay, `#!/bin/sh\necho "$@" >> "${log}"\n[ -n "$SAY_SLOW" ] && exec sleep 29.7\nexit 0\n`, { mode: 0o755 });
   });
   afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   beforeEach(() => { posts = []; fs.rmSync(log, { force: true }); });
 
   // Async: the stub server lives in this process, so spawnSync would starve it.
-  const run = (args: string[], opts: { host?: string; input?: string; pty?: string } = {}) =>
+  const run = (args: string[], opts: { host?: string; input?: string; pty?: string; slow?: boolean } = {}) =>
     new Promise<{ status: number | null; stdout: string }>(resolve => {
       const p = spawn('bash', [SHIM, ...args], {
-        env: { ...process.env, OVERLORD_HOST: opts.host ?? base, OVERLORD_REAL_SAY: realSay, OVERLORD_PTY_ID: opts.pty ?? 'pty-1' },
+        env: {
+          ...process.env, OVERLORD_HOST: opts.host ?? base, OVERLORD_REAL_SAY: realSay, OVERLORD_PTY_ID: opts.pty ?? 'pty-1',
+          ...(opts.slow ? { SAY_SLOW: '1' } : {}),
+        },
       });
       let stdout = '';
       p.stdout.on('data', c => { stdout += c; });
@@ -69,6 +73,12 @@ describe('bin/say shim', () => {
     expect(posts).toEqual([{ ptyId: 'pty-1', text: 'Urgent action needed. Pods down' }]);
   });
 
+  it('muted: embedded speech commands are not shown', async () => {
+    muted = true;
+    const r = await run(['[[volm 1.0]] Loud [[slnc 200]]and clear']);
+    expect(r.stdout).toBe('🔇 say (muted): Loud and clear\n');
+  });
+
   it('muted: text from stdin', async () => {
     muted = true;
     const r = await run([], { input: 'from a pipe\n' });
@@ -79,6 +89,29 @@ describe('bin/say shim', () => {
     muted = true;
     await run(['-o', '/tmp/x.aiff', 'hello']);
     expect(spoken()).toBe('-o /tmp/x.aiff hello\n');
+  });
+
+  it('muted mid-sentence: the killed say\'s text goes to the conversation', async () => {
+    muted = false;
+    const done = run(['A long', 'sentence'], { slow: true });
+    for (let i = 0; i < 50 && !spoken(); i++) await new Promise(r => setTimeout(r, 50));
+    expect(spoken()).toBe('A long sentence\n');
+    muted = true;
+    // What the server does on mute: kill the real say (here: the stub's sleep).
+    spawn('pkill', ['-f', 'sleep 29.7']);
+    const r = await done;
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe('🔇 say (muted): A long sentence\n');
+    expect(posts).toEqual([{ ptyId: 'pty-1', text: 'A long sentence' }]);
+  });
+
+  it('killed while not muted: no post, the kill status passes through', async () => {
+    muted = false;
+    const done = run(['bye'], { slow: true });
+    for (let i = 0; i < 50 && !spoken(); i++) await new Promise(r => setTimeout(r, 50));
+    spawn('pkill', ['-f', 'sleep 29.7']);
+    expect((await done).status).toBe(143);
+    expect(posts).toEqual([]);
   });
 
   it('Overlord unreachable: falls through to the real say', async () => {

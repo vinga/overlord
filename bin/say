@@ -2,10 +2,12 @@
 # say — shim for macOS /usr/bin/say that honours Overlord's "mute agents' voice".
 # Linked as ~/.local/bin/say (earlier on PATH than /usr/bin) by install-agent-defaults.
 #
-#   not muted, or Overlord unreachable  → exec the real say, unchanged
+#   not muted, or Overlord unreachable  → the real say, same args
 #   muted → no sound; prints "🔇 say (muted): <text>" and adds the text to the
 #           session's conversation (OVERLORD_PTY_ID, else the nearest ancestor
 #           process Overlord knows)
+#   muted while speaking → Overlord kills the real say; the shim (still waiting
+#           on it) then prints and posts the text the same way
 #   -o / --output-file (render to a file, no audio) → always the real say
 # Works on macOS bash 3.2.
 
@@ -16,44 +18,64 @@ for a in "$@"; do
   case $a in -o|--output-file|--output-file=*|-o?*) exec "$REAL" "$@" ;; esac
 done
 
-muted=$(curl -fsS -m 1 "$BASE/api/speech/agent-muted" 2>/dev/null)
-case $muted in *'"muted":true'*) ;; *) exec "$REAL" "$@" ;; esac
-
 # Text: words after the options, or -f FILE, or stdin.
-text="" file="" rest=0
-while [ $# -gt 0 ]; do
-  if [ $rest = 1 ]; then text="${text:+$text }$1"; shift; continue; fi
-  case $1 in
+text="" file="" rest=0 i=1
+while [ $i -le $# ]; do
+  a=${!i}
+  if [ $rest = 1 ]; then text="${text:+$text }$a"; i=$((i + 1)); continue; fi
+  case $a in
     --) rest=1 ;;
-    -f|--input-file) file=$2; shift ;;
-    --input-file=*) file=${1#*=} ;;
-    -v|-r|-a|--voice|--rate|--audio-device|--network-send|--file-format|--data-format|--channels|--bit-rate|--quality) shift ;;
+    -f|--input-file) i=$((i + 1)); file=${!i} ;;
+    --input-file=*) file=${a#*=} ;;
+    -v|-r|-a|--voice|--rate|--audio-device|--network-send|--file-format|--data-format|--channels|--bit-rate|--quality) i=$((i + 1)) ;;
     -*) ;;
-    *) text="${text:+$text }$1" ;;
+    *) text="${text:+$text }$a" ;;
   esac
-  shift
-done
-if [ -z "$text" ]; then
-  if [ -n "$file" ] && [ "$file" != - ]; then text=$(cat "$file" 2>/dev/null)
-  elif [ ! -t 0 ]; then text=$(cat)
-  fi
-fi
-[ -n "$text" ] || exit 0
-
-echo "🔇 say (muted): $text"
-
-# Best effort: the line in the conversation. Never fail the caller.
-post() {
-  python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "text": sys.argv[3]}))' "$1" "$2" "$text" \
-    | curl -fsS -m 2 -X POST "$BASE/api/speech/muted-say" -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1
-}
-if [ -n "$OVERLORD_PTY_ID" ] && post ptyId "$OVERLORD_PTY_ID"; then exit 0; fi
-pid=$PPID i=0
-while [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ $i -lt 8 ]; do
-  ovr=$(curl -fsS -m 1 "$BASE/api/resolve?pid=$pid" 2>/dev/null \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["overlordId"])' 2>/dev/null)
-  if [ -n "$ovr" ]; then post overlordId "$ovr"; exit 0; fi
-  pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   i=$((i + 1))
 done
-exit 0
+piped=0
+if [ -z "$text" ]; then
+  if [ -n "$file" ] && [ "$file" != - ]; then text=$(cat "$file" 2>/dev/null)
+  elif [ ! -t 0 ]; then text=$(cat); piped=1
+  fi
+fi
+
+is_muted() {
+  case $(curl -fsS -m 1 "$BASE/api/speech/agent-muted" 2>/dev/null) in *'"muted":true'*) return 0 ;; esac
+  return 1
+}
+
+# Best effort: print the text and add it to the conversation. Never fail the caller.
+swallow() {
+  # Drop embedded speech commands ([[volm 0.5]], [[slnc 300]]) — not for reading.
+  text=$(printf '%s' "$text" | sed -E 's/\[\[[^]]*\]\] ?//g')
+  [ -n "$text" ] || exit 0
+  echo "🔇 say (muted): $text"
+  post() {
+    python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "text": sys.argv[3]}))' "$1" "$2" "$text" \
+      | curl -fsS -m 2 -X POST "$BASE/api/speech/muted-say" -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1
+  }
+  if [ -n "$OVERLORD_PTY_ID" ] && post ptyId "$OVERLORD_PTY_ID"; then exit 0; fi
+  local pid=$PPID n=0 ovr
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ $n -lt 8 ]; do
+    ovr=$(curl -fsS -m 1 "$BASE/api/resolve?pid=$pid" 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["overlordId"])' 2>/dev/null)
+    if [ -n "$ovr" ]; then post overlordId "$ovr"; exit 0; fi
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    n=$((n + 1))
+  done
+  exit 0
+}
+
+is_muted && swallow
+
+# Speak as a child, not exec: when muting kills it mid-sentence, the text
+# still reaches the conversation.
+if [ $piped = 1 ]; then printf '%s\n' "$text" | "$REAL" "$@" & else "$REAL" "$@" & fi
+child=$!
+trap 'kill $child 2>/dev/null; exit 130' INT
+trap 'kill $child 2>/dev/null; exit 143' TERM
+wait $child
+status=$?
+[ $status -gt 128 ] && is_muted && swallow
+exit $status

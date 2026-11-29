@@ -1314,7 +1314,11 @@ export class StateManager {
       state,
       lastActivity,
       lastMessage: transcript?.lastMessage,
-      activityFeed: transcript?.activityFeed,
+      // Muted `say` lines live only on the Session object — carry them across a rebuild.
+      activityFeed: existingSession?.mutedSpeechItems?.length
+        ? mergeByTime(transcript?.activityFeed ?? [], existingSession.mutedSpeechItems)
+        : transcript?.activityFeed,
+      mutedSpeechItems: existingSession?.mutedSpeechItems,
       model: transcript?.model,
       inputTokens: transcript?.inputTokens,
       compactCount: transcript?.compactCount,

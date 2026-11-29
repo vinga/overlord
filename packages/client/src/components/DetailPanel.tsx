@@ -1414,6 +1414,7 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
   return (
     <>
       {segments.map((seg, segIdx) => {
+          // A `say` muted (or cut off by muting) reads as the agent's reply.
         if (seg.type === 'progress') {
           const card = progressCards?.get(seg.toolUseId);
           if (!card || !progressSessionId) return null;
@@ -1460,11 +1461,14 @@ function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, c
         if (seg.type === 'speech') {
           const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
           return (
-            <div key={segIdx} className={styles.speechLine} data-ts={seg.item.timestamp}
-              title="Said with `say` while agents' voice is muted">
-              <span className={styles.speechLabel} aria-label="Muted speech">🔇 said</span>
-              <span className={styles.speechText}>{seg.item.content}</span>
-              {t && <span className={styles.speechTime}>{t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+            <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
+              <div className={`${styles.transcriptBubble} ${styles.speechBubble}`}>
+                <div className={styles.speechHeader} title="Said with `say` while agents' voice was muted">
+                  <span aria-hidden>🔇</span> said aloud — muted
+                  {t && <span className={styles.speechTime}>{t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+                </div>
+                <div className={styles.speechText}>{seg.item.content}</div>
+              </div>
             </div>
           );
         }

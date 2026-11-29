@@ -42,17 +42,21 @@ if [ "$1" = "__run" ]; then
   with_client=$2
   cd "$ROOT" || exit 1
   ports="3173"; [ "$with_client" = 1 ] && ports="3173 5173"
+  # Only the process LISTENING on the port. A bare `lsof -ti:3173` also lists
+  # every client connected to it — Vite proxies /api and /ws to 3173, so a
+  # server-only restart used to kill the client too and leave 5173 dead.
+  listeners() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null; }
 
   # SIGTERM first: the server records its live sessions for auto-resume on the
   # way down. Give it up to 5s before SIGKILL.
-  for p in $ports; do pids=$(lsof -ti:"$p" 2>/dev/null); [ -n "$pids" ] && kill $pids 2>/dev/null; done
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill $pids 2>/dev/null; done
   for i in $(seq 1 50); do
     busy=0
-    for p in $ports; do [ -n "$(lsof -ti:"$p" 2>/dev/null)" ] && busy=1; done
+    for p in $ports; do [ -n "$(listeners "$p")" ] && busy=1; done
     [ "$busy" = 0 ] && break
     sleep 0.1
   done
-  for p in $ports; do pids=$(lsof -ti:"$p" 2>/dev/null); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; done
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; done
 
   # Append, never overwrite: back-to-back restarts used to erase the evidence.
   start() { # <log> <workspace>
