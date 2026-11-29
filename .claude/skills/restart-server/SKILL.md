@@ -32,7 +32,14 @@ bin/ovr-restart            # server only (3173); Vite keeps running
 bin/ovr-restart --client   # also the client (vite.config / VITE_* changes)
 ```
 
-It prints `server:200` when the new server answers.
+It prints the result's first line:
+
+- `server:200` — the server this restart started answers.
+- `server:fail` — it did not answer within 60 s. The result file has the last lines of its output.
+- `server:other` — port 3173 answers, but not from this restart's server (someone else restarted meanwhile).
+
+Each attempt's own server output is kept in `/tmp/overlord-restarts/` (last 10), so a tool that
+truncates `/tmp/overlord-server.log` cannot erase why an attempt failed.
 
 - **It survives the server's death.** Stopping the server kills every embedded PTY and its whole
   process tree, so the script hands the work to a copy of itself in a new session (reparented to

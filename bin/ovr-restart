@@ -16,6 +16,12 @@ LOCK=/tmp/overlord-restart.lock
 SERVER_LOG=/tmp/overlord-server.log
 CLIENT_LOG=/tmp/overlord-client.log
 COOLDOWN=${OVR_RESTART_COOLDOWN:-90}
+# How long the new server gets to answer before the restart is reported failed.
+START_TIMEOUT=${OVR_RESTART_TIMEOUT:-60}
+# Each attempt's own server output, kept apart from the shared log, which
+# other tools may truncate.
+ATTEMPT_DIR=/tmp/overlord-restarts
+KEEP_ATTEMPTS=10
 
 usage() {
   cat <<EOF
@@ -31,7 +37,13 @@ Refuses (exit 3) while another restart is running, or within ${COOLDOWN}s of the
 previous one: sessions come back two at a time after a restart, and stopping
 the server again mid-way interrupts that. Wait, or pass --force.
 
+Result ($RESULT), first line:
+  server:200    the server this restart started answers
+  server:fail   it did not answer within ${START_TIMEOUT}s; the result has its log tail
+  server:other  something answers, but not the server this restart started
+
 Logs are appended: $SERVER_LOG  $CLIENT_LOG
+Each attempt's server output is also kept in $ATTEMPT_DIR (last $KEEP_ATTEMPTS).
 EOF
 }
 
@@ -59,25 +71,62 @@ if [ "$1" = "__run" ]; then
   done
   for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; done
 
+  mkdir -p "$ATTEMPT_DIR"
+  attempt="$ATTEMPT_DIR/server-$(date '+%Y%m%d-%H%M%S').log"
+  # Keep the newest attempts only.
+  ls -1t "$ATTEMPT_DIR"/server-*.log 2>/dev/null | tail -n +"$KEEP_ATTEMPTS" | while read -r old; do rm -f "$old"; done
+
   # Append, never overwrite: back-to-back restarts used to erase the evidence.
-  start() { # <log> <workspace>
+  # The server's output also goes to this attempt's own file (tee), so a tool
+  # that truncates the shared log cannot take the evidence with it.
+  start() { # <log> <workspace> [attempt-file]
     [ -f "$1" ] && tail -n 20000 "$1" > "$1.trim" && mv "$1.trim" "$1"
     echo "==== restart $(date '+%Y-%m-%d %H:%M:%S') ====" >> "$1"
     # A server started from inside a Claude session must not pass that
     # session's markers on to the sessions it spawns.
-    env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
-      nohup npm run dev --workspace="$2" >> "$1" 2>&1 &
+    if [ -n "$3" ]; then
+      env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+        nohup sh -c 'npm run dev --workspace="$1" 2>&1 | tee -a "$2" >> "$3"' sh "$2" "$3" "$1" >/dev/null 2>&1 &
+    else
+      env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+        nohup npm run dev --workspace="$2" >> "$1" 2>&1 &
+    fi
+    started_pid=$!
   }
-  start "$SERVER_LOG" packages/server
+  start "$SERVER_LOG" packages/server "$attempt"
+  server_root=$started_pid
   [ "$with_client" = 1 ] && start "$CLIENT_LOG" packages/client
 
+  # Is <pid> a descendant of <root>? Walks parent pids up to init.
+  descends() { # <pid> <root>
+    p=$1
+    while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+      [ "$p" = "$2" ] && return 0
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+  }
+
   code=000
-  for i in $(seq 1 300); do
+  deadline=$(( $(date +%s) + START_TIMEOUT ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 1 http://localhost:3173/api/info 2>/dev/null)
     [ "$code" = "200" ] && break
-    sleep 0.1
+    sleep 0.2
   done
-  echo "server:$code" > "$RESULT"
+
+  if [ "$code" = "200" ]; then
+    # A 200 alone does not say whose server it is: another restart may have
+    # brought one up meanwhile, which used to be reported as this one's.
+    listener=$(lsof -ti:3173 -sTCP:LISTEN 2>/dev/null | head -1)
+    if [ -n "$listener" ] && descends "$listener" "$server_root"; then
+      echo "server:200" > "$RESULT"
+    else
+      { echo "server:other"; echo "Port 3173 answers, but from pid ${listener:-?}, not this restart's server (pid $server_root)."; echo "This attempt's log: $attempt"; } > "$RESULT"
+    fi
+  else
+    { echo "server:fail"; echo "No answer on 3173 within ${START_TIMEOUT}s (last code $code). This attempt's log: $attempt"; echo "--- last lines ---"; tail -n 25 "$attempt" 2>/dev/null; } > "$RESULT"
+  fi
   rmdir "$LOCK" 2>/dev/null
   exit 0
 fi
@@ -117,6 +166,7 @@ subprocess.Popen(['/bin/bash', sys.argv[1], '__run', sys.argv[2]], start_new_ses
 PY
 
 # If this shell lives inside Overlord it is killed about here. That is fine.
-for i in $(seq 1 400); do [ -f "$RESULT" ] && break; sleep 0.1; done
+wait_until=$(( $(date +%s) + START_TIMEOUT + 15 ))
+while [ ! -f "$RESULT" ] && [ "$(date +%s)" -lt "$wait_until" ]; do sleep 0.2; done
 cat "$RESULT" 2>/dev/null || echo "server:pending (see $RESULT, $SERVER_LOG)"
 echo "Logs: $SERVER_LOG $CLIENT_LOG"
