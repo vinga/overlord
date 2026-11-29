@@ -1027,8 +1027,8 @@
   background: var(--m-accent);
 }
 
-.langBtnOn .notesDot {
-  background: var(--m-accent-ink);
+.notesTab .notesDot {
+  flex: none;
 }
 
 .menuDot {
@@ -1044,8 +1044,37 @@
 
 .notesScopes {
   display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  border-bottom: 2px solid var(--m-border);
+}
+
+/* Equal-width tabs; the active one is underlined in the accent colour. */
+.notesTab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--m-tap);
+  margin-bottom: -2px;
+  padding: 0 0.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--m-text-2) !important;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 3px solid transparent !important;
+  border-radius: 0 !important;
+}
+
+.notesTabOn {
+  color: var(--m-text) !important;
+  border-bottom-color: var(--m-accent) !important;
+}
+
+.notesTabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .notesText {

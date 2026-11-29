@@ -146,9 +146,10 @@ export function NotesSheet({ sessionId, cwd, roomName, filled, onEdit, onClose }
       <div className={styles.notesScopes} role="tablist" aria-label="Whose notes">
         {scopes.map(s => (
           <button key={s.id} role="tab" aria-selected={scope === s.id}
-            className={`${styles.langBtn} ${scope === s.id ? styles.langBtnOn : ''}`}
+            className={`${styles.notesTab} ${scope === s.id ? styles.notesTabOn : ''}`}
             onClick={() => pick(s.id)}>
-            {s.label}{filled[s.id] && <span className={styles.notesDot} aria-label="has notes" />}
+            <span className={styles.notesTabLabel}>{s.label}</span>
+            {filled[s.id] && <span className={styles.notesDot} aria-label="has notes" />}
           </button>
         ))}
       </div>
