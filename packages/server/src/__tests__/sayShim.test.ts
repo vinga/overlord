@@ -36,7 +36,8 @@ describe('bin/say shim', () => {
     log = path.join(dir, 'log');
     realSay = path.join(dir, 'real-say');
     // SAY_SLOW=1: keeps "speaking" until killed, like a long sentence.
-    fs.writeFileSync(realSay, `#!/bin/sh\necho "$@" >> "${log}"\n[ -n "$SAY_SLOW" ] && exec sleep 29.7\nexit 0\n`, { mode: 0o755 });
+    // `-v ?` lists voices like the real say (a name with spaces, then Polish).
+    fs.writeFileSync(realSay, `#!/bin/sh\nif [ "$1" = -v ] && [ "$2" = '?' ]; then printf 'Eddy (English (UK)) en_GB    # Hello\\nZosia               pl_PL    # Hi\\n'; exit 0; fi\necho "$@" >> "${log}"\n[ -n "$SAY_SLOW" ] && exec sleep 29.7\nexit 0\n`, { mode: 0o755 });
   });
   afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   beforeEach(() => { posts = []; fs.rmSync(log, { force: true }); });
@@ -62,6 +63,19 @@ describe('bin/say shim', () => {
     expect((await run(['-v', 'Samantha', 'hello'])).status).toBe(0);
     expect(spoken()).toBe('-v Samantha hello\n');
     expect(posts).toEqual([]);
+  });
+
+  it('Polish text without -v gets the installed pl_PL voice', async () => {
+    muted = false;
+    await run(['Serwer jest gotowy, wdrożenie zakończone.']);
+    expect(spoken()).toBe('-v Zosia Serwer jest gotowy, wdrożenie zakończone.\n');
+  });
+
+  it('English text, or an explicit -v, keeps its voice', async () => {
+    muted = false;
+    await run(['Deploy finished.']);
+    await run(['-v', 'Daniel', 'Wdrożenie gotowe']);
+    expect(spoken()).toBe('Deploy finished.\n-v Daniel Wdrożenie gotowe\n');
   });
 
   it('muted: no sound, prints the text, posts it to the session', async () => {

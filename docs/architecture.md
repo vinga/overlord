@@ -357,6 +357,8 @@ PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-mute
 (1 s timeout):
 
 - **not muted / server down** → runs `/usr/bin/say "$@"` as a child and waits (fail-open: an alert is never lost because Overlord is off);
+- **no `-v` and Polish text** (diacritics or common Polish words) → adds `-v <first pl_PL voice>`
+  from `say -v '?'` (e.g. Zosia); the default voice is usually English. Other text keeps the default;
 - **`-o` / `--output-file`** → always the real `say` (renders a file, no audio);
 - **muted** → no sound; prints `🔇 say (muted): <text>` and `POST /api/speech/muted-say`
   with `ptyId` (`OVERLORD_PTY_ID`) or, failing that, the nearest ancestor pid

@@ -69,9 +69,20 @@ swallow() {
 
 is_muted && swallow
 
+# No -v given: Polish text gets an installed pl_PL voice — the default voice is
+# usually English and mangles it. Anything else keeps the default voice.
+voice_args=()
+case " $* " in *" -v"*|*" --voice"*) has_voice=1 ;; *) has_voice=0 ;; esac
+if [ $has_voice = 0 ] && printf ' %s ' "$text" | tr '[:upper:]' '[:lower:]' \
+    | grep -qE 'ą|ć|ę|ł|ń|ó|ś|ź|ż|Ą|Ć|Ę|Ł|Ń|Ó|Ś|Ź|Ż|[ ,.!?](jest|nie|czy|jak|dla|oraz|jeszcze|teraz|tylko|bardzo|dobrze|gotowe)[ ,.!?]'; then
+  pl=$("$REAL" -v '?' 2>/dev/null | sed -nE 's/^(.*[^ ]) +pl_PL +#.*/\1/p' | head -1)
+  [ -n "$pl" ] && voice_args=(-v "$pl")
+fi
+
 # Speak as a child, not exec: when muting kills it mid-sentence, the text
 # still reaches the conversation.
-if [ $piped = 1 ]; then printf '%s\n' "$text" | "$REAL" "$@" & else "$REAL" "$@" & fi
+if [ $piped = 1 ]; then printf '%s\n' "$text" | "$REAL" ${voice_args[@]+"${voice_args[@]}"} "$@" &
+else "$REAL" ${voice_args[@]+"${voice_args[@]}"} "$@" & fi
 child=$!
 trap 'kill $child 2>/dev/null; exit 130' INT
 trap 'kill $child 2>/dev/null; exit 143' TERM
