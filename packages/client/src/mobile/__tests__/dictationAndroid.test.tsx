@@ -6,6 +6,8 @@ import { useDictation } from '../useDictation';
 import { playCue } from '../../lib/voiceSounds';
 
 vi.mock('../../lib/voiceSounds', () => ({ playCue: vi.fn(), unlockCues: vi.fn() }));
+vi.mock('../cueSettings', () => ({ readCueSettings: () => cueSettings }));
+let cueSettings = { sound: true, vibrate: false };
 
 /** A recognizer that behaves like Chrome on Android: one session across
  *  pauses, every result restating the whole phrase, and no `onend` until
@@ -99,4 +101,15 @@ describe('voice note on Android (no phrase end)', () => {
     act(() => { vi.advanceTimersByTime(300); });
     expect(playCue).toHaveBeenLastCalledWith('cancel', 3.5);
   });
+
+  it('confirms with neither sound nor vibration when both are off', () => {
+    cueSettings = { sound: false, vibrate: false };
+    vi.mocked(playCue).mockClear();
+    act(() => api.start(''));
+    act(() => { AndroidRecognition.last!.say('gotowe over'); vi.advanceTimersByTime(1500); });
+    expect(sent).toEqual(['gotowe']);
+    expect(playCue).not.toHaveBeenCalled();
+    cueSettings = { sound: true, vibrate: false };
+  });
 });
+

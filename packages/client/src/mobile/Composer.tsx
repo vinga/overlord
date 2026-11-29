@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DICTATION_LANGS, SPOKEN_QUESTION_MARK, useDictation, type DictationWords } from './useDictation';
+import { readCueSettings, writeCueSettings, type CueSettings } from './cueSettings';
 import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import styles from './mobile.module.css';
 
@@ -99,6 +100,8 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   const words = useDictationWords();
   const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), onSend: sendText });
   const [helpOpen, setHelpOpen] = useState(false);
+  const [cues, setCuesState] = useState<CueSettings>(readCueSettings);
+  const setCues = (next: CueSettings) => { setCuesState(next); writeCueSettings(next); };
   const quote = (setting: string | undefined, max = 3) =>
     (setting ?? '').split(',').map(w => w.trim()).filter(Boolean).slice(0, max).map(w => `“${w}”`).join(' / ');
   const toggleMic = () => { if (dictation.listening) dictation.stop(); else dictation.start(text); };
@@ -130,6 +133,13 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
               <dd>say {quote(SPOKEN_QUESTION_MARK.join(','))}</dd>
             </dl>
             <p className={styles.cmdNote}>All of them work in English and Polish dictation alike.</p>
+            <div className={styles.sheetSubtitle}>When a voice note is sent or cancelled</div>
+            <div className={styles.toggleRow}>
+              <button className={`${styles.langBtn} ${cues.sound ? styles.langBtnOn : ''}`} aria-pressed={cues.sound}
+                onClick={() => setCues({ ...cues, sound: !cues.sound })}>Sound</button>
+              <button className={`${styles.langBtn} ${cues.vibrate ? styles.langBtnOn : ''}`} aria-pressed={cues.vibrate}
+                onClick={() => setCues({ ...cues, vibrate: !cues.vibrate })}>Vibration</button>
+            </div>
             <button className={styles.secondaryBtn} onClick={() => setHelpOpen(false)}>Close</button>
           </div>
         </div>

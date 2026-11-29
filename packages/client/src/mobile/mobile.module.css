@@ -961,6 +961,21 @@
   color: var(--m-text);
 }
 
+.sheetSubtitle {
+  font-size: 0.89rem;
+  font-weight: 600;
+  color: var(--m-text-2);
+}
+
+.toggleRow {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.toggleRow button {
+  flex: 1;
+}
+
 .cmdNote {
   font-size: 0.89rem;
   color: var(--m-text-2);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchTrailingPhrase } from '../lib/voiceGrammar';
 import { INTERIM_STOP_PAUSE_MS, STOP_PAUSE_MS } from '../lib/voiceConfig';
 import { playCue, unlockCues } from '../lib/voiceSounds';
+import { readCueSettings } from './cueSettings';
 
 /** Languages the mic can be switched between. The first is the fallback. */
 export const DICTATION_LANGS = [
@@ -107,11 +108,13 @@ function recognitionCtor(): (new () => Recognition) | null {
  * Confirm a spoken send / cancel with the voice-control blip. Louder than the
  * desktop's (a phone speaker, at arm's length) and a moment after the
  * recognizer lets go of the microphone — while it holds it, Android can route
- * or duck page audio so the blip is lost. Sound only: a buzz on top was too
- * much.
+ * or duck page audio so the blip is lost.
  */
 function phoneCue(cue: 'send' | 'cancel'): void {
-  setTimeout(() => playCue(cue, 3.5), 180);
+  // Sound, vibration, both or neither: chosen in the voice sheet (ⓘ).
+  const { sound, vibrate } = readCueSettings();
+  if (vibrate) { try { navigator.vibrate?.(cue === 'send' ? 30 : [20, 60, 20]); } catch { /* no vibration */ } }
+  if (sound) setTimeout(() => playCue(cue, 3.5), 180);
 }
 
 function readLang(): DictationLang {
