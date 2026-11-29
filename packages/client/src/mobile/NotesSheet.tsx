@@ -141,7 +141,7 @@ export function NotesSheet({ sessionId, cwd, roomName, filled, onEdit, onClose }
       <header className={styles.notesHeader}>
         <h2 className={styles.notesTitle}>Notes</h2>
         <span className={`${styles.notesStatus} ${state === 'failed' || state === 'unreadable' ? styles.notesFailed : ''}`} role="status">{status}</span>
-        <button className={`${styles.primaryBtn} ${styles.notesDone}`} onClick={close}>Done</button>
+        <button className={`${styles.primaryBtn} ${styles.notesDone}`} onClick={close}>Close</button>
       </header>
       <div className={styles.notesScopes} role="tablist" aria-label="Whose notes">
         {scopes.map(s => (

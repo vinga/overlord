@@ -111,7 +111,7 @@ export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void 
       <header className={styles.notesHeader}>
         <h2 className={styles.notesTitle}>Details</h2>
         <span className={styles.notesStatus} />
-        <button className={`${styles.primaryBtn} ${styles.notesDone}`} onClick={onClose}>Done</button>
+        <button className={`${styles.primaryBtn} ${styles.notesDone}`} onClick={onClose}>Close</button>
       </header>
       <div className={styles.detailsBody}>
         {!details && (failed
