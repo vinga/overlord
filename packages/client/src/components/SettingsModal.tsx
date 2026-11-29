@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { GlobalSettings } from '../types';
 import { useDockMode, type DockMode } from '../hooks/useOrientation';
-import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
+import { parseLanguages, resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
 import { KOKORO_VOICES, kokoro, type KokoroState } from '../lib/kokoroVoice';
 import { ReplyVoice } from '../lib/speechOutput';
 import { LazyMcpSettings } from './LazyMcpSettings';
@@ -95,7 +95,8 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
   const [startWord, setLocalStartWord] = useState(voice.startWord);
   const [stopWord, setLocalStopWord] = useState(voice.stopWord);
   const [cancelWord, setLocalCancelWord] = useState(voice.cancelWord);
-  const [voiceLang, setLocalVoiceLang] = useState(voice.lang);
+  const [voiceLangs, setLocalVoiceLangs] = useState(voice.languages);
+  const langChoices = parseLanguages(voice.languages);
 
   const [jiraBaseUrl, setLocalJiraBaseUrl] = useState(settings.jiraBaseUrl ?? '');
   const [jiraProjects, setLocalJiraProjects] = useState(settings.jiraProjects ?? '');
@@ -120,7 +121,7 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
   useEffect(() => { setLocalStartWord(voice.startWord); }, [voice.startWord]);
   useEffect(() => { setLocalStopWord(voice.stopWord); }, [voice.stopWord]);
   useEffect(() => { setLocalCancelWord(voice.cancelWord); }, [voice.cancelWord]);
-  useEffect(() => { setLocalVoiceLang(voice.lang); }, [voice.lang]);
+  useEffect(() => { setLocalVoiceLangs(voice.languages); }, [voice.languages]);
 
   useEffect(() => { setLocalJiraBaseUrl(settings.jiraBaseUrl ?? ''); }, [settings.jiraBaseUrl]);
   useEffect(() => { setLocalJiraProjects(settings.jiraProjects ?? ''); }, [settings.jiraProjects]);
@@ -478,18 +479,36 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
               />
               <SpeechEngineRow engine={voice.provider} onChange={patchVoice} />
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>Language</span>
+                <span className={styles.fieldLabel}>Languages</span>
                 <span className={styles.fieldHint}>
-                  BCP-47 tag handed to the recognizer, e.g. <code>en-US</code>, <code>pl-PL</code>. Overridable per worker.
+                  The ones the mic switches between — the chip next to the laptop mic and the buttons on the phone.
+                  Comma-separated BCP-47 tags, e.g. <code>en-US, pl-PL, de-DE</code>.
+                  {voice.provider === 'macos' && <> Check one with <code>overlord-speech --selftest de-DE</code>.</>}
                 </span>
                 <input
                   className={styles.input}
                   type="text"
-                  value={voiceLang}
-                  onChange={(e) => setLocalVoiceLang(e.target.value)}
-                  onBlur={() => { if (voiceLang.trim() !== voice.lang) patchVoice({ lang: voiceLang.trim() }); }}
+                  value={voiceLangs}
+                  onChange={(e) => setLocalVoiceLangs(e.target.value)}
+                  onBlur={() => { if (voiceLangs.trim() !== voice.languages) patchVoice({ languages: voiceLangs.trim() }); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                 />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Language</span>
+                <span className={styles.fieldHint}>The one in use now on the laptop. Overridable per worker.</span>
+                <select
+                  className={styles.input}
+                  value={voice.lang}
+                  onChange={(e) => patchVoice({ lang: e.target.value })}
+                >
+                  {!langChoices.some(l => l.code === voice.lang) && (
+                    <option value={voice.lang}>{voice.lang}</option>
+                  )}
+                  {langChoices.map(l => (
+                    <option key={l.code} value={l.code}>{l.code}{l.label !== l.code ? ` (${l.label})` : ''}</option>
+                  ))}
+                </select>
               </label>
             </div>
 

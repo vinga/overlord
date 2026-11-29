@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { DICTATION_LANGS, SPOKEN_QUESTION_MARK, useDictation, type DictationWords } from './useDictation';
+import { DEFAULT_DICTATION_LANGS, SPOKEN_QUESTION_MARK, useDictation, type DictationWords } from './useDictation';
 import { readCueSettings, readVoiceDebug, writeCueSettings, writeVoiceDebug, type CueSettings } from './cueSettings';
-import { resolveVoiceConfig, type VoiceInputConfig } from '../lib/voiceConfig';
+import { parseLanguages, resolveVoiceConfig, type VoiceInputConfig, type VoiceLanguage } from '../lib/voiceConfig';
 import styles from './mobile.module.css';
 
 const DRAFT_PREFIX = 'overlord:mobileDraft:';
@@ -20,18 +20,19 @@ function writeDraft(key: string, value: string): void {
  * Message box. Enter makes a new line and only the button sends: on a touch
  * keyboard a send-on-Enter fires half-written messages at a running agent.
  */
-/** The voice words from the desktop's settings, fetched once per page. Not in
- *  the lite snapshot, which carries only what the list needs. */
-let wordsCache: Promise<DictationWords | null> | null = null;
-function loadWords(): Promise<DictationWords | null> {
-  wordsCache ??= fetch('/api/settings')
+/** The voice words and languages from the desktop's settings, fetched once
+ *  per page. Not in the lite snapshot, which carries only what the list needs. */
+interface VoiceSettings { words: DictationWords; langs: VoiceLanguage[] }
+let voiceCache: Promise<VoiceSettings | null> | null = null;
+function loadVoice(): Promise<VoiceSettings | null> {
+  voiceCache ??= fetch('/api/settings')
     .then(r => (r.ok ? r.json() as Promise<{ voiceInput?: Partial<VoiceInputConfig> }> : null))
     .then(s => {
       const cfg = resolveVoiceConfig(s?.voiceInput);
-      return { stop: cfg.stopWord, cancel: cfg.cancelWord };
+      return { words: { stop: cfg.stopWord, cancel: cfg.cancelWord }, langs: parseLanguages(cfg.languages) };
     })
-    .catch(() => { wordsCache = null; return null; });
-  return wordsCache;
+    .catch(() => { voiceCache = null; return null; });
+  return voiceCache;
 }
 
 /** How Chrome's Polish recognizer writes an English stop word: "over" comes
@@ -49,14 +50,14 @@ function dictationLang(): string {
   try { return localStorage.getItem('overlord:mobileDictationLang') ?? navigator.language; } catch { return navigator.language; }
 }
 
-function useDictationWords(): DictationWords | null {
-  const [words, setWords] = useState<DictationWords | null>(null);
+function useVoiceSettings(): VoiceSettings | null {
+  const [voice, setVoice] = useState<VoiceSettings | null>(null);
   useEffect(() => {
     let alive = true;
-    void loadWords().then(w => { if (alive) setWords(w); });
+    void loadVoice().then(v => { if (alive) setVoice(v); });
     return () => { alive = false; };
   }, []);
-  return words;
+  return voice;
 }
 
 export function Composer({ draftKey, connected, compacting, onSend }: {
@@ -97,8 +98,9 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
   // Voice note: speech lands in the box as text. Ending with the stop word
   // and a pause ("… over") sends it, as with the desktop's voice control;
   // the cancel word clears what was said.
-  const words = useDictationWords();
-  const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), onSend: sendText });
+  const voice = useVoiceSettings();
+  const words = voice?.words ?? null;
+  const dictation = useDictation(onChange, { words: wordsFor(words, dictationLang()), langs: voice?.langs, onSend: sendText });
   const [helpOpen, setHelpOpen] = useState(false);
   const [cues, setCuesState] = useState<CueSettings>(readCueSettings);
   const setCues = (next: CueSettings) => { setCuesState(next); writeCueSettings(next); };
@@ -162,7 +164,7 @@ export function Composer({ draftKey, connected, compacting, onSend }: {
           <button className={styles.langBtn} onClick={() => setHelpOpen(true)} aria-label="Voice commands">
             ⓘ
           </button>
-          {DICTATION_LANGS.map(l => (
+          {(voice?.langs ?? DEFAULT_DICTATION_LANGS).map(l => (
             <button
               key={l.code}
               className={`${styles.langBtn} ${dictation.lang === l.code ? styles.langBtnOn : ''}`}

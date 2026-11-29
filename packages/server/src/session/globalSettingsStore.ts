@@ -27,6 +27,9 @@ export interface VoiceInputConfig {
   activation: VoiceActivation;
   /** BCP-47 tag handed to the recognizer, e.g. 'en-US', 'pl-PL'. */
   lang: string;
+  /** Languages the mic can be switched between (laptop chip, phone buttons):
+   *  comma-separated BCP-47 tags. */
+  languages: string;
   /** Opens capture. Nothing leaves the client until this matches. */
   startWord: string;
   /** Commits the utterance. Honoured only utterance-final and only after a
@@ -62,6 +65,7 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   provider: 'webspeech',
   activation: 'push',
   lang: 'en-US',
+  languages: 'en-US, pl-PL',
   // Spellings Chrome often hears for the start word.
   startWord: 'overlord, overload, over lord',
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
@@ -303,6 +307,10 @@ function wordSet(value: string | undefined, fallback: string): Set<string> {
   return new Set(splitWords(value ?? fallback));
 }
 
+/** Loose BCP-47: primary subtag plus optional region/script subtags. */
+const LANG_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i;
+const MAX_LANGUAGES = 8;
+
 /** Field-by-field validation. Anything invalid is dropped, never coerced into a
  *  surprising value — a dropped key falls back to VOICE_DEFAULTS on read. */
 function sanitizeVoice(input: Partial<VoiceInputConfig>): Partial<VoiceInputConfig> {
@@ -318,8 +326,14 @@ function sanitizeVoice(input: Partial<VoiceInputConfig>): Partial<VoiceInputConf
   if (typeof input.kokoroVoice === 'string' && /^[a-z]{2}_[a-z]+$/.test(input.kokoroVoice)) out.kokoroVoice = input.kokoroVoice;
   if (typeof input.lang === 'string') {
     const lang = input.lang.trim();
-    // Loose BCP-47: primary subtag plus optional region/script subtags.
-    if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(lang)) out.lang = lang;
+    if (LANG_TAG.test(lang)) out.lang = lang;
+  }
+  if (typeof input.languages === 'string') {
+    const seen = new Set<string>();
+    const tags = input.languages.split(',').map(t => t.trim())
+      .filter(t => LANG_TAG.test(t) && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()))
+      .slice(0, MAX_LANGUAGES);
+    if (tags.length > 0) out.languages = tags.join(', ');
   }
   for (const key of VOICE_WORD_KEYS) {
     const raw = input[key];

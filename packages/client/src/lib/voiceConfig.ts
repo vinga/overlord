@@ -21,6 +21,8 @@ export interface VoiceInputConfig {
   provider: SpeechEngine;
   activation: VoiceActivation;
   lang: string;
+  /** Languages the mic can be switched between: comma-separated BCP-47 tags. */
+  languages: string;
   startWord: string;
   stopWord: string;
   cancelWord: string;
@@ -43,6 +45,7 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   provider: 'webspeech',
   activation: 'push',
   lang: 'en-US',
+  languages: 'en-US, pl-PL',
   // Spellings Chrome often hears for the start word.
   startWord: 'overlord, overload, over lord',
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
@@ -79,6 +82,27 @@ export const FOLLOW_UP_IDLE_MS = 5 * 60_000;
 
 /** Stay-on session: a quiet reminder cue this often while the mic waits. */
 export const REMINDER_INTERVAL_MS = 60_000;
+
+export interface VoiceLanguage { code: string; label: string }
+
+/** The switchable languages, labelled for a chip: the primary subtag in
+ *  capitals (`pl-PL` → `PL`), or the full tag when two variants of one
+ *  language are listed (`en-US`, `en-GB`). Never empty. */
+export function parseLanguages(list: string | undefined): VoiceLanguage[] {
+  const codes = (list ?? '').split(',').map(t => t.trim()).filter(Boolean);
+  const unique = codes.filter((c, i) => codes.findIndex(x => x.toLowerCase() === c.toLowerCase()) === i);
+  const use = unique.length > 0 ? unique : VOICE_DEFAULTS.languages.split(',').map(t => t.trim());
+  const primary = (c: string) => c.split('-')[0].toUpperCase();
+  return use.map(code => ({
+    code,
+    label: use.filter(c => primary(c) === primary(code)).length > 1 ? code : primary(code),
+  }));
+}
+
+/** Label for a tag that may not be in the list. */
+export function languageLabel(code: string, langs: VoiceLanguage[]): string {
+  return langs.find(l => l.code.toLowerCase() === code.toLowerCase())?.label ?? code.split('-')[0].toUpperCase();
+}
 
 /** defaults < global < per-session override. The single precedence rule — both
  *  the agent hook and the settings UI call this, so the effective value is never

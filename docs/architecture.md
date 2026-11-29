@@ -404,6 +404,14 @@ MacSpeechProvider (client) ──speech:start|stop|reset──▶ wsHandler ─�
 - `GET /api/speech/mac` → `{available, reason?}` (darwin + binary built). Settings disables the option when unavailable.
 - The voice agent (wake/stop words) still runs in the browser, so an Overlord tab must be open.
 
+## Mic languages
+
+- `voiceInput.languages` (Settings → Voice → Recognition → Languages): comma-separated BCP-47 tags the mic switches between, default `en-US, pl-PL`, max 8; invalid tags are dropped by `sanitizeVoice`. `voiceInput.lang` is the one in use on the laptop.
+- Laptop: a chip left of the composer mic (`VoiceLangChip` in `DetailPanel.tsx`). Two languages: a click switches; more: a native menu. It writes `voiceInput.lang`, or the session's `voiceOverride.lang` when that session has one.
+- Phone: the listening bar's language buttons come from the same list (`/api/settings`, fetched once per page). The choice stays per device (`overlord:mobileDictationLang`); a language dropped from the list falls back to the browser's, then the first.
+- Labels: primary subtag in capitals (`PL`); two variants of one language show the full tag (`parseLanguages` in `lib/voiceConfig.ts`).
+- With the `macos` engine a tag needs an on-device model (see above): `pl-PL` has none on macOS 15, so Polish needs the `webspeech` engine.
+
 ## Remote access
 
 Overlord stays on the laptop; a phone reaches it over Tailscale. The server keeps its loopback bind and needs no token: only devices in the user's tailnet can connect.

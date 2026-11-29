@@ -2867,6 +2867,34 @@
 
 /* Composer mic button sits left of the quick-prompt trigger. */
 .withMic .sendTextarea { padding-right: 104px; }
+.withLang .sendTextarea { padding-right: 140px; }
+
+/* Dictation language, left of the mic. */
+.langChip {
+  position: absolute;
+  right: 106px;
+  bottom: 8px;
+  z-index: 10;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 6px;
+  font: 600 11px/1 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.7);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  cursor: pointer;
+  appearance: none;
+  text-align: center;
+}
+
+.langChip:hover {
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+select.langChip option { color: #111; }
 
 .micButton {
   position: absolute;

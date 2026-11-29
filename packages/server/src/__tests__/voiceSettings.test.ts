@@ -64,6 +64,11 @@ describe('sanitizeVoiceOverride', () => {
     expect(sanitizeVoiceOverride({ provider: 'whisper' })).toEqual({});
   });
 
+  it('keeps a clean list of switchable languages', () => {
+    expect(sanitizeVoiceOverride({ languages: ' en-US, pl-PL, !!, en-us, de-DE ' })).toEqual({ languages: 'en-US, pl-PL, de-DE' });
+    expect(sanitizeVoiceOverride({ languages: '!!, ??' })).toEqual({});
+  });
+
   it('rejects a malformed language tag', () => {
     expect(sanitizeVoiceOverride({ lang: '!!' })).toEqual({});
     expect(sanitizeVoiceOverride({ lang: 'en-US' })).toEqual({ lang: 'en-US' });

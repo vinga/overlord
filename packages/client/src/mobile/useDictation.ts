@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchTrailingPhrase } from '../lib/voiceGrammar';
-import { INTERIM_STOP_PAUSE_MS, STOP_PAUSE_MS } from '../lib/voiceConfig';
+import { INTERIM_STOP_PAUSE_MS, STOP_PAUSE_MS, parseLanguages, type VoiceLanguage } from '../lib/voiceConfig';
 import { playCue, unlockCues } from '../lib/voiceSounds';
 import { readCueSettings } from './cueSettings';
 
-/** Languages the mic can be switched between. The first is the fallback. */
-export const DICTATION_LANGS = [
-  { code: 'en-US', label: 'EN' },
-  { code: 'pl-PL', label: 'PL' },
-] as const;
-export type DictationLang = (typeof DICTATION_LANGS)[number]['code'];
+/** Languages the mic switches between when Settings name none. */
+export const DEFAULT_DICTATION_LANGS: VoiceLanguage[] = parseLanguages(undefined);
 
 const LANG_KEY = 'overlord:mobileDictationLang';
 
-export function initialDictationLang(stored: string | null, browserLang: string): DictationLang {
-  if (DICTATION_LANGS.some(l => l.code === stored)) return stored as DictationLang;
-  return browserLang.toLowerCase().startsWith('pl') ? 'pl-PL' : 'en-US';
+/** The stored choice while it is still offered; else the offered language of
+ *  the browser's; else the first one (Settings → Voice → Languages). */
+export function initialDictationLang(stored: string | null, browserLang: string, langs: VoiceLanguage[] = DEFAULT_DICTATION_LANGS): string {
+  const found = langs.find(l => l.code.toLowerCase() === stored?.toLowerCase());
+  if (found) return found.code;
+  const primary = browserLang.split('-')[0].toLowerCase();
+  return (langs.find(l => l.code.split('-')[0].toLowerCase() === primary) ?? langs[0] ?? DEFAULT_DICTATION_LANGS[0]).code;
 }
 
 /** Text in the box when the mic started, joined with what has been said since. */
@@ -137,10 +137,10 @@ function phoneCue(cue: 'send' | 'cancel'): void {
   if (sound) setTimeout(() => playCue(cue, 3.5), 180);
 }
 
-function readLang(): DictationLang {
+function readLang(langs: VoiceLanguage[]): string {
   let stored: string | null = null;
   try { stored = localStorage.getItem(LANG_KEY); } catch { /* private mode */ }
-  return initialDictationLang(stored, typeof navigator !== 'undefined' ? navigator.language : 'en');
+  return initialDictationLang(stored, typeof navigator !== 'undefined' ? navigator.language : 'en', langs);
 }
 
 function explain(code: string): string | null {
@@ -171,12 +171,15 @@ function explain(code: string): string | null {
  */
 export function useDictation(onText: (text: string) => void, opts: {
   words?: DictationWords | null;
+  /** Settings → Voice → Languages; absent while they load. */
+  langs?: VoiceLanguage[];
   /** The stop word ended a phrase: send this text. */
   onSend?: (text: string) => void;
 } = {}) {
   const supported = recognitionCtor() !== null;
   const [listening, setListening] = useState(false);
-  const [lang, setLangState] = useState<DictationLang>(readLang);
+  const langs = opts.langs ?? DEFAULT_DICTATION_LANGS;
+  const [lang, setLangState] = useState<string>(() => readLang(langs));
   const [error, setError] = useState<string | null>(null);
   /** What the recognizer last said and what was made of it — for the test
    *  readout in the listening bar. */
@@ -185,6 +188,16 @@ export function useDictation(onText: (text: string) => void, opts: {
   const recRef = useRef<Recognition | null>(null);
   const wantRef = useRef(false);
   const langRef = useRef(lang);
+  // The list arrives after the first render, and Settings may drop the
+  // language in use: fall back without overwriting the stored choice.
+  const langKey = langs.map(l => l.code).join(',');
+  useEffect(() => {
+    if (langs.some(l => l.code === langRef.current)) return;
+    const next = readLang(langs);
+    langRef.current = next;
+    setLangState(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [langKey]);
   /** Text the box held before the phrase now being heard. */
   const beforeRef = useRef('');
   const phraseRef = useRef('');
@@ -381,7 +394,7 @@ export function useDictation(onText: (text: string) => void, opts: {
 
   /** Switch language. While listening, the text so far is kept and the
    *  recognizer restarts in the new language. */
-  const setLang = useCallback((next: DictationLang, current: string) => {
+  const setLang = useCallback((next: string, current: string) => {
     langRef.current = next;
     setLangState(next);
     try { localStorage.setItem(LANG_KEY, next); } catch { /* private mode */ }

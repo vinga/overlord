@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { parseLanguages } from '../../lib/voiceConfig';
 import { initialDictationLang, joinDictation, sessionTranscript, phraseOutcome, stopPauseMs, spokenPunctuation, sameWords } from '../useDictation';
 import { wordsFor } from '../Composer';
 
@@ -27,6 +28,13 @@ describe('initialDictationLang', () => {
     expect(initialDictationLang(null, 'pl')).toBe('pl-PL');
     expect(initialDictationLang(null, 'de-DE')).toBe('en-US');
     expect(initialDictationLang('xx-XX', 'pl-PL')).toBe('pl-PL');
+  });
+
+  it('offers only the configured languages', () => {
+    const langs = parseLanguages('de-DE, pl-PL');
+    expect(initialDictationLang('en-US', 'en-GB', langs)).toBe('de-DE');
+    expect(initialDictationLang(null, 'pl', langs)).toBe('pl-PL');
+    expect(initialDictationLang('de-de', 'en', langs)).toBe('de-DE');
   });
 });
 

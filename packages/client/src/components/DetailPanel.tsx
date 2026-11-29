@@ -18,7 +18,7 @@ import { ColorPicker } from './ColorPicker';
 import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { formatSessionRef } from '../lib/sessionRef';
 import { VoiceOverrideBadge } from './VoiceOverrideBadge';
-import type { VoiceInputConfig } from '../lib/voiceConfig';
+import { languageLabel, type VoiceInputConfig, type VoiceLanguage } from '../lib/voiceConfig';
 import { Worker } from './Worker';
 import { ConsolePreview } from './ConsolePreview';
 import { SessionNotesEditor } from './SessionNotesEditor';
@@ -464,6 +464,48 @@ interface DetailPanelProps {
   onVoiceToggle?: () => void;
   /** Drives the mic button's look and tooltip. */
   voiceMic?: 'ready' | 'live' | 'muted' | 'blocked';
+  /** Recognizer language in use, the switchable ones, and whether it is this
+   *  session's own override. Absent `onVoiceLangChange` hides the chip. */
+  voiceLang?: string;
+  voiceLangs?: VoiceLanguage[];
+  voiceLangIsSession?: boolean;
+  onVoiceLangChange?: (code: string) => void;
+}
+
+/** Dictation language beside the mic. Two languages: a click switches. More:
+ *  a native menu. */
+function VoiceLangChip({ lang, langs, perSession, onChange }: {
+  lang: string;
+  langs: VoiceLanguage[];
+  perSession: boolean;
+  onChange: (code: string) => void;
+}) {
+  const label = languageLabel(lang, langs);
+  const title = `Dictation language: ${lang}${perSession ? ' (this session only)' : ''}`;
+  if (langs.length <= 2) {
+    const i = langs.findIndex(l => l.code.toLowerCase() === lang.toLowerCase());
+    const next = langs[(i + 1) % langs.length];
+    return (
+      <button
+        className={styles.langChip}
+        onClick={() => { if (next && next.code !== lang) onChange(next.code); }}
+        onMouseDown={(e) => e.preventDefault()}
+        title={`${title} — click for ${next?.code ?? lang}`}
+      >{label}</button>
+    );
+  }
+  return (
+    <select
+      className={styles.langChip}
+      value={langs.some(l => l.code === lang) ? lang : ''}
+      onChange={(e) => { if (e.target.value) onChange(e.target.value); }}
+      title={title}
+      aria-label="Dictation language"
+    >
+      {!langs.some(l => l.code === lang) && <option value="">{label}</option>}
+      {langs.map(l => <option key={l.code} value={l.code}>{l.label}</option>)}
+    </select>
+  );
 }
 
 function isFilePath(s: string): boolean {
@@ -2036,6 +2078,10 @@ export function DetailPanel({
   voiceInput,
   onVoiceToggle,
   voiceMic = 'ready',
+  voiceLang,
+  voiceLangs,
+  voiceLangIsSession,
+  onVoiceLangChange,
 }: DetailPanelProps) {
   const { sendInput, injectText, resizePty, registerOutputHandler, exitedSessions, getError } = pty;
   const { onDeleteSession, onResumeSession, onResumeArchived, onCloneArchived, onCloneSession, onCloseSession, onArchiveSession, onDeleteArchived, onOpenInTerminal, onOpenBridged, onFocusBridge, onFastSession } = actions;
@@ -4044,7 +4090,10 @@ const currentDisplayName =
                             <button className={styles.imageRemoveBtn} onClick={() => setPastedImage(null)}>✕</button>
                           </div>
                         )}
-                        <div className={`${styles.sendInputWrapper} ${onVoiceToggle ? styles.withMic : ''}`}>
+                        <div className={`${styles.sendInputWrapper} ${onVoiceToggle ? styles.withMic : ''} ${onVoiceToggle && onVoiceLangChange && voiceLang ? styles.withLang : ''}`}>
+                          {onVoiceToggle && onVoiceLangChange && voiceLang && voiceLangs && (
+                            <VoiceLangChip lang={voiceLang} langs={voiceLangs} perSession={!!voiceLangIsSession} onChange={onVoiceLangChange} />
+                          )}
                           {onVoiceToggle && (
                             <button
                               className={`${styles.micButton} ${voiceMic === 'live' ? styles.micButtonLive : ''} ${voiceMic === 'blocked' || voiceMic === 'muted' ? styles.micButtonOff : ''}`}

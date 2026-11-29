@@ -13,7 +13,7 @@ import { expandRoom } from './hooks/useRoomCollapsed';
 import { OPEN_ROOM_TAB_EVENT } from './lib/roomPanelTab';
 import { SESSION_CONTINUED_EVENT } from './lib/sessionContinuation';
 import { useVoiceAgent } from './hooks/useVoiceAgent';
-import { resolveVoiceConfig } from './lib/voiceConfig';
+import { parseLanguages, resolveVoiceConfig } from './lib/voiceConfig';
 import type { VoiceDispatch, VoiceWorker } from './lib/resolveVoiceTarget';
 import { VoicePill } from './components/VoicePill';
 import { VoiceStatusChip } from './components/VoiceStatusChip';
@@ -402,6 +402,26 @@ export function App() {
     () => resolveVoiceConfig(snapshot?.settings?.voiceInput, selectedSession?.voiceOverride),
     [snapshot?.settings?.voiceInput, selectedSession?.voiceOverride],
   );
+
+  const voiceLangs = useMemo(() => parseLanguages(voiceCfg.languages), [voiceCfg.languages]);
+  /** The composer's language chip. A session with its own language keeps it
+   *  there; otherwise the global language changes, as in Settings. */
+  const handleVoiceLang = useCallback((code: string) => {
+    const override = selectedSession?.voiceOverride;
+    if (selectedSession && override?.lang) {
+      void fetch(`/api/sessions/${selectedSession.sessionId}/voice-override`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ override: { ...override, lang: code } }),
+      }).catch(e => console.warn('[voice-lang] override PUT error', e));
+      return;
+    }
+    void fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voiceInput: { ...snapshot?.settings?.voiceInput, lang: code } }),
+    }).catch(e => console.warn('[voice-lang] settings PATCH error', e));
+  }, [selectedSession, snapshot?.settings?.voiceInput]);
 
   // Rebuilt on every snapshot tick, so it must return the previous reference
   // when nothing the voice agent cares about changed.
@@ -1102,6 +1122,10 @@ export function App() {
         voiceInput={snapshot?.settings?.voiceInput}
         onVoiceToggle={voiceCfg.enabled && voice.supported ? handleMicButton : undefined}
         voiceMic={voiceMic}
+        voiceLang={voiceCfg.lang}
+        voiceLangs={voiceLangs}
+        voiceLangIsSession={!!selectedSession?.voiceOverride?.lang}
+        onVoiceLangChange={handleVoiceLang}
         customName={displayNames[selectedSession?.sessionId ?? '']}
         room={selectedSessionRoom}
         onRename={rename}
