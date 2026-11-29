@@ -478,6 +478,14 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
                 onToggle={() => patchVoice({ wakeOnWorkerName: !voice.wakeOnWorkerName })}
               />
               <SpeechEngineRow engine={voice.provider} onChange={patchVoice} />
+              {voice.provider === 'macos' && (
+                <ToggleRow
+                  label="Use Chrome for languages macOS can't do on-device"
+                  hint="A language with no on-device model on this Mac (e.g. Polish) is recognized by Chrome instead of failing — its audio goes to Google. Languages with a model stay on the Mac."
+                  on={voice.macFallback}
+                  onToggle={() => patchVoice({ macFallback: !voice.macFallback })}
+                />
+              )}
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Languages</span>
                 <span className={styles.fieldHint}>

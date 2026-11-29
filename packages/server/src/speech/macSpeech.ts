@@ -34,6 +34,44 @@ export function macSpeechAvailability(binary = getSpeechHelperPath()): MacSpeech
   return { available: true };
 }
 
+/** The helper's `--selftest` line → whether `lang` has an on-device model.
+ *  Absent or unparsable → null (unknown). */
+export function parseSelftest(stdout: string): boolean | null {
+  for (const line of stdout.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('{')) continue;
+    try {
+      const d = JSON.parse(t) as { type?: string; onDevice?: unknown };
+      if (d.type === 'selftest' && typeof d.onDevice === 'boolean') return d.onDevice;
+    } catch { /* not JSON */ }
+  }
+  return null;
+}
+
+const onDeviceCache = new Map<string, Promise<boolean | null>>();
+
+/** Whether this Mac recognizes `lang` on-device, asked of the helper once per
+ *  language and kept for the server's lifetime (models change only on OS
+ *  updates). Null when the helper is missing or does not answer in 10 s. */
+export function macLangOnDevice(lang: string, binary = getSpeechHelperPath()): Promise<boolean | null> {
+  const key = lang.toLowerCase();
+  const hit = onDeviceCache.get(key);
+  if (hit) return hit;
+  const answer = new Promise<boolean | null>(resolve => {
+    if (process.platform !== 'darwin' || !fs.existsSync(binary)) { resolve(null); return; }
+    let out = '';
+    const child = spawn(binary, ['--selftest', lang], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const timer = setTimeout(() => { child.kill(); resolve(null); }, 10_000);
+    child.stdout.on('data', d => { out += String(d); });
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', () => { clearTimeout(timer); resolve(parseSelftest(out)); });
+  });
+  // An unknown answer is not cached: the next ask tries again.
+  void answer.then(v => { if (v === null) onDeviceCache.delete(key); });
+  onDeviceCache.set(key, answer);
+  return answer;
+}
+
 /** Messages the relay pushes to a subscriber. */
 export type SpeechOut =
   | { type: 'speech:result'; transcript: string; isFinal: boolean }

@@ -30,6 +30,9 @@ export interface VoiceInputConfig {
   /** Languages the mic can be switched between (laptop chip, phone buttons):
    *  comma-separated BCP-47 tags. */
   languages: string;
+  /** macOS engine only: recognize a language with no on-device model on this
+   *  Mac through Chrome instead of failing. */
+  macFallback: boolean;
   /** Opens capture. Nothing leaves the client until this matches. */
   startWord: string;
   /** Commits the utterance. Honoured only utterance-final and only after a
@@ -66,6 +69,7 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   activation: 'push',
   lang: 'en-US',
   languages: 'en-US, pl-PL',
+  macFallback: true,
   // Spellings Chrome often hears for the start word.
   startWord: 'overlord, overload, over lord',
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
@@ -319,7 +323,7 @@ function sanitizeVoice(input: Partial<VoiceInputConfig>): Partial<VoiceInputConf
   if (input.provider === 'webspeech' || input.provider === 'macos') out.provider = input.provider;
   if (input.activation === 'push' || input.activation === 'wake') out.activation = input.activation;
   if (typeof input.wakeOnWorkerName === 'boolean') out.wakeOnWorkerName = input.wakeOnWorkerName;
-  for (const key of ['soundCues', 'speakReplies', 'listenAfterReply', 'stayOnAfterSend'] as const) {
+  for (const key of ['soundCues', 'speakReplies', 'listenAfterReply', 'stayOnAfterSend', 'macFallback'] as const) {
     if (typeof input[key] === 'boolean') out[key] = input[key];
   }
   if (input.ttsEngine === 'chrome' || input.ttsEngine === 'kokoro') out.ttsEngine = input.ttsEngine;

@@ -410,7 +410,7 @@ MacSpeechProvider (client) ──speech:start|stop|reset──▶ wsHandler ─�
 - Laptop: a chip left of the composer mic (`VoiceLangChip` in `DetailPanel.tsx`). Two languages: a click switches; more: a native menu. It writes `voiceInput.lang`, or the session's `voiceOverride.lang` when that session has one.
 - Phone: the listening bar's language buttons come from the same list (`/api/settings`, fetched once per page). The choice stays per device (`overlord:mobileDictationLang`); a language dropped from the list falls back to the browser's, then the first.
 - Labels: primary subtag in capitals (`PL`); two variants of one language show the full tag (`parseLanguages` in `lib/voiceConfig.ts`).
-- With the `macos` engine a tag needs an on-device model (see above): `pl-PL` has none on macOS 15, so Polish needs the `webspeech` engine.
+- With the `macos` engine a tag needs an on-device model (see above): `pl-PL` has none on macOS 15. `voiceInput.macFallback` (default on; Settings → Voice, under the engine) then runs that language on Chrome's engine instead: `GET /api/speech/mac/lang?lang=` asks the helper's `--selftest` once per language (cached), and `effectiveEngine()` in `lib/voiceConfig.ts` picks the engine `useVoiceAgent` gets. The language chip's tooltip says "via Chrome".
 
 ## Remote access
 

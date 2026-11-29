@@ -56,6 +56,30 @@ function useMacSpeechAvailable(wanted: boolean): boolean | null {
   return available;
 }
 
+/** Whether this Mac recognizes `lang` on-device (`/api/speech/mac/lang`,
+ *  cached per language here and on the server). Null while unknown or when
+ *  not asked (`wanted` false). */
+const onDeviceCache = new Map<string, boolean>();
+export function useMacOnDevice(lang: string, wanted: boolean): boolean | null {
+  const key = lang.toLowerCase();
+  const [answer, setAnswer] = useState<{ key: string; onDevice: boolean } | null>(null);
+  useEffect(() => {
+    if (!wanted || onDeviceCache.has(key)) return;
+    let alive = true;
+    fetch(`/api/speech/mac/lang?lang=${encodeURIComponent(lang)}`)
+      .then(r => (r.ok ? r.json() as Promise<{ onDevice?: boolean | null }> : null))
+      .then(d => {
+        if (typeof d?.onDevice !== 'boolean') return;
+        onDeviceCache.set(key, d.onDevice);
+        if (alive) setAnswer({ key, onDevice: d.onDevice });
+      })
+      .catch(() => { /* unknown: keep the configured engine */ });
+    return () => { alive = false; };
+  }, [key, lang, wanted]);
+  if (!wanted) return null;
+  return onDeviceCache.get(key) ?? (answer?.key === key ? answer.onDevice : null);
+}
+
 /** 'unknown' = the Permissions API could not answer; we try anyway. */
 export type MicPermission = 'granted' | 'denied' | 'prompt' | 'unknown';
 

@@ -23,6 +23,8 @@ export interface VoiceInputConfig {
   lang: string;
   /** Languages the mic can be switched between: comma-separated BCP-47 tags. */
   languages: string;
+  /** macOS engine only: a language with no on-device model goes through Chrome. */
+  macFallback: boolean;
   startWord: string;
   stopWord: string;
   cancelWord: string;
@@ -46,6 +48,7 @@ export const VOICE_DEFAULTS: VoiceInputConfig = {
   activation: 'push',
   lang: 'en-US',
   languages: 'en-US, pl-PL',
+  macFallback: true,
   // Spellings Chrome often hears for the start word.
   startWord: 'overlord, overload, over lord',
   // "go" is misheard as "goal" (and is a common Polish word); "over" is not.
@@ -97,6 +100,13 @@ export function parseLanguages(list: string | undefined): VoiceLanguage[] {
     code,
     label: use.filter(c => primary(c) === primary(code)).length > 1 ? code : primary(code),
   }));
+}
+
+/** The engine that actually listens: the macOS one, unless this Mac has no
+ *  on-device model for the language and the Chrome fallback is on. `onDevice`
+ *  null = not known yet, which keeps the configured engine. */
+export function effectiveEngine(cfg: Pick<VoiceInputConfig, 'provider' | 'macFallback'>, onDevice: boolean | null): SpeechEngine {
+  return cfg.provider === 'macos' && cfg.macFallback && onDevice === false ? 'webspeech' : cfg.provider;
 }
 
 /** Label for a tag that may not be in the list. */

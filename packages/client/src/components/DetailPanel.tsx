@@ -469,19 +469,22 @@ interface DetailPanelProps {
   voiceLang?: string;
   voiceLangs?: VoiceLanguage[];
   voiceLangIsSession?: boolean;
+  /** The macOS engine has no on-device model for it: Chrome listens instead. */
+  voiceLangViaChrome?: boolean;
   onVoiceLangChange?: (code: string) => void;
 }
 
 /** Dictation language beside the mic. Two languages: a click switches. More:
  *  a native menu. */
-function VoiceLangChip({ lang, langs, perSession, onChange }: {
+function VoiceLangChip({ lang, langs, perSession, viaChrome, onChange }: {
   lang: string;
   langs: VoiceLanguage[];
   perSession: boolean;
+  viaChrome: boolean;
   onChange: (code: string) => void;
 }) {
   const label = languageLabel(lang, langs);
-  const title = `Dictation language: ${lang}${perSession ? ' (this session only)' : ''}`;
+  const title = `Dictation language: ${lang}${perSession ? ' (this session only)' : ''}${viaChrome ? ' — via Chrome: no on-device model on this Mac' : ''}`;
   if (langs.length <= 2) {
     const i = langs.findIndex(l => l.code.toLowerCase() === lang.toLowerCase());
     const next = langs[(i + 1) % langs.length];
@@ -2081,6 +2084,7 @@ export function DetailPanel({
   voiceLang,
   voiceLangs,
   voiceLangIsSession,
+  voiceLangViaChrome,
   onVoiceLangChange,
 }: DetailPanelProps) {
   const { sendInput, injectText, resizePty, registerOutputHandler, exitedSessions, getError } = pty;
@@ -4092,7 +4096,7 @@ const currentDisplayName =
                         )}
                         <div className={`${styles.sendInputWrapper} ${onVoiceToggle ? styles.withMic : ''} ${onVoiceToggle && onVoiceLangChange && voiceLang ? styles.withLang : ''}`}>
                           {onVoiceToggle && onVoiceLangChange && voiceLang && voiceLangs && (
-                            <VoiceLangChip lang={voiceLang} langs={voiceLangs} perSession={!!voiceLangIsSession} onChange={onVoiceLangChange} />
+                            <VoiceLangChip lang={voiceLang} langs={voiceLangs} perSession={!!voiceLangIsSession} viaChrome={!!voiceLangViaChrome} onChange={onVoiceLangChange} />
                           )}
                           {onVoiceToggle && (
                             <button

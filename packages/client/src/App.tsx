@@ -12,8 +12,8 @@ import { setPrMeta } from './hooks/usePrMeta';
 import { expandRoom } from './hooks/useRoomCollapsed';
 import { OPEN_ROOM_TAB_EVENT } from './lib/roomPanelTab';
 import { SESSION_CONTINUED_EVENT } from './lib/sessionContinuation';
-import { useVoiceAgent } from './hooks/useVoiceAgent';
-import { parseLanguages, resolveVoiceConfig } from './lib/voiceConfig';
+import { useMacOnDevice, useVoiceAgent } from './hooks/useVoiceAgent';
+import { effectiveEngine, parseLanguages, resolveVoiceConfig } from './lib/voiceConfig';
 import type { VoiceDispatch, VoiceWorker } from './lib/resolveVoiceTarget';
 import { VoicePill } from './components/VoicePill';
 import { VoiceStatusChip } from './components/VoiceStatusChip';
@@ -403,6 +403,14 @@ export function App() {
     [snapshot?.settings?.voiceInput, selectedSession?.voiceOverride],
   );
 
+  // A language this Mac cannot recognize on-device goes through Chrome
+  // (Settings → Voice → macFallback); the agent rebuilds on the engine change.
+  const macOnDevice = useMacOnDevice(voiceCfg.lang, voiceCfg.provider === 'macos' && voiceCfg.macFallback);
+  const voiceEngine = effectiveEngine(voiceCfg, macOnDevice);
+  const voiceAgentCfg = useMemo(
+    () => (voiceEngine === voiceCfg.provider ? voiceCfg : { ...voiceCfg, provider: voiceEngine }),
+    [voiceCfg, voiceEngine],
+  );
   const voiceLangs = useMemo(() => parseLanguages(voiceCfg.languages), [voiceCfg.languages]);
   /** The composer's language chip. A session with its own language keeps it
    *  there; otherwise the global language changes, as in Settings. */
@@ -544,7 +552,7 @@ export function App() {
   }, [terminal, selectedSessionId, markVoicePrompt]);
 
   const voice = useVoiceAgent({
-    cfg: voiceCfg,
+    cfg: voiceAgentCfg,
     workers: voiceWorkers,
     selectedOvrId: selectedSessionId,
     onDispatch: handleVoiceDispatch,
@@ -1125,6 +1133,7 @@ export function App() {
         voiceLang={voiceCfg.lang}
         voiceLangs={voiceLangs}
         voiceLangIsSession={!!selectedSession?.voiceOverride?.lang}
+        voiceLangViaChrome={voiceEngine !== voiceCfg.provider}
         onVoiceLangChange={handleVoiceLang}
         customName={displayNames[selectedSession?.sessionId ?? '']}
         room={selectedSessionRoom}

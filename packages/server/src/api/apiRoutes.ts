@@ -33,7 +33,7 @@ import { runSideTask } from '../ai/sideTasks.js';
 import { readGitStatus } from '../git/gitStatus.js';
 import { globalSettingsStore, sanitizeVoiceOverride } from '../session/globalSettingsStore.js';
 import { getLazyMcpStatus } from '../pty/lazyMcp.js';
-import { macSpeechAvailability } from '../speech/macSpeech.js';
+import { macSpeechAvailability, macLangOnDevice } from '../speech/macSpeech.js';
 import { scratchpadStore } from '../session/scratchpadStore.js';
 import { noteStore, isNoteId, notePreview } from '../session/noteStore.js';
 import { archiveManager } from '../archive/archiveManager.js';
@@ -135,6 +135,14 @@ export function registerApiRoutes(
   // Whether the native macOS speech engine can be offered in Settings.
   app.get('/api/speech/mac', (_req, res) => {
     res.json(macSpeechAvailability());
+  });
+
+  // Does this Mac recognize the language on-device? The client falls back to
+  // Chrome for one that it does not (voiceInput.macFallback).
+  app.get('/api/speech/mac/lang', async (req, res) => {
+    const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : '';
+    if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(lang)) { res.status(400).json({ error: 'lang must be a BCP-47 tag' }); return; }
+    res.json({ lang, onDevice: await macLangOnDevice(lang) });
   });
 
   app.get('/api/stats', (_req, res) => {
