@@ -45,14 +45,20 @@ const Markdown = React.memo(function Markdown({ text }: { text: string }) {
   return <div className={styles.markdown} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-const Steps = React.memo(function Steps({ block }: { block: Extract<FeedBlock, { kind: 'steps' }> }) {
+const Steps = React.memo(function Steps({ block, live = false }: {
+  block: Extract<FeedBlock, { kind: 'steps' }>;
+  /** The agent is working on this stretch right now: violet with moving
+   *  dots, like the desktop's working state. One line, no details. */
+  live?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const failed = block.steps.filter(s => s.isError).length;
   return (
     <div className={styles.steps}>
-      <button className={styles.stepsToggle} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button className={`${styles.stepsToggle} ${live ? styles.stepsLive : ''}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span>{stepsLabel(block.steps.length)}</span>
+        {live && <span className={styles.dots} aria-label="working"><span>.</span><span>.</span><span>.</span></span>}
         {failed > 0 && <span className={styles.stepsFailed}>{failed} failed</span>}
       </button>
       {open && (
@@ -69,8 +75,8 @@ const Steps = React.memo(function Steps({ block }: { block: Extract<FeedBlock, {
   );
 });
 
-const Block = React.memo(function Block({ block, assistantName }: { block: FeedBlock; assistantName: string }) {
-  if (block.kind === 'steps') return <Steps block={block} />;
+const Block = React.memo(function Block({ block, assistantName, live = false }: { block: FeedBlock; assistantName: string; live?: boolean }) {
+  if (block.kind === 'steps') return <Steps block={block} live={live} />;
   if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
   const mine = block.kind === 'user';
   return (
@@ -382,7 +388,10 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onN
         {(feed !== undefined || olderDone) && blocks.length === 0 && pendingBlocks.length === 0 && (
           <p className={styles.empty}>No messages in this session yet.</p>
         )}
-        {blocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
+        {blocks.map((block, i) => (
+          <Block key={block.key} block={block} assistantName={assistantName}
+            live={busy && block.kind === 'steps' && i === blocks.length - 1} />
+        ))}
         {pendingBlocks.map(block => <Block key={block.key} block={block} assistantName={assistantName} />)}
         {question?.preamble && (
           <article className={`${styles.message} ${styles.messageAssistant}`}>
