@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchTrailingPhrase } from '../lib/voiceGrammar';
 import { INTERIM_STOP_PAUSE_MS, STOP_PAUSE_MS } from '../lib/voiceConfig';
+import { playCue, unlockCues } from '../lib/voiceSounds';
 
 /** Languages the mic can be switched between. The first is the fallback. */
 export const DICTATION_LANGS = [
@@ -181,10 +182,12 @@ export function useDictation(onText: (text: string) => void, opts: {
     if (rec) { rec.onresult = null; rec.onerror = null; rec.onend = null; try { rec.abort(); } catch { /* ended */ } }
     phraseRef.current = '';
     setListening(false);
-    if (outcome.kind === 'cancel') { onTextRef.current(startTextRef.current); return; }
+    // The desktop voice control's quiet blips: a rising one for sent, a
+    // falling one for cancelled — the screen may not be in view.
+    if (outcome.kind === 'cancel') { playCue('cancel'); onTextRef.current(startTextRef.current); return; }
     beforeRef.current = outcome.text;
     onTextRef.current(outcome.text);
-    if (outcome.kind === 'send') optsRef.current.onSend?.(outcome.text);
+    if (outcome.kind === 'send') { playCue('send'); optsRef.current.onSend?.(outcome.text); }
   }, []);
 
   const listen = useCallback(() => {
@@ -219,6 +222,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
       phraseRef.current = '';
       if (outcome.kind === 'cancel') {
+        playCue('cancel');
         onTextRef.current(startTextRef.current);
         wantRef.current = false;
         setListening(false);
@@ -226,6 +230,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       }
       beforeRef.current = outcome.text;
       if (outcome.kind === 'send') {
+        playCue('send');
         onTextRef.current(outcome.text);
         wantRef.current = false;
         setListening(false);
@@ -261,6 +266,7 @@ export function useDictation(onText: (text: string) => void, opts: {
   const start = useCallback((current: string) => {
     detach(recRef.current);
     recRef.current = null;
+    unlockCues();
     beforeRef.current = current;
     startTextRef.current = current;
     setError(null);

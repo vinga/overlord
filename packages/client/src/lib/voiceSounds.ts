@@ -35,6 +35,13 @@ function audio(): AudioContext | null {
   return ctx;
 }
 
+/** Create and resume the audio context now. Call from a tap: on a phone a
+ *  context first made outside a user gesture stays suspended, and a cue that
+ *  plays seconds later (after a spoken stop word) would be silent. */
+export function unlockCues(): void {
+  audio();
+}
+
 export function playCue(cue: VoiceCue): void {
   const ac = audio();
   if (!ac) return;

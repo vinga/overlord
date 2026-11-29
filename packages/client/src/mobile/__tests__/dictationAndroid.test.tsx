@@ -3,6 +3,9 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDictation } from '../useDictation';
+import { playCue } from '../../lib/voiceSounds';
+
+vi.mock('../../lib/voiceSounds', () => ({ playCue: vi.fn(), unlockCues: vi.fn() }));
 
 /** A recognizer that behaves like Chrome on Android: one session across
  *  pauses, every result restating the whole phrase, and no `onend` until
@@ -63,6 +66,7 @@ describe('voice note on Android (no phrase end)', () => {
     expect(sent).toEqual([]);
     act(() => { vi.advanceTimersByTime(1000); });
     expect(sent).toEqual(['popraw testy']);
+    expect(playCue).toHaveBeenLastCalledWith('send');
     expect(rec.aborted).toBe(true);
     expect(api.listening).toBe(false);
   });
@@ -91,5 +95,6 @@ describe('voice note on Android (no phrase end)', () => {
     act(() => { rec.say('never mind cancel'); vi.advanceTimersByTime(1000); });
     expect(box).toBe('Typed');
     expect(sent).toEqual([]);
+    expect(playCue).toHaveBeenLastCalledWith('cancel');
   });
 });
