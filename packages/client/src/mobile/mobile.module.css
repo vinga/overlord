@@ -571,6 +571,9 @@
 .userText {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* A faint tint of the accent: your words apart from the agent's at a glance,
+     still near-white for contrast. */
+  color: #f4e8c4;
 }
 
 .markdown {
