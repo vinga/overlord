@@ -901,6 +901,9 @@ else writeLiveAtShutdown(liveAtShutdown);
  *  any moment leaves the full picture; drop it once nothing is waiting — from
  *  then on the heartbeat mirror covers the live set. */
 function persistResumeQueue(pending: LiveAtShutdownEntry[]): void {
+  // Also refresh the heartbeat now rather than on its 15s tick: it carries the
+  // pids the boot reaper needs to clear PTY children orphaned by a kill -9.
+  flushLivePtyHeartbeat();
   if (pending.length === 0) { clearLiveAtShutdown(); return; }
   const live = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
   writeLiveAtShutdown(mergeForShutdown(live, pending));
@@ -938,7 +941,7 @@ function buildLivePtyEntries(): LivePtyEntry[] {
 // bumped, so the 24h age guard measures time since the server was last alive,
 // not since the live set last changed.
 let lastHeartbeatKey = '';
-setInterval(() => {
+function flushLivePtyHeartbeat(): void {
   try {
     const entries = buildLivePtyEntries();
     const key = entries.map(e => `${e.ovrId}:${e.sessionId}:${e.pid}`).sort().join('|');
@@ -952,7 +955,8 @@ setInterval(() => {
   } catch (err) {
     console.warn('[live-pty] heartbeat tick failed:', (err as Error).message);
   }
-}, 15_000).unref();
+}
+setInterval(flushLivePtyHeartbeat, 15_000).unref();
 
 // Delete overlord-session files whose transcripts are missing or untouched
 // for >2 days. Protected: every record hydrated into stateManager on boot
