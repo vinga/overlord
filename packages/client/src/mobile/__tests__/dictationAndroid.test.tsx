@@ -3,7 +3,6 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDictation } from '../useDictation';
-import { addQuestionMarks } from '../punctuation';
 
 /** A recognizer that behaves like Chrome on Android: one session across
  *  pauses, every result restating the whole phrase, and no `onend` until
@@ -31,10 +30,9 @@ let root: Root;
 let api: ReturnType<typeof useDictation>;
 let box = '';
 const sent: string[] = [];
-let shape: ((p: string) => string) | undefined;
 
 function Probe() {
-  api = useDictation(t => { box = t; }, { words: { stop: 'over, odbiór', cancel: 'cancel' }, onSend: t => sent.push(t), shape });
+  api = useDictation(t => { box = t; }, { words: { stop: 'over', cancel: 'cancel' }, onSend: t => sent.push(t) });
   return null;
 }
 
@@ -47,7 +45,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   act(() => root.render(<Probe />));
-  box = ''; sent.length = 0; shape = undefined;
+  box = ''; sent.length = 0;
 });
 
 afterEach(() => {
@@ -94,30 +92,4 @@ describe('voice note on Android (no phrase end)', () => {
     expect(box).toBe('Typed');
     expect(sent).toEqual([]);
   });
-
-  it('adds a question mark when switched on, and not when off', () => {
-    shape = addQuestionMarks;
-    act(() => root.render(<Probe />));
-    act(() => api.start(''));
-    act(() => { AndroidRecognition.last!.say('czy to działa odbiór'); vi.advanceTimersByTime(1000); });
-    expect(sent).toEqual(['czy to działa?']);
-
-    shape = undefined;
-    act(() => root.render(<Probe />));
-    act(() => api.start(''));
-    act(() => { AndroidRecognition.last!.say('czy to działa odbiór'); vi.advanceTimersByTime(1000); });
-    expect(sent).toEqual(['czy to działa?', 'czy to działa']);
-  });
-
-  it('finishes the phrase in progress when stopped by hand', () => {
-    shape = addQuestionMarks;
-    act(() => root.render(<Probe />));
-    act(() => api.start(''));
-    act(() => { AndroidRecognition.last!.say('jak to wygląda'); });
-    let finished: string | null = null;
-    act(() => { finished = api.stop(); });
-    expect(finished).toBe('jak to wygląda?');
-    expect(box).toBe('jak to wygląda?');
-  });
 });
-

@@ -38,20 +38,13 @@ export type PhraseOutcome =
  * its end is "word + pause" — send, as on the desktop. A cancel word throws
  * away what this voice note added.
  */
-export function phraseOutcome(
-  before: string,
-  phrase: string,
-  words: DictationWords | null,
-  /** Final touch on the spoken part (question marks), applied after the
-   *  stop word is taken off. */
-  shape: (phrase: string) => string = p => p,
-): PhraseOutcome {
+export function phraseOutcome(before: string, phrase: string, words: DictationWords | null): PhraseOutcome {
   if (words && phrase) {
     if (words.cancel && matchTrailingPhrase(phrase, words.cancel).hit) return { kind: 'cancel' };
     const stop = words.stop ? matchTrailingPhrase(phrase, words.stop) : { hit: false, stripped: phrase };
-    if (stop.hit) return { kind: 'send', text: joinDictation(before, shape(stop.stripped)) };
+    if (stop.hit) return { kind: 'send', text: joinDictation(before, stop.stripped) };
   }
-  return { kind: 'continue', text: joinDictation(before, phrase ? shape(phrase) : phrase) };
+  return { kind: 'continue', text: joinDictation(before, phrase) };
 }
 
 interface ResultList { length: number; [i: number]: { isFinal?: boolean; 0: { transcript: string } } }
@@ -131,8 +124,6 @@ export function useDictation(onText: (text: string) => void, opts: {
   words?: DictationWords | null;
   /** The stop word ended a phrase: send this text. */
   onSend?: (text: string) => void;
-  /** Applied to each finished phrase (e.g. question marks). */
-  shape?: (phrase: string) => string;
 } = {}) {
   const supported = recognitionCtor() !== null;
   const [listening, setListening] = useState(false);
@@ -195,7 +186,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       onTextRef.current(joinDictation(beforeRef.current, phraseRef.current));
       // Any new words reset the pause; a stop word at the end starts it.
       clearPause();
-      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null, optsRef.current.shape);
+      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
       if (outcome.kind === 'continue') return;
       const last = e.results[e.results.length - 1];
       pauseTimer.current = setTimeout(() => {
@@ -211,7 +202,7 @@ export function useDictation(onText: (text: string) => void, opts: {
       clearPause();
       recRef.current = null;
       const heard = phraseRef.current !== '';
-      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null, optsRef.current.shape);
+      const outcome = phraseOutcome(beforeRef.current, phraseRef.current, optsRef.current.words ?? null);
       phraseRef.current = '';
       if (outcome.kind === 'cancel') {
         onTextRef.current(startTextRef.current);
@@ -242,23 +233,14 @@ export function useDictation(onText: (text: string) => void, opts: {
     }
   }, []);
 
-  /** Stop listening. Returns the box text with the phrase in progress
-   *  finished (shaped), or null when nothing was being heard. */
-  const stop = useCallback((): string | null => {
+  const stop = useCallback(() => {
     clearPause();
     wantRef.current = false;
     const rec = recRef.current;
     recRef.current = null;
     detach(rec);
-    const phrase = phraseRef.current;
     phraseRef.current = '';
     setListening(false);
-    if (!rec || !phrase) return null;
-    const shape = optsRef.current.shape ?? (p => p);
-    const text = joinDictation(beforeRef.current, shape(phrase));
-    beforeRef.current = text;
-    onTextRef.current(text);
-    return text;
   }, []);
 
   /** `current` is the text in the box right now; speech is appended to it. */
