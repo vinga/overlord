@@ -132,8 +132,22 @@ const NO_NAMES: Record<string, string> = {};
  *  you (green). A session you open stays this long after it stops matching, so
  *  it does not vanish under the click. Nothing else lingers. */
 const QUICK_FILTER_KEY = 'overlord:roomTabsQuickFilter';
-const QUICK_LINGER_MS = 3 * 60_000;
+const QUICK_LINGER_MS = 5 * 60_000;
 const isActiveDot = (d: SessionDot) => d.status === 'busy' || d.status === 'unseen';
+/** The star chip's three states: the Starred room on top (sessions also in
+ *  their rooms), only starred sessions, or no Starred room at all. */
+type StarMode = 'room' | 'only' | 'off';
+const STAR_MODE_KEY = 'overlord:roomTabsStarMode';
+const STAR_MODES: StarMode[] = ['room', 'only', 'off'];
+const STAR_LABEL: Record<StarMode, string> = { room: 'Top', only: 'Only', off: 'Off' };
+const STAR_TITLE: Record<StarMode, string> = {
+  room: 'Starred sessions on top, and in their rooms. Click: show only starred',
+  only: 'Only starred sessions. Click: no Starred group',
+  off: 'No Starred group; stars only mark sessions. Click: Starred on top',
+};
+function readStarMode(): StarMode {
+  try { const v = localStorage.getItem(STAR_MODE_KEY); return v === 'only' || v === 'off' ? v : 'room'; } catch { return 'room'; }
+}
 function readQuickFilter(): boolean {
   try {
     const raw = JSON.parse(localStorage.getItem(QUICK_FILTER_KEY) ?? 'false') as unknown;
@@ -212,6 +226,15 @@ export const RoomTabs = React.memo(function RoomTabs({
     return !prev;
   });
   const filtering = showSessions && quick;
+  const [starMode, setStarMode] = useState<StarMode>(readStarMode);
+  const cycleStarMode = () => setStarMode(prev => {
+    const next = STAR_MODES[(STAR_MODES.indexOf(prev) + 1) % STAR_MODES.length];
+    try { localStorage.setItem(STAR_MODE_KEY, next); } catch { /* private mode */ }
+    return next;
+  });
+  const starOnly = showSessions && starMode === 'only';
+  // A narrowed list ignores folds, so nothing it keeps stays hidden.
+  const narrowed = filtering || starOnly;
   // When you left each session you had open; it lingers QUICK_LINGER_MS after.
   const openedAt = useRef(new Map<string, number>());
   const prevSelected = useRef(selectedSessionId);
@@ -229,22 +252,25 @@ export const RoomTabs = React.memo(function RoomTabs({
   const keep = (d: SessionDot, at: number): boolean => {
     if (isActiveDot(d)) return true;
     const opened = openedAt.current.get(d.id) ?? openedAt.current.get(d.sessionId);
-    // The open session itself stays while it is open, and 3 min after.
+    // The open session itself stays while it is open, and 5 min after.
     return d.id === selectedSessionId || d.sessionId === selectedSessionId
       || (opened !== undefined && at - opened < QUICK_LINGER_MS);
   };
   const shownTabs = useMemo(() => {
-    if (!filtering) return tabs;
+    if (!narrowed) return tabs;
     const at = Date.now();
-    return tabs.map(t => ({ ...t, sessions: t.sessions.filter(d => keep(d, at)) })).filter(t => t.sessions.length > 0);
+    return tabs
+      .map(t => ({ ...t, sessions: t.sessions.filter(d => (!starOnly || d.starred) && (!filtering || keep(d, at))) }))
+      .filter(t => t.sessions.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, filtering, now, selectedSessionId]);
+  }, [tabs, filtering, starOnly, now, selectedSessionId]);
   const shownStarred = useMemo(() => {
+    if (starMode !== 'room') return [];
     if (!filtering) return starred;
     const at = Date.now();
     return starred.filter(d => keep(d, at));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [starred, filtering, now, selectedSessionId]);
+  }, [starred, filtering, starMode, now, selectedSessionId]);
   const activeCount = useMemo(() => {
     const ids = new Set<string>();
     for (const t of tabs) for (const d of t.sessions) if (isActiveDot(d)) ids.add(d.id);
@@ -399,16 +425,23 @@ export const RoomTabs = React.memo(function RoomTabs({
       {(showSessions || filterExtra) && (
         <div className={styles.quickFilters}>
           {filterExtra}
-          {showSessions && <button type="button" className={styles.quickFilter} aria-pressed={quick}
-            title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just read stays 3 min)'}
+          {showSessions && <span className={styles.quickRight}>
+          <button type="button" className={styles.quickFilter} data-star-mode={starMode}
+            aria-label={`Starred: ${STAR_LABEL[starMode]}`} title={STAR_TITLE[starMode]} onClick={cycleStarMode}>
+            <span className={styles.starChipIcon} aria-hidden="true">{starMode === 'off' ? '☆' : '★'}</span>
+            {STAR_LABEL[starMode]}
+          </button>
+          <button type="button" className={styles.quickFilter} aria-pressed={quick}
+            title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just left stays 5 min)'}
             onClick={toggleQuick}>
             <span className={styles.quickDots} aria-hidden="true"><span className={styles.busy}><span className={styles.statusDot} /></span><span className={styles.unseen}><span className={styles.statusDot} /></span></span>
             Active <span className={styles.quickCount}>{activeCount}</span>
-          </button>}
+          </button>
+          </span>}
         </div>
       )}
       {shownStarred.length > 0 && (() => {
-        const folded = !filtering && collapsed.has(STARRED_ROOM_ID);
+        const folded = !narrowed && collapsed.has(STARRED_ROOM_ID);
         return (
           <div className={[styles.tab, styles.starredTab, folded ? '' : styles.withSessions].filter(Boolean).join(' ')}
             data-room-tab={STARRED_ROOM_ID}>
@@ -460,7 +493,7 @@ export const RoomTabs = React.memo(function RoomTabs({
       })()}
       {shownTabs.map(t => {
         const hasSessions = showSessions && t.sessions.length > 0;
-        const folded = hasSessions && !filtering && collapsed.has(t.id);
+        const folded = hasSessions && !narrowed && collapsed.has(t.id);
         return (
         <div
           key={t.id}
@@ -557,7 +590,7 @@ export const RoomTabs = React.memo(function RoomTabs({
             // `builtIn` = the Inactive group: fixed name, no rename; a search opens it.
             const renderGroup = (g: string, label: string, dots: SessionDot[], builtIn = false) => {
                 const key = groupKey(t.id, g);
-                const gFolded = !filtering && groupsCollapsed.has(key) && !(builtIn && includeClosed);
+                const gFolded = !narrowed && groupsCollapsed.has(key) && !(builtIn && includeClosed);
                 const waiting = dots.some(d => d.status === 'unseen');
                 return (
                   <span key={`g:${g}`} className={`${styles.group} ${builtIn ? styles.groupInactive : ''}`} data-group={builtIn ? 'inactive' : g}>

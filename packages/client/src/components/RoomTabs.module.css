@@ -526,6 +526,8 @@
 }
 .quickFilter {
   display: inline-flex;
+  white-space: nowrap;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   height: 26px;
@@ -538,8 +540,15 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-/* Active stays at the right edge even when the hidden-rooms button is absent. */
-.quickFilters > .quickFilter { margin-left: auto; }
+/* Star + Active stay at the right edge even when the hidden-rooms button is absent. */
+.quickRight { display: inline-flex; gap: 6px; margin-left: auto; }
+.starChipIcon { color: #e2b93b; font-size: 13px; line-height: 1; }
+.quickFilter[data-star-mode='off'] .starChipIcon { color: rgba(235, 235, 245, 0.45); }
+.quickFilter[data-star-mode='only'] {
+  border-color: rgba(226, 185, 59, 0.6);
+  background: rgba(226, 185, 59, 0.12);
+  color: #ececf2;
+}
 .quickFilter:hover { background: rgba(255, 255, 255, 0.06); color: #ececf2; }
 .quickFilter[aria-pressed='true'] {
   border-color: rgba(167, 139, 250, 0.6);
