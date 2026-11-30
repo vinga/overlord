@@ -372,10 +372,10 @@ interface ArchiveEntry {
 interface GlobalSettings {
   disableBackgroundLLM: boolean;
   autoResumeOnRestart: boolean;
-  /** Absent in settings.json written before this existed — read as `!== false`. */
-  showStickyUserMessage: boolean;
   /** Sessions survive a server restart (PTY host). Takes effect on the next start. */
   persistentPtys?: boolean;
+  /** Absent in settings.json written before this existed — read as `!== false`. */
+  showStickyUserMessage: boolean;
   /** Session dots in room tab chips. Absent ⇒ on; read as `!== false`. */
   showRoomTabSessions?: boolean;
   /** Agents' `say` is muted: the text goes to the conversation instead. Absent ⇒ off. */
