@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffect } from 'react';
 import ReactDOM from 'react-dom';
 import type { OfficeSnapshot, Room as RoomType, Session, SessionProvider } from '../types';
-import { Room } from './Room';
+import { Room, OverlordToast } from './Room';
 import { ROOM_GRID_ENABLED } from '../config/featureFlags';
 import { OverlordLogo } from './OverlordLogo';
 import { ScratchpadPopup } from './ScratchpadPopup';
@@ -249,7 +249,6 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   // App passes plain (re-created every render) handlers; stable wrappers keep the
   // memo'd Room from re-rendering on every snapshot tick. Not isPtySession: it is
   // already a useCallback whose identity changes exactly when the PTY set does.
-  const roomOnSelectSession = useStableCallback(onSelectSession);
   const roomOnSpawnSession = useStableCallback(onSpawnSession);
   const roomOnSpawnDirect = useStableCallback(onSpawnDirect);
   const roomOnNewTerminalSession = useStableCallback(onNewTerminalSession);
@@ -327,6 +326,21 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   }, [customNames, notesSummaries, jiraMeta]);
 
   const { map: hiddenMap, hide, unhide, unhideAll } = useRoomHidden();
+
+  // A search can surface a session in a hidden room; opening it brings the
+  // room back, with a toast saying so.
+  const [unhiddenRoom, setUnhiddenRoom] = useState<string | null>(null);
+  const clearUnhiddenRoom = useCallback(() => setUnhiddenRoom(null), []);
+  const roomOnSelectSession = useStableCallback((session: Session, subagentId?: string) => {
+    if (filterQuery.trim()) {
+      const room = rooms.find(r => hiddenMap[r.id] && r.sessions.some(s => s.sessionId === session.sessionId));
+      if (room) {
+        unhide(room.id, room.cwd);
+        setUnhiddenRoom(room.name);
+      }
+    }
+    onSelectSession(session, subagentId);
+  });
 
   // Merge server-persisted hidden rooms into the local store (once per page
   // load) so hidden state survives fresh browsers and cleared localStorage.
@@ -726,6 +740,14 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
         )}
       </div>
       <BtwToastStack entries={btwEntries} onDismiss={dismissBtw} />
+      {unhiddenRoom && (
+        <OverlordToast
+          message={`Room "${unhiddenRoom}" is no longer hidden`}
+          accent="rgba(212,175,55,0.35)"
+          icon={<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d4af37" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>}
+          onDone={clearUnhiddenRoom}
+        />
+      )}
     </div>
   );
 });
