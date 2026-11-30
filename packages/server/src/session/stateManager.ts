@@ -3220,6 +3220,18 @@ export class StateManager {
         const item = session.activityFeed[i];
         if (item.role === 'user' && item.timestamp) { out.lastUserMessageTs = item.timestamp; break; }
       }
+      // Who spoke last — for the list's hover card. Harness lines (`<…>`,
+      // tool results) are not you; an empty message is skipped.
+      for (let i = session.activityFeed.length - 1; i >= 0; i--) {
+        const item = session.activityFeed[i];
+        if (item.kind !== 'message' || !item.content?.trim()) continue;
+        if (item.role === 'assistant') { out.lastSpeaker = 'agent'; break; }
+        if (item.role === 'user' && !item.content.trimStart().startsWith('<')) {
+          out.lastSpeaker = 'user';
+          out.lastUserText = item.content.trim().slice(0, 300);
+          break;
+        }
+      }
     }
     if (feedChanged) {
       out.activityFeed = trimmedFeed;

@@ -595,3 +595,12 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.peekWho {
+  margin-bottom: 4px;
+  font: 600 11px/1.4 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #a78bfa;
+}
+.peekWhoYou { color: #d4af37; }

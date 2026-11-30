@@ -654,7 +654,16 @@ export const RoomTabs = React.memo(function RoomTabs({
             <span className={styles.peekName}>{customNames[peekSession.sessionId] ?? peekSession.proposedName ?? peekSession.slug ?? peekSession.sessionId.slice(0, 8)}</span>
             <span className={styles.peekTime}>{peekAgo(peekSession.lastActivity)}</span>
           </div>
-          <div className={styles.peekText}>{peekSession.lastMessage?.trim() || 'No reply yet.'}</div>
+          {(() => {
+            const mine = peekSession.lastSpeaker === 'user' && !!peekSession.lastUserText;
+            const text = mine ? peekSession.lastUserText : peekSession.lastMessage?.trim();
+            return (
+              <>
+                <div className={`${styles.peekWho} ${mine ? styles.peekWhoYou : ''}`}>{mine ? 'You' : 'Agent'}</div>
+                <div className={styles.peekText}>{text || 'No messages yet.'}</div>
+              </>
+            );
+          })()}
         </div>,
         document.body,
       )}
