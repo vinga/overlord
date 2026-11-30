@@ -574,9 +574,7 @@
 .peekName {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font: 600 13.5px/1.4 'Inter', system-ui, sans-serif;
   color: #ececf2;
 }
@@ -612,3 +610,9 @@
 }
 .peekTextYou { -webkit-line-clamp: 4; }
 .peekPending { color: rgba(235, 235, 245, 0.5); font-style: italic; }
+
+.peekMeta {
+  margin: -2px 0 8px;
+  font: 400 12px/1.4 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.55);
+}

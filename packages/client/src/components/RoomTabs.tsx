@@ -262,13 +262,13 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   // Hover a row ~0.5 s: a card with the agent's last message. Read from the
   // snapshot — the session is not opened, so nothing is marked read.
-  const [peek, setPeek] = useState<{ roomId: string; sessionId: string; top: number; left: number } | null>(null);
+  const [peek, setPeek] = useState<{ roomId: string; sessionId: string; top: number; left: number; status: DotStatus; background: boolean; roomName?: string } | null>(null);
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPeek = (el: HTMLElement, roomId: string, sessionId: string) => {
+  const startPeek = (el: HTMLElement, roomId: string, sessionId: string, d: SessionDot, roomName?: string) => {
     if (peekTimer.current) clearTimeout(peekTimer.current);
     peekTimer.current = setTimeout(() => {
       const r = el.getBoundingClientRect();
-      setPeek({ roomId, sessionId, top: r.top - 4, left: r.right + 10 });
+      setPeek({ roomId, sessionId, top: r.top - 4, left: r.right + 10, status: d.status, background: !!d.background, roomName });
     }, 500);
   };
   const endPeek = () => {
@@ -437,9 +437,8 @@ export const RoomTabs = React.memo(function RoomTabs({
                       d.tint ? styles.tinted : '',
                     ].filter(Boolean).join(' ')}
                     style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
-                    title={`${d.name} — ${d.roomName} — ${STATUS_LABEL[d.status]}${d.background ? ' · background task running' : ''}`}
                     onClick={() => { endPeek(); openSession(d.roomId, d.sessionId); }}
-                    onMouseEnter={(e) => startPeek(e.currentTarget, d.roomId, d.sessionId)}
+                    onMouseEnter={(e) => startPeek(e.currentTarget, d.roomId, d.sessionId, d, d.roomName)}
                     onMouseLeave={endPeek}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -529,10 +528,9 @@ export const RoomTabs = React.memo(function RoomTabs({
                     d.tint ? styles.tinted : '',
                   ].filter(Boolean).join(' ')}
                   style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
-                  title={`${d.name} — ${STATUS_LABEL[d.status]}${d.background ? ' · background task running' : ''}`}
                   draggable={false}
                   onClick={(e) => { e.stopPropagation(); endPeek(); openSession(t.id, d.sessionId); }}
-                  onMouseEnter={(e) => startPeek(e.currentTarget, t.id, d.sessionId)}
+                  onMouseEnter={(e) => startPeek(e.currentTarget, t.id, d.sessionId, d)}
                   onMouseLeave={endPeek}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -653,6 +651,9 @@ export const RoomTabs = React.memo(function RoomTabs({
           <div className={styles.peekHead}>
             <span className={styles.peekName}>{customNames[peekSession.sessionId] ?? peekSession.proposedName ?? peekSession.slug ?? peekSession.sessionId.slice(0, 8)}</span>
             <span className={styles.peekTime}>{peekAgo(peekSession.lastActivity)}</span>
+          </div>
+          <div className={styles.peekMeta}>
+            {peek.roomName ? `${peek.roomName} · ` : ''}{STATUS_LABEL[peek.status]}{peek.background ? ' · background task running' : ''}
           </div>
           {/* Yours first, then the agent's. When yours is the newest, the
               agent's last message predates it — say so instead of showing it. */}
