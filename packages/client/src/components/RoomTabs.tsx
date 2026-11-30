@@ -9,6 +9,7 @@ import { hasBackground, isAgent, isBusy, turnEnded } from '../lib/sessionAttenti
 import { SOURCE_LABEL, type SearchSource } from '../lib/searchSources';
 import { GROUPS_COLLAPSED_EVENT, groupKey, putGroup, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
 import styles from './RoomTabs.module.css';
+import { MarqueeText } from './MarqueeText';
 
 interface RoomTabsProps {
   rooms: Room[];
@@ -352,7 +353,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                     }}
                   >
                     <span className={styles.statusDot} aria-hidden="true" />
-                    <span className={styles.sessionName}>{d.name}</span>
+                    <MarqueeText className={styles.sessionName} text={d.name} />
                     {d.background && <span className={styles.bgDot} aria-hidden="true" />}
                   </button>
                 ))}
@@ -444,7 +445,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                   }}
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
-                  <span className={styles.sessionName}>{d.name}</span>
+                  <MarqueeText className={styles.sessionName} text={d.name} />
                   {d.background && <span className={styles.bgDot} aria-hidden="true" />}
                   {starToggle(d)}
                 </button>

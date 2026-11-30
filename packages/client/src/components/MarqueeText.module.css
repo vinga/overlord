@@ -1,0 +1,36 @@
+.box {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While scrolling the "…" would cut the moving text; the box clips instead. */
+.moving {
+  text-overflow: clip;
+}
+
+.inner {
+  display: inline;
+}
+
+.moving .inner {
+  display: inline-block;
+  animation-name: marquee;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  will-change: transform;
+}
+
+/* Pause at the start and at the end, move in between. */
+@keyframes marquee {
+  0%, 15% { transform: translateX(0); }
+  85%, 100% { transform: translateX(var(--marquee-shift)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving .inner { animation: none; }
+  .moving { text-overflow: ellipsis; }
+}
