@@ -104,7 +104,7 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
               <div className={styles.popoverTitle}>Show in the list</div>
               <button className={styles.row} role="menuitemcheckbox" aria-checked={showClosed}
                 title="Each room's Inactive group of closed sessions"
-                onClick={() => setShowClosedSessions(!showClosed)}>
+                onClick={() => { setShowClosedSessions(!showClosed); setOpen(false); }}>
                 <span className={styles.check} data-on={showClosed || undefined} aria-hidden="true">{showClosed ? '✓' : ''}</span>
                 <span className={styles.rowName}>Closed sessions</span>
               </button>
