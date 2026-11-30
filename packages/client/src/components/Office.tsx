@@ -60,7 +60,8 @@ interface OfficeProps {
   onCloneSession?: (sessionId: string) => void;
   isPtySession?: (sessionId: string) => boolean;
   pendingSpawns?: Array<{ id: string; cwd: string; fullName: string; startedAt: number }>;
-  onOpenDirectoryPicker?: (kind?: 'session' | 'note' | 'raw') => void;
+  /** `cwd` set: the dialog opens fixed to that room's folder. */
+  onOpenDirectoryPicker?: (kind?: 'session' | 'note' | 'raw', cwd?: string) => void;
   archiveCounts?: Record<string, number>;
   onLogsClick?: () => void;
   onSettingsClick?: () => void;
@@ -254,6 +255,9 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   const roomOnNewTerminalSession = useStableCallback(onNewTerminalSession);
   const roomOnRoomClick = useStableCallback(onRoomClick);
   const tabsOnOpenRoom = useStableCallback(onOpenRoom);
+  const tabsOnNewSession = useStableCallback(
+    onOpenDirectoryPicker ? (cwd: string) => onOpenDirectoryPicker('session', cwd) : undefined,
+  );
   const roomOnSpawnNameChange = useStableCallback(onSpawnNameChange);
   const roomOnSpawnCommit = useStableCallback(onSpawnCommit);
   const roomOnTerminalSpawnCommit = useStableCallback(onTerminalSpawnCommit);
@@ -469,6 +473,7 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
       archiveCounts={archiveCounts}
       sessionCounts={Object.fromEntries(rooms.map(r => [r.id, r.sessions.length]))}
       onHide={hide}
+      onNewSession={tabsOnNewSession}
       scrollRef={contentRef}
       onMove={moveRoom}
       showSessions={snapshot?.settings?.showRoomTabSessions !== false}

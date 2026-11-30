@@ -19,6 +19,8 @@ interface RoomTabsProps {
   archiveCounts?: Record<string, number>;
   sessionCounts?: Record<string, number>;
   onHide?: (roomId: string, cwd: string) => void;
+  /** Hover "+" on a room row: open the New session dialog for that room's folder. */
+  onNewSession?: (cwd: string) => void;
   /** The scrolling grid container — tabs scroll it and track which room is on top. */
   scrollRef: React.RefObject<HTMLDivElement>;
   /** Drag-to-reorder: moves `draggedId` in front of `targetId` (shared room order). */
@@ -188,7 +190,7 @@ function readCollapsed(key = COLLAPSED_KEY): Set<string> {
 }
 
 export const RoomTabs = React.memo(function RoomTabs({
-  rooms, archiveCounts, sessionCounts, onHide, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms, filterExtra,
+  rooms, archiveCounts, sessionCounts, onHide, onNewSession, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms, filterExtra,
 }: RoomTabsProps) {
   // Session dots follow the desk order inside each room (drag order, then oldest first).
   const { getOrder } = useRoomOrder();
@@ -549,6 +551,13 @@ export const RoomTabs = React.memo(function RoomTabs({
             <span className={styles.name}>{t.name}</span>
             {folded && <span className={styles.foldCount}>{t.sessions.filter(d => d.status !== 'closed').length}</span>}
           </button>
+          {onNewSession && <button type="button" className={styles.newBtn}
+            title={`New session in ${t.name}`} aria-label={`New session in ${t.name}`} draggable={false}
+            onClick={e => { e.stopPropagation(); onNewSession(t.cwd); }}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+          </button>}
           {onHide && <button type="button" className={styles.hideBtn}
             title="Hide room" aria-label={`Hide room ${t.name}`} draggable={false}
             onClick={e => { e.stopPropagation(); onHide(t.id, t.cwd); }}>

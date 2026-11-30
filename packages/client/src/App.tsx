@@ -95,6 +95,8 @@ export function App() {
   const [showStats, setShowStats] = useState(false);
   const [archivedSession, setArchivedSession] = useState<Session | null>(null);
   const [dirPickerSuggestedName, setDirPickerSuggestedName] = useState('');
+  // Set when the dialog was opened from a room's "+" in the side list.
+  const [dirPickerCwd, setDirPickerCwd] = useState<string | null>(null);
   const [pendingSpawns, setPendingSpawns] = useState<Array<{ id: string; cwd: string; fullName: string; startedAt: number }>>([]);
   const { rename, migrateSession: migrateNames, pendingRenames, reconcilePendingRenames } = useCustomNames();
   const { migrateSession: migrateRoomOrder } = useRoomOrder();
@@ -1014,8 +1016,9 @@ export function App() {
         isPtySession={terminal.isPtySession}
         pendingSpawns={pendingSpawns}
         platform={snapshot?.platform ?? 'darwin'}
-        onOpenDirectoryPicker={(kind = 'session') => {
+        onOpenDirectoryPicker={(kind = 'session', cwd) => {
           setSpawnKind(kind);
+          setDirPickerCwd(cwd ?? null);
           const usedNames = new Set(
             (snapshot?.rooms.flatMap(r => r.sessions.map(s => s.proposedName)).filter(Boolean) ?? []) as string[]
           );
@@ -1057,6 +1060,7 @@ export function App() {
         kind={spawnKind}
         onClose={() => setShowDirectoryPicker(false)}
         onSpawn={handleNewFolderSpawn}
+        fixedCwd={dirPickerCwd ?? undefined}
         defaultPath={selectedSessionRoom?.cwd ?? selectedRoom?.cwd ?? snapshot?.rooms[0]?.cwd}
         suggestedName={dirPickerSuggestedName}
         bridgePath={snapshot?.bridgePath}
