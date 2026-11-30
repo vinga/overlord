@@ -157,20 +157,60 @@ export function pendingResumeEntries(
   });
 }
 
-/** Newest transcript first (transcript mtime — the freshness source, not
- *  `lastActivity`); sessions without a readable transcript go last. */
-export function orderByRecency<T extends ResumeItem>(items: T[], deps: Pick<AutoResumeDeps, 'stateManager'>): T[] {
-  const mtime = (item: T): number => {
+/** Bytes read from a transcript's end to find the last typed message. */
+const TAIL_BYTES = 1024 * 1024;
+
+/** Time of the last message a person typed into a Claude transcript (not a
+ *  tool result, not a harness line such as `<task-notification>`), or 0. */
+export function lastTypedMessageAt(transcriptPath: string): number {
+  let text: string;
+  try {
+    const fd = fs.openSync(transcriptPath, 'r');
     try {
-      const path = item.provider === 'codex' || item.provider === 'opencode'
-        ? (deps.stateManager as { getSession?: (sid: string) => { transcriptPath?: string } | undefined }).getSession?.(item.sessionId)?.transcriptPath
-        : resolveResumableSessionId(item.sessionId, item.cwd)?.transcriptPath;
-      return path ? fs.statSync(path).mtimeMs : 0;
-    } catch { return 0; }
+      const size = fs.fstatSync(fd).size;
+      const len = Math.min(size, TAIL_BYTES);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      text = buf.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch { return 0; }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.includes('"type":"user"')) continue;
+    let d: { type?: string; isMeta?: boolean; timestamp?: string; message?: { content?: unknown } };
+    try { d = JSON.parse(line); } catch { continue; }
+    if (d.type !== 'user' || d.isMeta || !d.timestamp) continue;
+    const c = d.message?.content;
+    const typed = typeof c === 'string'
+      ? c
+      : Array.isArray(c) && !c.some((p: { type?: string }) => p?.type === 'tool_result')
+        ? c.filter((p: { type?: string }) => p?.type === 'text').map((p: { text?: string }) => p.text ?? '').join(' ')
+        : '';
+    if (!typed.trim() || typed.trimStart().startsWith('<')) continue;
+    const t = Date.parse(d.timestamp);
+    if (Number.isFinite(t)) return t;
+  }
+  return 0;
+}
+
+/** The sessions you wrote in most recently come back first; then the rest by
+ *  newest transcript (mtime — the freshness source, not `lastActivity`).
+ *  Codex/opencode transcripts have no typed-message scan: mtime only. */
+export function orderByRecency<T extends ResumeItem>(items: T[], deps: Pick<AutoResumeDeps, 'stateManager'>): T[] {
+  const times = (item: T): { typed: number; mtime: number } => {
+    try {
+      const claude = !(item.provider === 'codex' || item.provider === 'opencode');
+      const path = claude
+        ? resolveResumableSessionId(item.sessionId, item.cwd)?.transcriptPath
+        : (deps.stateManager as { getSession?: (sid: string) => { transcriptPath?: string } | undefined }).getSession?.(item.sessionId)?.transcriptPath;
+      if (!path) return { typed: 0, mtime: 0 };
+      return { typed: claude ? lastTypedMessageAt(path) : 0, mtime: fs.statSync(path).mtimeMs };
+    } catch { return { typed: 0, mtime: 0 }; }
   };
   return items
-    .map(item => ({ item, t: mtime(item) }))
-    .sort((a, b) => b.t - a.t)
+    .map(item => ({ item, ...times(item) }))
+    .sort((a, b) => (b.typed - a.typed) || (b.mtime - a.mtime))
     .map(({ item }) => item);
 }
 

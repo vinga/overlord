@@ -65,6 +65,30 @@ describe('orderByRecency', () => {
     expect(orderByRecency(items, deps).map(i => i.sessionId)).toEqual(['new', 'mid', 'old', 'none']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it('puts the session you last typed in first, whatever the agent wrote since', () => {
+    const dir = fs.mkdtempSync(join(os.tmpdir(), 'ovr-resume-typed-'));
+    const line = (o: object) => JSON.stringify(o);
+    const user = (ts: string, content: unknown) => line({ type: 'user', timestamp: ts, message: { role: 'user', content } });
+    const mk = (name: string, rows: string[], ageS: number) => {
+      const p = join(dir, `${name}.jsonl`);
+      fs.writeFileSync(p, rows.join('\n') + '\n');
+      const t = (Date.now() - ageS * 1000) / 1000;
+      fs.utimesSync(p, t, t);
+      transcripts.set(name, p);
+    };
+    // Agent busy for a long time after your last word (newest file, older typing).
+    mk('busy', [user('2026-01-01T09:00:00Z', 'start the long job'),
+      user('2026-01-01T11:00:00Z', [{ type: 'tool_result', content: 'ok' }]),
+      user('2026-01-01T11:30:00Z', '<task-notification>done</task-notification>')], 5);
+    // You typed here last (with an image), the file is older.
+    mk('chat', [user('2026-01-01T10:00:00Z', [{ type: 'text', text: 'look at this' }, { type: 'image' }])], 600);
+    mk('quiet', [line({ type: 'assistant', timestamp: '2026-01-01T08:00:00Z' })], 60);
+    const items = ['quiet', 'busy', 'chat'].map(sessionId => ({ sessionId, cwd: '/repo' }));
+    const deps = { stateManager: {} } as unknown as Pick<AutoResumeDeps, 'stateManager'>;
+    expect(orderByRecency(items, deps).map(i => i.sessionId)).toEqual(['chat', 'busy', 'quiet']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe('runResumeQueue', () => {
