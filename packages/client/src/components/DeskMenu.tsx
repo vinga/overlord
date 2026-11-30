@@ -67,26 +67,30 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
   const [roomView, setRoomView] = useState(false);
   const [rooms, setRooms] = useState<RoomOption[] | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [movingRoom, setMovingRoom] = useState(false);
   React.useEffect(() => { if (!open) { setRoomView(false); setRooms(null); setRoomError(null); } }, [open]);
   React.useEffect(() => {
     if (!roomView) return;
     let cancelled = false;
     fetch('/api/rooms')
-      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error('Could not load rooms'); return r.json(); })
       .then((d: { rooms?: RoomOption[] }) => { if (!cancelled) setRooms(d.rooms ?? []); })
       .catch(() => { if (!cancelled) setRoomError('Could not load rooms'); });
     return () => { cancelled = true; };
   }, [roomView]);
-  const moveToRoom = (room: string | null) => {
+  const moveToRoom = (room: string | null, group?: string | null) => {
+    if (movingRoom) return;
+    setMovingRoom(true);
+    setRoomError(null);
     void fetch('/api/sessions/room', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: session.sessionId, room }),
+      body: JSON.stringify({ sessionId: session.sessionId, room, ...(group !== undefined ? { group } : {}) }),
     }).then(async r => {
       if (r.ok) { setOpen(false); return; }
       const d = await r.json().catch(() => ({})) as { error?: string };
       setRoomError(d.error ?? `Move failed (${r.status})`);
-    }).catch(() => setRoomError('Move failed'));
+    }).catch(() => setRoomError('Move failed')).finally(() => setMovingRoom(false));
   };
 
   React.useEffect(() => {
@@ -189,6 +193,8 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
               error={roomError}
               currentCwd={session.roomCwd ?? session.cwd}
               homeCwd={session.cwd}
+              currentGroup={session.group}
+              moving={movingRoom}
               onBack={() => setRoomView(false)}
               onMove={moveToRoom}
             />
@@ -320,29 +326,51 @@ const ICONS = {
   home: svg(<path d="M3 11l9-7 9 7M5 10v10h14V10" />),
 };
 
-interface RoomOption { id: string; name: string; cwd: string; sessionCount: number }
+interface RoomOption { id: string; name: string; cwd: string; sessionCount: number; groups?: string[] }
 
 /** The "Move to room" view of the session menu. The move is logical: the
  *  session is shown in the picked room and keeps running in its own folder. */
-function RoomPicker({ rooms, error, currentCwd, homeCwd, onBack, onMove }: {
+function RoomPicker({ rooms, error, currentCwd, homeCwd, currentGroup, moving, onBack, onMove }: {
   rooms: RoomOption[] | null; error: string | null;
-  currentCwd: string; homeCwd: string;
+  currentCwd: string; homeCwd: string; currentGroup?: string; moving: boolean;
   onBack: () => void;
-  onMove: (room: string | null) => void;
+  onMove: (room: string | null, group?: string | null) => void;
 }) {
+  const [target, setTarget] = useState<RoomOption | null>(null);
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
+  const selectRoom = (room: RoomOption) => {
+    if (room.groups?.length) setTarget(room);
+    else onMove(room.cwd === homeCwd ? null : room.cwd);
+  };
   const moved = currentCwd !== homeCwd;
   const others = (rooms ?? []).filter(r => r.cwd !== currentCwd && r.cwd !== homeCwd);
   const homeName = homeCwd.split(/[\\/]/).filter(Boolean).pop() ?? homeCwd;
+  const homeRoom = (rooms ?? []).find(r => r.cwd === homeCwd) ?? { id: homeCwd, name: homeName, cwd: homeCwd, sessionCount: 0 };
   const note: React.CSSProperties = { padding: '6px 12px', fontSize: 12, color: 'rgba(255,255,255,0.45)', fontFamily: 'Inter, sans-serif' };
+  if (target) {
+    const destination = target.cwd === homeCwd ? null : target.cwd;
+    return <>
+      <MenuItem icon={ICONS.back} label={target.name} disabled={moving} onClick={stop(() => setTarget(null))} />
+      <MenuDivider />
+      <MenuItem icon={ICONS.room} label={currentGroup ? 'Keep current group' : 'Move without group'} hint={currentGroup} disabled={moving} onClick={stop(() => onMove(destination))} />
+      {currentGroup && <MenuItem icon={ICONS.ungroup} label="Move without group" disabled={moving} onClick={stop(() => onMove(destination, null))} />}
+      <MenuDivider />
+      <div style={note}>Or choose an existing group</div>
+      <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+        {target.groups?.map(group => <MenuItem key={group} icon={ICONS.group} label={group} disabled={moving} onClick={stop(() => onMove(destination, group))} />)}
+      </div>
+      {moving && <div role="status" style={note}>Moving…</div>}
+      {error && <div role="alert" style={{ ...note, color: '#ff6b6b' }}>{error}</div>}
+    </>;
+  }
   return (
     <>
       <MenuItem icon={ICONS.back} label="Move to room" color="rgba(255,255,255,0.45)" onClick={stop(onBack)} />
       <MenuDivider />
-      {moved && <MenuItem icon={ICONS.home} label={`Back to ${homeName}`} title={homeCwd} onClick={stop(() => onMove(null))} />}
+      {moved && <MenuItem icon={ICONS.home} label={`Back to ${homeName}`} title={homeCwd} disabled={moving} onClick={stop(() => selectRoom(homeRoom))} />}
       <div style={{ maxHeight: 320, overflowY: 'auto' }}>
         {others.map(r => (
-          <MenuItem key={r.cwd} icon={ICONS.room} label={r.name} hint={String(r.sessionCount)} title={r.cwd} onClick={stop(() => onMove(r.cwd))} />
+          <MenuItem key={r.cwd} icon={ICONS.room} label={r.name} hint={String(r.sessionCount)} title={r.cwd} disabled={moving} onClick={stop(() => selectRoom(r))} />
         ))}
       </div>
       {rooms === null && !error && <div style={note}>Loading…</div>}

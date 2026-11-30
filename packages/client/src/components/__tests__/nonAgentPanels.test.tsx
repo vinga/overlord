@@ -44,6 +44,40 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('note and shell session menus', () => {
+  it.each(['Existing group', 'Keep current group', 'Move without group'])('moves to a room with optional group: %s', async choice => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ rooms: [
+      { id: 'other', name: 'Other room', cwd: '/other', sessionCount: 2, groups: ['Existing group'] },
+    ] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = { ...session('raw'), group: 'Original group' };
+    await act(async () => root.render(<PtyTerminalPanel sessionId={s.sessionId} session={s} room={room(s)} isExited={false}
+      sendInput={vi.fn()} resizePty={vi.fn()} registerOutputHandler={() => () => {}} onKill={vi.fn()} />));
+    await click('Options'); await click('Move to room…'); await click('/other');
+    expect(fetchMock.mock.calls.some(c => (c as unknown[])[0] === '/api/sessions/room')).toBe(false);
+    expect(document.body.textContent).toContain('Existing group');
+    const button = [...document.querySelectorAll('button')].find(b => b.textContent?.startsWith(choice))!;
+    await act(async () => button.click());
+    expect(fetchMock).toHaveBeenCalledWith('/api/sessions/room', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ sessionId: 'raw-test', room: '/other',
+        ...(choice === 'Existing group' ? { group: choice } : choice === 'Move without group' ? { group: null } : {}),
+      }),
+    }));
+  });
+
+  it('keeps the picker and its error visible if moving to a group fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: url !== '/api/sessions/room', status: 409,
+      json: async () => url === '/api/rooms' ? { rooms: [
+        { id: 'other', name: 'Other room', cwd: '/other', sessionCount: 1, groups: ['Gone'] },
+      ] } : { error: 'The selected group no longer exists' },
+    })));
+    const s = session('raw');
+    await act(async () => root.render(<PtyTerminalPanel sessionId={s.sessionId} session={s} room={room(s)} isExited={false}
+      sendInput={vi.fn()} resizePty={vi.fn()} registerOutputHandler={() => () => {}} onKill={vi.fn()} />));
+    await click('Options'); await click('Move to room…'); await click('/other'); await click('Gone');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('no longer exists');
+    expect(document.body.textContent).toContain('Move without group');
+  });
+
   it('gives notes the regular menu and enables moving to a room or group', async () => {
     const s = session('note');
     const navigate = vi.fn();

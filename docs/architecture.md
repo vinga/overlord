@@ -291,6 +291,7 @@ item belongs to the active tab's owner (All → user). Agent side: `ovr todo add
 A room is a folder: sessions are grouped by `cwd`. A session can be shown in another
 room without touching its process — the move is **logical**.
 
+- **Optional group:** Move to room offers the destination’s existing groups (from `GET /api/rooms`). `POST /api/sessions/room` accepts `group`: omit to preserve the current group, `null` to ungroup, or an existing destination group name. The room and group are saved together; a vanished group returns 409 without moving the session.
 - **Storage:** `OverlordSession.roomCwd` (absent = home room). It lives on the overlord
   record, so it survives `/clear`, `/compact`, resume and restart.
 - **Grouping:** `getSnapshot` groups by `roomCwd ?? cwd`, reading overrides in its

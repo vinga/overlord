@@ -479,7 +479,7 @@ export function registerApiRoutes(
     res.json({ rooms: stateManager.listRooms() });
   });
 
-  // body: { overlordId | ptyId | sessionId, room: <id | folder | name> | null }
+  // body: { overlordId | ptyId | sessionId, room: <id | folder | name> | null, group?: string | null }
   // null = back to the room of the folder the session runs in. The move is
   // logical (see stateManager.moveSessionToRoom) — the process does not move.
   app.post('/api/sessions/room', express.json(), (req, res) => {
@@ -488,10 +488,14 @@ export function registerApiRoutes(
       res.status(400).json({ error: 'room must be a room id, folder or name, or null' });
       return;
     }
+    if (body.group !== undefined && body.group !== null && (typeof body.group !== 'string' || !body.group.trim() || body.group.length > 40)) {
+      res.status(400).json({ error: 'group must be an existing group name (max 40 chars), or null' });
+      return;
+    }
     const t = resolvePinTarget({ overlordId: body.overlordId, ptyId: body.ptyId, sessionId: body.sessionId });
     if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
     if (t.kind !== 'session') { res.status(400).json({ error: 'overlordId, ptyId or sessionId required' }); return; }
-    const result = stateManager.moveSessionToRoom(t.ovrId, body.room as string | null);
+    const result = stateManager.moveSessionToRoom(t.ovrId, body.room as string | null, typeof body.group === 'string' ? body.group.trim() : body.group as null | undefined);
     if (!result.ok) { res.status(result.status).json({ error: result.error, candidates: result.candidates }); return; }
     res.json(result);
   });

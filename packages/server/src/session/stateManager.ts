@@ -3672,8 +3672,8 @@ export class StateManager {
 
   /** Replace a room's pinned links (room-config file). */
   /** Rooms a session can be moved to — the ones in the office right now. */
-  listRooms(): Array<RoomRef & { sessionCount: number; repo?: string; gitBranch?: string }> {
-    return this.getSnapshot().rooms.map(r => ({ id: r.id, name: r.name, cwd: r.cwd, sessionCount: r.sessions.length, repo: r.repo, gitBranch: r.gitBranch }));
+  listRooms(): Array<RoomRef & { sessionCount: number; repo?: string; gitBranch?: string; groups: string[] }> {
+    return this.getSnapshot().rooms.map(r => ({ id: r.id, name: r.name, cwd: r.cwd, sessionCount: r.sessions.length, repo: r.repo, gitBranch: r.gitBranch, groups: [...new Set(r.sessions.flatMap(s => s.group ? [s.group] : []))] }));
   }
 
   /**
@@ -3682,7 +3682,7 @@ export class StateManager {
    * the `roomCwd` override on the overlord record changes, so it survives
    * /clear, resume and restart.
    */
-  moveSessionToRoom(ovrId: string, room: string | null):
+  moveSessionToRoom(ovrId: string, room: string | null, group?: string | null):
     | { ok: true; overlordId: string; room: RoomRef; home: boolean }
     | { ok: false; status: 404 | 409; error: string; candidates?: RoomRef[] } {
     const rec = sessionStore.getByOverlordId(ovrId);
@@ -3702,8 +3702,16 @@ export class StateManager {
       }
       target = m.room;
     }
+    if (typeof group === 'string' && !rooms.find(r => r.cwd === target.cwd)?.groups.includes(group)) {
+      return { ok: false, status: 409, error: 'The selected group no longer exists in this room. Reopen Move to room to refresh.' };
+    }
     const home = target.cwd === rec.cwd;
-    sessionStore.patch(rec.overlordId, { roomCwd: home ? undefined : target.cwd });
+    // One durable write and broadcast: clients never see the destination with
+    // the old group before the chosen one is applied. Omitted group preserves it.
+    sessionStore.patch(rec.overlordId, {
+      roomCwd: home ? undefined : target.cwd,
+      ...(group !== undefined ? { group: group ?? undefined } : {}),
+    });
     this.onChange();
     return { ok: true, overlordId: rec.overlordId, room: { id: target.id, name: target.name, cwd: target.cwd }, home };
   }
