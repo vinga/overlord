@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Room } from '../types';
 import styles from './HiddenRoomsPill.module.css';
+import { setShowClosedSessions, useShowClosedSessions } from '../lib/showClosedSessions';
 
 interface HiddenRoomsPillProps {
   hiddenRooms: Room[];
@@ -74,7 +75,10 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
     setMenuPos(align === 'left' ? { top: r.bottom + 6, left: r.left } : { top: r.bottom + 6, right: window.innerWidth - r.right });
   }, [open]);
 
-  if (hiddenRooms.length === 0) return null;
+  // In the side list it is the room-visibility menu (Closed sessions + hidden
+  // rooms), so it stays even with no room hidden.
+  const showClosed = useShowClosedSessions();
+  if (hiddenRooms.length === 0 && !chip) return null;
 
   return (
     <div className={styles.wrapper} ref={ref}>
@@ -83,8 +87,8 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
         className={`${styles.pill} ${chip ? styles.pillChip : ''}`}
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
-        aria-label={`Hidden rooms: ${hiddenRooms.length}`}
-        data-tooltip={attentionCount > 0
+        aria-label={chip ? `Room visibility — ${hiddenRooms.length} hidden` : `Hidden rooms: ${hiddenRooms.length}`}
+        data-tooltip={chip ? `Room visibility: closed sessions, ${hiddenRooms.length} hidden room${hiddenRooms.length === 1 ? '' : 's'}` : attentionCount > 0
           ? `${hiddenRooms.length} hidden room${hiddenRooms.length === 1 ? '' : 's'} — ${attentionCount} waiting for input`
           : `${hiddenRooms.length} hidden room${hiddenRooms.length === 1 ? '' : 's'}`}
         data-tooltip-dir="down"
@@ -95,7 +99,19 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
       </button>
       {open && menuPos && createPortal(
         <div ref={menuRef} className={styles.popover} style={{ top: menuPos.top, right: menuPos.right, left: menuPos.left }} role="menu">
-          <div className={styles.popoverTitle}>Hidden rooms</div>
+          {chip && (
+            <>
+              <div className={styles.popoverTitle}>Show in the list</div>
+              <button className={styles.row} role="menuitemcheckbox" aria-checked={showClosed}
+                title="Each room's Inactive group of closed sessions"
+                onClick={() => setShowClosedSessions(!showClosed)}>
+                <span className={styles.check} data-on={showClosed || undefined} aria-hidden="true">{showClosed ? '✓' : ''}</span>
+                <span className={styles.rowName}>Closed sessions</span>
+              </button>
+              {hiddenRooms.length > 0 && <div className={styles.divider} />}
+            </>
+          )}
+          {hiddenRooms.length > 0 && <div className={styles.popoverTitle}>Hidden rooms</div>}
           {hiddenRooms.map(room => {
             const activeCount = room.sessions.filter(s => s.state !== 'closed').length;
             const dotColor = room.sessions[0]?.color ?? 'rgba(212, 175, 55, 0.8)';
@@ -115,11 +131,13 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
               </button>
             );
           })}
-          <div className={styles.footer}>
-            <button className={styles.showAllBtn} onClick={() => { onUnhideAll(); setOpen(false); }}>
-              Show all
-            </button>
-          </div>
+          {hiddenRooms.length > 0 && (
+            <div className={styles.footer}>
+              <button className={styles.showAllBtn} onClick={() => { onUnhideAll(); setOpen(false); }}>
+                Show all
+              </button>
+            </div>
+          )}
         </div>,
         document.body,
       )}

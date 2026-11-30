@@ -154,3 +154,12 @@
   background: transparent;
   font: 500 12.5px/1 'Inter', system-ui, sans-serif;
 }
+
+/* Room-visibility menu: a checkbox row above the hidden rooms. */
+.check {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35); font-size: 10px; line-height: 1; color: #16161d;
+}
+.check[data-on] { background: #d4af37; border-color: #d4af37; }
+.divider { height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.07); }
