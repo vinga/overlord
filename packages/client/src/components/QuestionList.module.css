@@ -2,7 +2,7 @@
 
 .filters { display: flex; gap: 4px; }
 .filters button {
-  font: 500 11px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.5);
+  font: 500 12px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.5);
   background: transparent; border: 1px solid rgba(255,255,255,.08); border-radius: 999px;
   padding: 4px 9px; cursor: pointer; font-variant-numeric: tabular-nums;
 }
@@ -32,21 +32,21 @@
 .qBtn { align-items: baseline; gap: 8px; }
 .qBtn:hover, .aBtn:hover { background: rgba(96,165,250,.14); }
 .question {
-  flex: 1; min-width: 0; color: rgba(255,255,255,.92); font-size: 12.5px; font-weight: 500; line-height: 1.35;
+  flex: 1; min-width: 0; color: rgba(255,255,255,.92); font-size: 14px; font-weight: 500; line-height: 1.4;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.age { flex-shrink: 0; color: rgba(255,255,255,.38); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-.aBtn { display: block; color: rgba(255,255,255,.52); font-size: 12px; line-height: 1.4; }
+.age { flex-shrink: 0; color: rgba(255,255,255,.38); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.aBtn { display: block; color: rgba(255,255,255,.52); font-size: 13px; line-height: 1.45; }
 .answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .aBtn:hover { color: rgba(255,255,255,.75); }
-.waiting { color: #e2b93b; font-size: 11px; padding: 2px 6px 4px; }
-.loadingAnswer { color: rgba(255,255,255,.4); font-size: 11px; padding: 2px 6px 4px; }
+.waiting { color: #e2b93b; font-size: 12px; padding: 2px 6px 4px; }
+.loadingAnswer { color: rgba(255,255,255,.4); font-size: 12px; padding: 2px 6px 4px; }
 
 /* Expanded answer: full markdown, click scrolls the conversation to it. */
 .full {
   margin: 2px 0 2px; padding: 6px 8px; border-radius: 4px; cursor: pointer;
   border-left: 2px solid rgba(96,165,250,.35); background: rgba(255,255,255,.025);
-  color: rgba(255,255,255,.78); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
+  color: rgba(255,255,255,.78); font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere;
   transition: background .12s;
 }
 .full:hover { background: rgba(96,165,250,.08); }
@@ -54,12 +54,12 @@
 .full > :last-child { margin-bottom: 0; }
 .full p, .full ul, .full ol { margin: 0 0 6px; }
 .full ul, .full ol { padding-left: 18px; }
-.full h1, .full h2, .full h3, .full h4 { margin: 8px 0 4px; font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.92); }
+.full h1, .full h2, .full h3, .full h4 { margin: 8px 0 4px; font-size: 14px; font-weight: 600; color: rgba(255,255,255,.92); }
 .full a { color: #d4af37; }
-.full code { font-size: 11px; background: rgba(255,255,255,.07); padding: 0 3px; border-radius: 3px; }
+.full code { font-size: 12px; background: rgba(255,255,255,.07); padding: 0 3px; border-radius: 3px; }
 .full pre { padding: 8px; background: #07070d; border-radius: 4px; overflow: auto; }
 .full pre code { background: none; padding: 0; }
-.full table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 11px; }
+.full table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 12px; }
 .full th, .full td { border: 1px solid rgba(255,255,255,.1); padding: 2px 6px; }
 .full img { max-width: 100%; }
 
