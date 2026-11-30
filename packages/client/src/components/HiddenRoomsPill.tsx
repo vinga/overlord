@@ -91,7 +91,7 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
       >
         <EyeOffIcon />
         <span>{hiddenRooms.length}</span>
-        {attentionCount > 0 && <span className={styles.attentionDot} aria-label={`${attentionCount} waiting`} />}
+        {attentionCount > 0 && !chip && <span className={styles.attentionDot} aria-label={`${attentionCount} waiting`} />}
       </button>
       {open && menuPos && createPortal(
         <div ref={menuRef} className={styles.popover} style={{ top: menuPos.top, right: menuPos.right, left: menuPos.left }} role="menu">
