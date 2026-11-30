@@ -28,19 +28,21 @@
    the active Notes pill runs down into the row, so the three read as parts
    of Notes, not as more navigation. */
 .viewSwitchBox { display: flex; flex-direction: column; flex-shrink: 0; }
-.viewSwitchOpen .viewSwitch { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: none; padding-bottom: 0; }
+.viewSwitchOpen .viewSwitch { border-bottom-right-radius: 0; padding-bottom: 0; }
 .viewSwitchOpen .viewSwitch button.viewActive {
   border-radius: 4px 4px 0 0; padding-bottom: 9px; background: rgba(255,255,255,.1);
 }
 .scopeSwitch {
-  display: flex; gap: 2px; padding: 2px;
+  /* Only as wide as its three words, hung right under Notes. */
+  align-self: flex-end; display: flex; gap: 2px; padding: 2px 4px;
+  margin-top: -1px;
   background: linear-gradient(rgba(255,255,255,.1), rgba(255,255,255,.1)), rgba(255,255,255,.04);
   border: 1px solid rgba(255,255,255,.06); border-top: none;
   border-radius: 0 0 6px 6px;
 }
 .scopeSwitch button {
-  flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center;
-  white-space: nowrap; padding: 5px 5px; cursor: pointer;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  white-space: nowrap; padding: 5px 8px; cursor: pointer;
   font: 500 12px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.6);
   background: transparent; border: none; border-radius: 4px;
 }
