@@ -127,8 +127,8 @@ function roomEl(container: HTMLElement, id: string): HTMLElement | null {
 const NO_NAMES: Record<string, string> = {};
 
 /** Quick filter above the list: only sessions working (violet) or waiting for
- *  you (green). A row that stops matching — you opened it, the agent went idle —
- *  stays this long, so it does not vanish under the click. */
+ *  you (green). A session you open stays this long after it stops matching, so
+ *  it does not vanish under the click. Nothing else lingers. */
 const QUICK_FILTER_KEY = 'overlord:roomTabsQuickFilter';
 const QUICK_LINGER_MS = 3 * 60_000;
 const isActiveDot = (d: SessionDot) => d.status === 'busy' || d.status === 'unseen';
@@ -210,8 +210,13 @@ export const RoomTabs = React.memo(function RoomTabs({
     return !prev;
   });
   const filtering = showSessions && quick;
-  // Last time each row matched; a row lingers QUICK_LINGER_MS after that.
-  const lastActiveAt = useRef(new Map<string, number>());
+  // When you left each session you had open; it lingers QUICK_LINGER_MS after.
+  const openedAt = useRef(new Map<string, number>());
+  const prevSelected = useRef(selectedSessionId);
+  useEffect(() => {
+    if (prevSelected.current && prevSelected.current !== selectedSessionId) openedAt.current.set(prevSelected.current, Date.now());
+    prevSelected.current = selectedSessionId;
+  }, [selectedSessionId]);
   // Re-evaluate lingering rows every 20 s while the filter is on.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -220,22 +225,24 @@ export const RoomTabs = React.memo(function RoomTabs({
     return () => clearInterval(id);
   }, [filtering]);
   const keep = (d: SessionDot, at: number): boolean => {
-    if (isActiveDot(d)) { lastActiveAt.current.set(d.id, at); return true; }
-    const last = lastActiveAt.current.get(d.id);
-    return last !== undefined && at - last < QUICK_LINGER_MS;
+    if (isActiveDot(d)) return true;
+    const opened = openedAt.current.get(d.id) ?? openedAt.current.get(d.sessionId);
+    // The open session itself stays while it is open, and 3 min after.
+    return d.id === selectedSessionId || d.sessionId === selectedSessionId
+      || (opened !== undefined && at - opened < QUICK_LINGER_MS);
   };
   const shownTabs = useMemo(() => {
     if (!filtering) return tabs;
     const at = Date.now();
     return tabs.map(t => ({ ...t, sessions: t.sessions.filter(d => keep(d, at)) })).filter(t => t.sessions.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, filtering, now]);
+  }, [tabs, filtering, now, selectedSessionId]);
   const shownStarred = useMemo(() => {
     if (!filtering) return starred;
     const at = Date.now();
     return starred.filter(d => keep(d, at));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [starred, filtering, now]);
+  }, [starred, filtering, now, selectedSessionId]);
   const activeCount = useMemo(() => {
     const ids = new Set<string>();
     for (const t of tabs) for (const d of t.sessions) if (isActiveDot(d)) ids.add(d.id);
