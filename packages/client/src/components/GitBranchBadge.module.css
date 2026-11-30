@@ -146,7 +146,7 @@
   background: #14141e;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 20px 24px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 12px;
@@ -158,6 +158,16 @@
 @keyframes tooltipIn {
   from { opacity: 0; transform: translateY(-3px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+.repoLine {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8a8a96;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .header {

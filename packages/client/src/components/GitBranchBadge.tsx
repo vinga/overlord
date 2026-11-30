@@ -21,6 +21,8 @@ interface GitStatus {
   branchCommits: Array<{ hash: string; subject: string; relativeTime: string; filesChanged: number; pushed: boolean }>;
   modifiedCount: number;
   addedCount: number;
+  /** owner/name from the origin remote. */
+  repo?: string | null;
 }
 
 interface PrInfo { number: number; url: string; title: string; state: string; isDraft: boolean }
@@ -248,6 +250,7 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
           }}
         >
           <TooltipBody
+            cwd={cwd}
             branch={branch}
             status={status}
             loading={loading}
@@ -309,7 +312,11 @@ function prStateClass(pr: { state: string; isDraft: boolean }): string {
   return styles.pillPrOpen;
 }
 
-function TooltipBody({ branch, status, loading, error, gitWarning, prResolved, prData, prLoading, prError, history }: { branch: string; status: GitStatus | null; loading: boolean; error: string | null; gitWarning?: string; prResolved?: boolean; prData: PrData | null; prLoading: boolean; prError: string | null; history: PrHistoryEntry[] }) {
+function cwdName(cwd: string): string {
+  return cwd.split('/').filter(Boolean).pop() ?? cwd;
+}
+
+function TooltipBody({ cwd, branch, status, loading, error, gitWarning, prResolved, prData, prLoading, prError, history }: { cwd: string; branch: string; status: GitStatus | null; loading: boolean; error: string | null; gitWarning?: string; prResolved?: boolean; prData: PrData | null; prLoading: boolean; prError: string | null; history: PrHistoryEntry[] }) {
   if (error) {
     return (
       <>
@@ -336,6 +343,7 @@ function TooltipBody({ branch, status, loading, error, gitWarning, prResolved, p
     <>
       {gitWarning && <WarningBanner text={gitWarning}/>}
       <div className={styles.header}>
+        <div className={styles.repoLine} title="Repository (origin remote)">{status.repo ?? cwdName(cwd)}</div>
         <BranchHeading branch={status.branch ?? branch} upstream={status.upstream} ahead={status.ahead} behind={status.behind} base={status.base} baseAhead={status.baseAhead} baseBehind={status.baseBehind} prResolved={prResolved} />
         {(status.modifiedCount > 0 || status.addedCount > 0) && (
           <div className={styles.fileSummary}>

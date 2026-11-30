@@ -294,7 +294,7 @@ export class PrCache {
 // and silently blank every PR lookup for it. Uncached → the next poll retries.
 const repoIdentCache = new Map<string, { owner: string; repo: string }>();
 
-async function getRepoIdent(cwd: string): Promise<{ owner: string; repo: string } | null> {
+export async function getRepoIdent(cwd: string): Promise<{ owner: string; repo: string } | null> {
   const cached = repoIdentCache.get(cwd);
   if (cached !== undefined) return cached;
   try {

@@ -31,6 +31,7 @@ import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, rea
 import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
 import { runSideTask } from '../ai/sideTasks.js';
 import { readGitStatus } from '../git/gitStatus.js';
+import { getRepoIdent } from '../git/prCache.js';
 import { globalSettingsStore, sanitizeVoiceOverride } from '../session/globalSettingsStore.js';
 import { getLazyMcpStatus } from '../pty/lazyMcp.js';
 import { macSpeechAvailability, macLangOnDevice } from '../speech/macSpeech.js';
@@ -315,13 +316,13 @@ export function registerApiRoutes(
     const cwd = String(req.query.cwd ?? '');
     if (!cwd) return res.status(400).json({ error: 'cwd required' });
     if (!stateManager.isKnownRoomCwd(cwd)) return res.status(404).json({ error: 'unknown cwd' });
-    const status = await readGitStatus(cwd, stateManager.getPrCache());
+    const [status, ident] = await Promise.all([readGitStatus(cwd, stateManager.getPrCache()), getRepoIdent(cwd)]);
     if (!status) return res.status(404).json({ error: 'not a git repo' });
     stateManager.noteLiveGitStatus(cwd, {
       ahead: status.ahead, behind: status.behind, upstream: status.upstream ?? null,
       dirty: new Set([...status.staged, ...status.modified, ...status.conflicted]).size,
     });
-    res.json(status);
+    res.json({ ...status, repo: ident ? `${ident.owner}/${ident.repo}` : null });
   });
 
   // PR metadata + checks for a room cwd — lazy endpoint, awaits gh fetches.

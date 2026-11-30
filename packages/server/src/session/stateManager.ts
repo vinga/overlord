@@ -249,7 +249,7 @@ export function resolveTranscriptPath(session: {
 /** A long agent message for the list's hover card: its opening paragraph(s)
  *  and closing ones, cut on blank lines so a table, list or code fence is
  *  never split (the card renders markdown). Falls back to a plain cut. */
-export function headAndTail(text: string, headMax = 300, tailMax = 600): string {
+export function headAndTail(text: string, headMax = 400, tailMax = 1200): string {
   if (text.length <= headMax + tailMax) return text;
   const headBreak = text.lastIndexOf('\n\n', headMax);
   const head = text.slice(0, headBreak > 0 ? headBreak : 150).trimEnd();
