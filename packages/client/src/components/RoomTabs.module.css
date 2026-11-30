@@ -538,16 +538,13 @@
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 .quickFilter:hover { background: rgba(255, 255, 255, 0.06); color: #ececf2; }
-.quickFilter.busy[aria-pressed='true'] {
-  border-color: rgba(167, 139, 250, 0.7);
-  background: rgba(167, 139, 250, 0.14);
+.quickFilter[aria-pressed='true'] {
+  border-color: rgba(167, 139, 250, 0.6);
+  background: linear-gradient(90deg, rgba(167, 139, 250, 0.16), rgba(74, 222, 128, 0.12));
   color: #ececf2;
 }
-.quickFilter.unseen[aria-pressed='true'] {
-  border-color: rgba(74, 222, 128, 0.65);
-  background: rgba(74, 222, 128, 0.12);
-  color: #ececf2;
-}
+.quickDots { display: inline-flex; gap: 3px; }
+.quickDots > span { display: inline-flex; }
 .quickCount {
   font-variant-numeric: tabular-nums;
   color: rgba(235, 235, 245, 0.55);

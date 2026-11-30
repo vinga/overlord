@@ -126,14 +126,17 @@ function roomEl(container: HTMLElement, id: string): HTMLElement | null {
 
 const NO_NAMES: Record<string, string> = {};
 
-/** Quick filter above the list: only working (violet) and/or waiting (green) rows. */
-type QuickFilter = 'busy' | 'unseen';
+/** Quick filter above the list: only sessions working (violet) or waiting for
+ *  you (green). A row that stops matching — you opened it, the agent went idle —
+ *  stays this long, so it does not vanish under the click. */
 const QUICK_FILTER_KEY = 'overlord:roomTabsQuickFilter';
-function readQuickFilter(): Set<QuickFilter> {
+const QUICK_LINGER_MS = 3 * 60_000;
+const isActiveDot = (d: SessionDot) => d.status === 'busy' || d.status === 'unseen';
+function readQuickFilter(): boolean {
   try {
-    const raw = JSON.parse(localStorage.getItem(QUICK_FILTER_KEY) ?? '[]') as unknown;
-    return new Set(Array.isArray(raw) ? raw.filter((x): x is QuickFilter => x === 'busy' || x === 'unseen') : []);
-  } catch { return new Set(); }
+    const raw = JSON.parse(localStorage.getItem(QUICK_FILTER_KEY) ?? 'false') as unknown;
+    return raw === true || (Array.isArray(raw) && raw.length > 0);
+  } catch { return false; }
 }
 
 /** Fold key of the built-in "Inactive" group — NUL keeps it apart from any user group name. */
@@ -201,32 +204,42 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   // Quick filter: with one or both on, only matching rows, rooms without any
   // drop out, and folds are ignored so nothing matching stays hidden.
-  const [quick, setQuick] = useState<Set<QuickFilter>>(readQuickFilter);
-  const toggleQuick = (f: QuickFilter) => setQuick(prev => {
-    const next = new Set(prev);
-    if (!next.delete(f)) next.add(f);
-    try { localStorage.setItem(QUICK_FILTER_KEY, JSON.stringify([...next])); } catch { /* private mode */ }
-    return next;
+  const [quick, setQuick] = useState<boolean>(readQuickFilter);
+  const toggleQuick = () => setQuick(prev => {
+    try { localStorage.setItem(QUICK_FILTER_KEY, JSON.stringify(!prev)); } catch { /* private mode */ }
+    return !prev;
   });
-  const filtering = showSessions && quick.size > 0;
-  const keep = (d: SessionDot) => quick.has(d.status as QuickFilter);
-  const shownTabs = useMemo(
-    () => (filtering ? tabs.map(t => ({ ...t, sessions: t.sessions.filter(keep) })).filter(t => t.sessions.length > 0) : tabs),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tabs, filtering, quick],
-  );
-  const shownStarred = useMemo(
-    () => (filtering ? starred.filter(keep) : starred),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [starred, filtering, quick],
-  );
-  const quickCounts = useMemo(() => {
+  const filtering = showSessions && quick;
+  // Last time each row matched; a row lingers QUICK_LINGER_MS after that.
+  const lastActiveAt = useRef(new Map<string, number>());
+  // Re-evaluate lingering rows every 20 s while the filter is on.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!filtering) return;
+    const id = setInterval(() => setNow(Date.now()), 20_000);
+    return () => clearInterval(id);
+  }, [filtering]);
+  const keep = (d: SessionDot, at: number): boolean => {
+    if (isActiveDot(d)) { lastActiveAt.current.set(d.id, at); return true; }
+    const last = lastActiveAt.current.get(d.id);
+    return last !== undefined && at - last < QUICK_LINGER_MS;
+  };
+  const shownTabs = useMemo(() => {
+    if (!filtering) return tabs;
+    const at = Date.now();
+    return tabs.map(t => ({ ...t, sessions: t.sessions.filter(d => keep(d, at)) })).filter(t => t.sessions.length > 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabs, filtering, now]);
+  const shownStarred = useMemo(() => {
+    if (!filtering) return starred;
+    const at = Date.now();
+    return starred.filter(d => keep(d, at));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [starred, filtering, now]);
+  const activeCount = useMemo(() => {
     const ids = new Set<string>();
-    const n = { busy: 0, unseen: 0 };
-    for (const t of tabs) for (const d of t.sessions) {
-      if ((d.status === 'busy' || d.status === 'unseen') && !ids.has(d.id)) { ids.add(d.id); n[d.status]++; }
-    }
-    return n;
+    for (const t of tabs) for (const d of t.sessions) if (isActiveDot(d)) ids.add(d.id);
+    return ids.size;
   }, [tabs]);
 
   // The click handler needs the live Session object, not the memoized dot.
@@ -353,15 +366,13 @@ export const RoomTabs = React.memo(function RoomTabs({
   return (
     <nav className={`${styles.strip} ${side ? styles.side : ''}`} aria-label="Rooms">
       {showSessions && (
-        <div className={styles.quickFilters} role="group" aria-label="Show only">
-          {(['busy', 'unseen'] as const).map(f => (
-            <button key={f} type="button" className={`${styles.quickFilter} ${styles[f]}`} aria-pressed={quick.has(f)}
-              title={quick.has(f) ? 'Show every session again' : f === 'busy' ? 'Show only sessions the agent is working in' : 'Show only sessions waiting for you'}
-              onClick={() => toggleQuick(f)}>
-              <span className={styles.statusDot} aria-hidden="true" />
-              {f === 'busy' ? 'Working' : 'Waiting'} <span className={styles.quickCount}>{quickCounts[f]}</span>
-            </button>
-          ))}
+        <div className={styles.quickFilters}>
+          <button type="button" className={styles.quickFilter} aria-pressed={quick}
+            title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just read stays 3 min)'}
+            onClick={toggleQuick}>
+            <span className={styles.quickDots} aria-hidden="true"><span className={styles.busy}><span className={styles.statusDot} /></span><span className={styles.unseen}><span className={styles.statusDot} /></span></span>
+            Active <span className={styles.quickCount}>{activeCount}</span>
+          </button>
         </div>
       )}
       {shownStarred.length > 0 && (() => {
