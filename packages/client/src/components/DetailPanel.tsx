@@ -2147,12 +2147,22 @@ const currentDisplayName =
                           {onVoiceToggle && (
                             <button
                               className={`${styles.micButton} ${voiceMic === 'live' ? styles.micButtonLive : ''} ${voiceMic === 'blocked' || voiceMic === 'muted' ? styles.micButtonOff : ''}`}
-                              onClick={onVoiceToggle}
+                              onClick={() => {
+                                // Same deal as the composer: a closed session resumes on
+                                // interaction. Dictation still starts, so the user can talk
+                                // while the PTY comes back and send once it is alive.
+                                if (needsResume && onResumeSession && !resuming) {
+                                  setResuming(true);
+                                  onResumeSession(selectedSession.sessionId, selectedSession.cwd);
+                                }
+                                onVoiceToggle();
+                              }}
                               // Keep focus in the textarea so Enter still reaches the send path.
                               onMouseDown={(e) => e.preventDefault()}
                               title={voiceMic === 'live' ? 'Send dictation (Enter)'
                                 : voiceMic === 'blocked' ? 'Microphone blocked by Chrome — click to ask again, or allow it in site settings'
                                 : voiceMic === 'muted' ? 'Microphone muted — click to unmute (Alt+M)'
+                                : needsResume ? 'Session exited — click to resume & dictate'
                                 : 'Dictate (Alt+V)'}
                               aria-pressed={voiceMic === 'live'}
                             >
