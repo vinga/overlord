@@ -480,6 +480,15 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
       openRoomId={fastRoom?.id ?? null}
       onOpenRoom={tabsOnOpenRoom}
       side
+      filterExtra={
+        <HiddenRoomsPill
+          hiddenRooms={hiddenRooms}
+          attentionCount={hiddenAttentionCount}
+          onUnhide={unhide}
+          onUnhideAll={() => unhideAll(allHiddenRooms)}
+          align="left"
+        />
+      }
     />
   );
 
@@ -628,12 +637,15 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
           {headerExtra}
           <AgentVoiceToggle muted={!!snapshot?.settings?.agentSpeechMuted} className={styles.voiceBtn} />
         </div>
-        <HiddenRoomsPill
-          hiddenRooms={hiddenRooms}
-          attentionCount={hiddenAttentionCount}
-          onUnhide={unhide}
-          onUnhideAll={() => unhideAll(allHiddenRooms)}
-        />
+        {/* Lives beside the Active filter in the side list; here only without it. */}
+        {!roomTabs && (
+          <HiddenRoomsPill
+            hiddenRooms={hiddenRooms}
+            attentionCount={hiddenAttentionCount}
+            onUnhide={unhide}
+            onUnhideAll={() => unhideAll(allHiddenRooms)}
+          />
+        )}
         {onFastSession && (
           <button
             className={styles.advSearchBtn}

@@ -9,6 +9,8 @@ interface HiddenRoomsPillProps {
   attentionCount: number;
   onUnhide: (roomId: string, cwd?: string) => void;
   onUnhideAll: () => void;
+  /** Which edge of the button the menu lines up with: 'right' (header) or 'left' (side list). */
+  align?: 'left' | 'right';
 }
 
 function EyeIcon({ size = 12 }: { size?: number }) {
@@ -34,12 +36,12 @@ function roomHasAttention(room: Room): boolean {
   return room.sessions.some(s => s.state === 'waiting' && s.review == null);
 }
 
-export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhideAll }: HiddenRoomsPillProps) {
+export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhideAll, align = 'right' }: HiddenRoomsPillProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right?: number; left?: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -67,7 +69,7 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
   useLayoutEffect(() => {
     if (!open || !btnRef.current) { setMenuPos(null); return; }
     const r = btnRef.current.getBoundingClientRect();
-    setMenuPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    setMenuPos(align === 'left' ? { top: r.bottom + 6, left: r.left } : { top: r.bottom + 6, right: window.innerWidth - r.right });
   }, [open]);
 
   if (hiddenRooms.length === 0) return null;
@@ -90,7 +92,7 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
         {attentionCount > 0 && <span className={styles.attentionDot} aria-label={`${attentionCount} waiting`} />}
       </button>
       {open && menuPos && createPortal(
-        <div ref={menuRef} className={styles.popover} style={{ top: menuPos.top, right: menuPos.right }} role="menu">
+        <div ref={menuRef} className={styles.popover} style={{ top: menuPos.top, right: menuPos.right, left: menuPos.left }} role="menu">
           <div className={styles.popoverTitle}>Hidden rooms</div>
           {hiddenRooms.map(room => {
             const activeCount = room.sessions.filter(s => s.state !== 'closed').length;

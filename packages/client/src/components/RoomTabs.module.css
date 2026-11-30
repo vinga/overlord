@@ -554,13 +554,13 @@
 .peek {
   position: fixed;
   z-index: 1000;
-  width: 380px;
+  width: 400px;
   max-width: calc(100vw - 40px);
-  padding: 12px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: #1c1c26;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  padding: 18px 20px;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  border-radius: 12px;
+  background: #262634;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(0, 0, 0, 0.4);
   pointer-events: none;
   animation: peekIn 0.12s ease;
 }

@@ -12,6 +12,8 @@ import styles from './RoomTabs.module.css';
 import { MarqueeText } from './MarqueeText';
 
 interface RoomTabsProps {
+  /** Shown beside the Active filter (the hidden-rooms button). */
+  filterExtra?: React.ReactNode;
   rooms: Room[];
   archiveCounts?: Record<string, number>;
   sessionCounts?: Record<string, number>;
@@ -171,7 +173,7 @@ function readCollapsed(key = COLLAPSED_KEY): Set<string> {
 }
 
 export const RoomTabs = React.memo(function RoomTabs({
-  rooms, archiveCounts, sessionCounts, onHide, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms,
+  rooms, archiveCounts, sessionCounts, onHide, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms, filterExtra,
 }: RoomTabsProps) {
   // Session dots follow the desk order inside each room (drag order, then oldest first).
   const { getOrder } = useRoomOrder();
@@ -394,14 +396,15 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   return (
     <nav className={`${styles.strip} ${side ? styles.side : ''}`} aria-label="Rooms">
-      {showSessions && (
+      {(showSessions || filterExtra) && (
         <div className={styles.quickFilters}>
-          <button type="button" className={styles.quickFilter} aria-pressed={quick}
+          {showSessions && <button type="button" className={styles.quickFilter} aria-pressed={quick}
             title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just read stays 3 min)'}
             onClick={toggleQuick}>
             <span className={styles.quickDots} aria-hidden="true"><span className={styles.busy}><span className={styles.statusDot} /></span><span className={styles.unseen}><span className={styles.statusDot} /></span></span>
             Active <span className={styles.quickCount}>{activeCount}</span>
-          </button>
+          </button>}
+          {filterExtra}
         </div>
       )}
       {shownStarred.length > 0 && (() => {
