@@ -25,6 +25,10 @@ export interface StickyUserMessage {
 
 /** How far below the top edge a jump parks the target message. */
 const LANDING = 8;
+/** The header floats over the transcript's top edge. While one of your
+ *  bubbles starts inside this band (a jump just parked it there) the header
+ *  hides: it would cover that bubble and name a different message. */
+const HEADER_BAND = 52;
 
 interface Args {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -71,8 +75,10 @@ export function useStickyUserMessage({ containerRef, feedKey, extraKey, viewKey,
     // LANDING px of the top edge is where a jump just parked us — skipping it is
     // what makes repeated presses advance instead of re-scrolling in place.
     let nextIdx = -1;
+    let inBand = false;
     for (let i = nodes.length - 1; i >= 0; i--) {
       const t = nodes[i].getBoundingClientRect().top;
+      if (t >= top - 2 && t <= top + HEADER_BAND) inBand = true;
       // 2px of slack: at the exact boundary sub-pixel scroll positions would
       // otherwise toggle the header on and off on consecutive frames.
       if (t < top - 2) {
@@ -84,6 +90,7 @@ export function useStickyUserMessage({ containerRef, feedKey, extraKey, viewKey,
     }
     indexRef.current = foundIdx;
     nextIdxRef.current = nextIdx;
+    if (inBand) found = null;
     const key = found?.getAttribute('data-user-msg') ?? null;
     // Re-render when the "next" arrow's availability flips, even if the pinned
     // message itself is unchanged.
