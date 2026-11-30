@@ -87,6 +87,9 @@ export interface GlobalSettings {
   /** When true, sessions with a live PTY at server shutdown are respawned
    *  (`claude --resume`) on the first WS client connection after restart. */
   autoResumeOnRestart: boolean;
+  /** Sessions' terminals live in the PTY host (ptyd), so a server restart
+   *  leaves them running. Read at server start. Absent ⇒ off. */
+  persistentPtys?: boolean;
   /** When true, the Conversation view pins a one-line header showing the user
    *  message that governs the visible stretch of the feed. Absent in files
    *  written before the setting existed — every read site treats that as true. */
@@ -238,6 +241,7 @@ export function sanitize(input: Partial<GlobalSettings>): Partial<GlobalSettings
   const out: Partial<GlobalSettings> = {};
   if (typeof input.disableBackgroundLLM === 'boolean') out.disableBackgroundLLM = input.disableBackgroundLLM;
   if (typeof input.autoResumeOnRestart === 'boolean') out.autoResumeOnRestart = input.autoResumeOnRestart;
+  if (typeof input.persistentPtys === 'boolean') out.persistentPtys = input.persistentPtys;
   if (typeof input.showStickyUserMessage === 'boolean') out.showStickyUserMessage = input.showStickyUserMessage;
   if (typeof input.showRoomTabSessions === 'boolean') out.showRoomTabSessions = input.showRoomTabSessions;
   if (typeof input.agentSpeechMuted === 'boolean') out.agentSpeechMuted = input.agentSpeechMuted;
@@ -420,6 +424,7 @@ export function resolveVoiceConfig(
 function shallowEqual(a: GlobalSettings, b: GlobalSettings): boolean {
   return a.disableBackgroundLLM === b.disableBackgroundLLM
     && a.autoResumeOnRestart === b.autoResumeOnRestart
+    && !!a.persistentPtys === !!b.persistentPtys
     && a.showStickyUserMessage === b.showStickyUserMessage
     && a.showRoomTabSessions === b.showRoomTabSessions
     && !!a.agentSpeechMuted === !!b.agentSpeechMuted

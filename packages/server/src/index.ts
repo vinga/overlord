@@ -12,6 +12,8 @@ import { SessionWatcher } from './session/sessionWatcher.js';
 import { CodexSessionWatcher } from './session/codexSessionWatcher.js';
 import { ProcessChecker } from './session/processChecker.js';
 import { PtyManager } from './pty/ptyManager.js';
+import { RemotePtyManager, stopStrayHost } from './ptyd/remotePtyManager.js';
+import { codeVersion as ptydCodeVersion } from './ptyd/protocol.js';
 import { getBridgePath, getPipeName, bridgeManager, injectViaPipe, nudgeBridgePipe, resizeAndNudgeBridgePipe } from './pty/pipeInjector.js';
 import { openTerminalWindow as openTerminalWindowImpl, queryBridgeTTY } from './pty/terminalLauncher.js';
 import { deleteSession as deleteSessionImpl } from './session/sessionDeleter.js';
@@ -47,7 +49,7 @@ import { prepareLiteUpdate } from './session/liteUpdates.js';
 import { startTranscriptWatcher } from './session/transcriptWatcher.js';
 import { syncCodexAgentsMd } from './session/agentInstructions.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
-import { readGridText } from './pty/screenGrid.js';
+import { readGridText, feedGrid } from './pty/screenGrid.js';
 import { feedCompactDetector, clearCompactDetector } from './pty/compactDetect.js';
 import { listAll as listShellHistoryLogs, sweep as sweepShellHistory, enforceTotalCap as enforceShellHistoryCap, startPeriodicSweep as startShellHistorySweep, deleteLog as deleteShellHistoryLog } from './pty/shellHistoryLog.js';
 import type { OfficeSnapshot } from './types.js';
@@ -103,8 +105,26 @@ app.use(originGuard);
 const clientDist = join(__dirname, '..', '..', '..', 'client', 'dist');
 app.use(express.static(clientDist));
 
-// PTY session manager
-const ptyManager = new PtyManager();
+// PTY session manager. With `persistentPtys` the terminals live in the PTY
+// host (ptyd) and survive this process; otherwise in-process, as always.
+// `OVERLORD_PTYD=1|0` overrides the setting.
+const wantPtyd = process.platform !== 'win32' && (process.env.OVERLORD_PTYD === '1'
+  || (process.env.OVERLORD_PTYD !== '0' && !!globalSettingsStore.get().persistentPtys));
+let ptyManager: PtyManager;
+if (wantPtyd) {
+  try {
+    ptyManager = await RemotePtyManager.connect();
+    const r = ptyManager as RemotePtyManager;
+    console.log(`[ptyd] connected to PTY host pid ${r.hostPid}: ${r.adopted.length} running session(s)${r.hostVersion !== r.version ? ' — host runs older code' : ''}`);
+  } catch (err) {
+    console.warn(`[ptyd] ${(err as Error).message} — falling back to in-process terminals`);
+    ptyManager = new PtyManager();
+  }
+} else {
+  if (await stopStrayHost()) console.log('[ptyd] setting is off — stopped the PTY host left from before');
+  ptyManager = new PtyManager();
+}
+const remotePty = ptyManager instanceof RemotePtyManager ? ptyManager : null;
 
 // Track which WebSocket client owns which PTY sessions: ws → Set<sessionId>
 const wsSessionMap = new Map<WebSocket, Set<string>>();
@@ -116,7 +136,16 @@ const linkageTracker = new PtyLinkageTracker();
 
 // Stable overlordId ↔ pty-xxx mapping (replaces ptyToClaudeId / claudeToPtyId).
 // ovrId is stable across /clear and compaction; PTY id can change on restart.
-const ovrToPty = new Map<string, string>(); // ovrId → pty-xxx
+// With the PTY host, every mapping is also told to the host, so a restarted
+// server can map its running PTYs back to their sessions.
+class OvrToPtyMap extends Map<string, string> {
+  override set(ovrId: string, ptyId: string): this {
+    super.set(ovrId, ptyId);
+    remotePty?.setOwner(ptyId, ovrId);
+    return this;
+  }
+}
+const ovrToPty: Map<string, string> = new OvrToPtyMap(); // ovrId → pty-xxx
 const ptyToOvr = new Map<string, string>(); // pty-xxx → ovrId
 
 // Ring buffer for PTY output — replayed on new WS connections so the terminal isn't blank
@@ -125,6 +154,48 @@ const ptyOutputBuffer = new Map<string, Buffer[]>();
 // which BSU-slices for TUIs — 200 is plenty. 500 pushed multi-MB concat+base64
 // per reconnect and dominated the event loop on long sessions.
 const PTY_BUFFER_MAX_CHUNKS = 200;
+
+// Sessions the PTY host kept running through the restart: map them back, rebuild
+// their screens from the host's output tail, and nudge a redraw once clients
+// are around. Their pids are spared by the boot reaper and auto-resume below.
+const adoptedOvrIds = new Set<string>();
+const adoptedPids = new Set<number>();
+for (const p of remotePty?.adopted ?? []) {
+  if (p.ovrId) {
+    ovrToPty.set(p.ovrId, p.id);
+    ptyToOvr.set(p.id, p.ovrId);
+    adoptedOvrIds.add(p.ovrId);
+  }
+  if (p.pid) adoptedPids.add(p.pid);
+  if (p.buffer) {
+    ptyOutputBuffer.set(p.id, [Buffer.from(p.buffer)]);
+    feedGrid(p.id, p.buffer);
+  }
+  // A full-screen TUI repaints on SIGWINCH; same size twice would not send one.
+  const { id, cols, rows } = p;
+  setTimeout(() => { ptyManager.resize(id, cols, Math.max(2, rows - 1)); ptyManager.resize(id, cols, rows); }, 1500).unref();
+}
+
+// PTY host status (Settings, `ovr ptyd status`) and an explicit stop.
+app.get('/api/ptyd', (_req, res) => {
+  const currentCode = ptydCodeVersion();
+  res.json({
+    setting: !!globalSettingsStore.get().persistentPtys,
+    active: !!remotePty?.connected,
+    hostPid: remotePty?.hostPid ?? null,
+    hostCode: remotePty?.hostVersion ?? null,
+    serverCode: currentCode,
+    // The host keeps running the code it started with; only a host restart
+    // (which ends the sessions) picks up newer code.
+    hostOutdated: !!remotePty && remotePty.hostVersion !== currentCode,
+    sessions: remotePty ? [...ovrToPty.values()].filter(id => remotePty.has(id)).length : 0,
+  });
+});
+app.post('/api/ptyd/stop', (_req, res) => {
+  if (!remotePty?.connected) { res.status(409).json({ error: 'the PTY host is not in use' }); return; }
+  remotePty.stopHost();
+  res.json({ ok: true });
+});
 
 // When a bridge session is replaced (e.g. /clear), maps old sessionId → new sessionId.
 // The existing output socket is closed over the old ID, so we reroute its output here.
@@ -868,7 +939,7 @@ try {
 // those sessions auto-resume instead of being abandoned alongside a leaked
 // process tree. Reads the heartbeat without consuming it.
 try {
-  reapPreviousInstance();
+  reapPreviousInstance(adoptedPids);
 } catch (err) {
   console.warn('[boot-reap] failed:', (err as Error).message);
 }
@@ -887,7 +958,8 @@ const fromCapture = readLiveAtShutdown();
 const fromHeartbeat = consumeLivePtyFallback();
 const liveAtShutdown: LiveAtShutdownEntry[] | null = fromCapture === null && fromHeartbeat === null
   ? null
-  : mergeForShutdown([], [...(fromCapture ?? []), ...(fromHeartbeat ?? [])]);
+  // Sessions still running in the PTY host need no resume.
+  : mergeForShutdown([], [...(fromCapture ?? []), ...(fromHeartbeat ?? [])]).filter(e => !adoptedOvrIds.has(e.ovrId));
 console.log(liveAtShutdown === null
   ? '[startup] no live-at-shutdown capture (crash or first run)'
   : `[startup] resume queue: ${liveAtShutdown.length} session(s) (${fromCapture?.length ?? 0} from capture, ${fromHeartbeat?.length ?? 0} from heartbeat)`);

@@ -35,6 +35,8 @@ Commands:
   room move --home               Back to the room of the folder it runs in
   mute on|off|status             Mute agents' voice: \`say\` prints its text to
                                  the conversation instead of speaking
+  ptyd status|stop               PTY host (sessions that survive server restarts):
+                                 show it, or end it with all its sessions
   help                           Show this help
 
 Target session: \$OVERLORD_PTY_ID (set by Overlord at spawn), else the
@@ -272,6 +274,21 @@ sys.exit(1)' "$code" || exit 1 ;;
   esac
 }
 
+cmd_ptyd() {
+  local r
+  case ${1:-status} in
+    status) r=$(call GET /api/ptyd) || exit $?
+      printf '%s' "$r" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+if d["active"]:
+    print("PTY host pid %s: %d session(s)%s" % (d["hostPid"], d["sessions"], ", older code (restart the host to update)" if d["hostOutdated"] else ""))
+else:
+    print("PTY host not in use (setting %s)" % ("on — restart the server" if d["setting"] else "off"))' ;;
+    stop) call POST /api/ptyd/stop >/dev/null || exit $?; echo "PTY host stopped — its sessions have ended" ;;
+    *) die "usage: $PROG ptyd status|stop" ;;
+  esac
+}
+
 cmd_mute() {
   local r
   case ${1:-status} in
@@ -288,6 +305,7 @@ case ${1:-help} in
   todo) shift; cmd_todo "$@" ;;
   room) shift; cmd_room "$@" ;;
   mute) shift; cmd_mute "$@" ;;
+  ptyd) shift; cmd_ptyd "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 1 ;;
 esac

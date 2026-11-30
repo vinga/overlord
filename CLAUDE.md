@@ -43,6 +43,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Cleanup:** Settings → General → Cleanup and the room Archive / Plans tabs bulk-archive or delete items older than N days; manual, previewed, no timer. See `docs/session-lifecycle.md` ("Archive: last opened & bulk delete").
 
+**PTY host (optional):** `persistentPtys` → terminals live in `ptyd` (`server/src/ptyd/`), so a server restart keeps sessions running. See `docs/session-lifecycle.md` ("PTY host").
+
 **Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.

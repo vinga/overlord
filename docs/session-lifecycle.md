@@ -43,6 +43,19 @@ Gated on `autoResumeOnRestart` (settings) or `OVERLORD_AUTO_RESUME=1`; fired onc
 
 A clean shutdown deletes the heartbeat, so after one the merge is a no-op. Node's default action for SIGHUP is instant death; **do not remove the SIGHUP handler**, it is the whole reason a computer restart resumes at all (a closing terminal hangs up the controlling tty).
 
+## PTY host: sessions that survive a server restart
+
+Optional, `settings.persistentPtys` (Settings → General → Startup & Resume; `OVERLORD_PTYD=1|0` overrides), read at server start; macOS/Linux only. Off, terminals are children of the server as above.
+
+On, the terminals live in the **PTY host** (`server/src/ptyd/host.ts`): a detached process (own session, ignores SIGTERM/SIGHUP/SIGINT) that runs the same `PtyManager` and talks JSON lines over `~/.claude/overlord/ptyd.sock` (`ptyd/protocol.ts`). The server uses `RemotePtyManager` (`ptyd/remotePtyManager.ts`) — same surface and events as `PtyManager`, so the rest of the server does not know — and starts the host when the socket does not answer. Log: `/tmp/overlord-ptyd.log`.
+
+- **Mapping survives:** `ovrToPty` is an `OvrToPtyMap` whose `set` also tells the host the PTY's ovrId (`owner`), before or after the spawn.
+- **Restart:** `shutdown()` leaves the sessions (`killAll` is a no-op). At boot the host's `hello` lists its PTYs (`adopted`): `index.ts` maps them back, replays each one's last 512 KB into the screen grid, and nudges a redraw (resize rows−1, then back) 1.5 s later. Their pids are passed to `reapPreviousInstance(keepPids)`, and their ovrIds are filtered out of the auto-resume queue.
+- **Host lost** (crash, `ovr ptyd stop`): every live PTY gets an `exit`; the heartbeat then lets auto-resume bring them back on the next start.
+- **Turning it off:** the next start finds the host socket and sends `stop` (`stopStrayHost`), so its sessions do not run on unseen; auto-resume resumes them in-process.
+- **Code changes:** the host keeps the code it started with (`codeVersion()` = hash of host, protocol and `ptyManager`). `GET /api/ptyd` reports `hostOutdated`; only stopping the host (which ends the sessions) updates it.
+- `ovr ptyd status|stop`, `GET /api/ptyd`, `POST /api/ptyd/stop`.
+
 ## /clear Detection
 
 `/clear` creates new transcript + sessionId; PID stays the same; `{pid}.json` updates in-place. Detection uses **only PID-based mechanisms** (spec: `specs/clear-detection-simplification.md`):

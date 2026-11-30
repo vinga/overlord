@@ -45,7 +45,7 @@ const TREE: TreeNode[] = [
     label: 'General',
     keywords: 'general basics',
     children: [
-      { id: 'general.startup', label: 'Startup & Resume', keywords: 'auto resume restart respawn terminal pty boot' },
+      { id: 'general.startup', label: 'Startup & Resume', keywords: 'auto resume restart respawn terminal pty boot keep sessions running host persistent survive' },
       { id: 'general.sessions', label: 'New sessions', keywords: 'default provider claude codex opencode mode quick spawn fast session bridge direct overlord new session' },
       { id: 'general.layout', label: 'Layout', keywords: 'layout dock panel bottom right side portrait landscape vertical monitor orientation split chat rooms tabs chips sessions dots' },
       { id: 'general.conversation', label: 'Conversation', keywords: 'sticky pinned user message feed prompt header detail panel' },
@@ -87,6 +87,23 @@ function findNode(id: PageId): { node: TreeNode; parent?: TreeNode } | null {
     }
   }
   return null;
+}
+
+/** PTY host state under its toggle: running or not, sessions, outdated code. */
+function PtyHostStatus() {
+  const [st, setSt] = useState<{ active: boolean; sessions: number; hostOutdated: boolean; setting: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/ptyd').then(r => (r.ok ? r.json() : null)).then(d => { if (alive) setSt(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!st || (!st.active && !st.setting)) return null;
+  const text = !st.active
+    ? 'Not active yet — restart the server to start the PTY host.'
+    : st.hostOutdated
+      ? `PTY host running ${st.sessions} session(s), on older code. Stopping it ends the sessions; they auto-resume on the next start.`
+      : `PTY host running ${st.sessions} session(s).`;
+  return <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-secondary, rgba(235,235,245,0.7))' }}>{text}</p>;
 }
 
 export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Props) {
@@ -204,12 +221,21 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
     switch (id) {
       case 'general.startup':
         return (
+          <>
           <ToggleRow
             label="Auto-resume sessions after restart"
             hint="Respawn sessions that had a live terminal when the Overlord server stopped. A clean stop records the live set; a reboot or kill -9 falls back to the 15s live-pty heartbeat."
             on={settings.autoResumeOnRestart}
             onToggle={() => onUpdate({ autoResumeOnRestart: !settings.autoResumeOnRestart })}
           />
+          <ToggleRow
+            label="Keep sessions running across server restarts"
+            hint="Session terminals live in a small separate process (the PTY host), so restarting the Overlord server does not end them — they reconnect in a second or two. Takes effect on the next server start. Turning it off ends the sessions at that start; auto-resume then brings them back."
+            on={!!settings.persistentPtys}
+            onToggle={() => onUpdate({ persistentPtys: !settings.persistentPtys })}
+          />
+          <PtyHostStatus />
+        </>
         );
 
       case 'general.sessions': {

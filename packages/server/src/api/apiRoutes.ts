@@ -185,6 +185,9 @@ export function registerApiRoutes(
     if (typeof body.autoResumeOnRestart === 'boolean') {
       partial.autoResumeOnRestart = body.autoResumeOnRestart;
     }
+    if (typeof body.persistentPtys === 'boolean') {
+      partial.persistentPtys = body.persistentPtys;
+    }
     if (typeof body.showStickyUserMessage === 'boolean') {
       partial.showStickyUserMessage = body.showStickyUserMessage;
     }
