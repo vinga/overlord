@@ -32,9 +32,11 @@ packages/
 
 **Key files:**
 - `server/src/session/stateManager.ts` — central state, snapshot broadcast
+- `server/src/session/feedMerge.ts`, `titleRules.ts` — stateManager's pure helpers (feed/ticket/PR merges, title rules)
 - `server/src/api/wsHandler.ts` — all WebSocket message handling
 - `server/src/pty/injectScheduler.ts` — `scheduleInject()` / `shouldUseExtraEnter()`
 - `client/src/components/DetailPanel.tsx` — chat UI, activity feed, terminal embed
+- `client/src/components/detail/` — DetailPanel's parts: `FeedSegments`, `ToolEntry`, `questions`, `markdown` (linkify), status and nav parts
 - `client/src/hooks/useTerminal.ts` — PTY lifecycle hook
 
 Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
