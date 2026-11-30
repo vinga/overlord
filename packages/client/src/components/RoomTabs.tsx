@@ -126,6 +126,16 @@ function roomEl(container: HTMLElement, id: string): HTMLElement | null {
 
 const NO_NAMES: Record<string, string> = {};
 
+/** Quick filter above the list: only working (violet) and/or waiting (green) rows. */
+type QuickFilter = 'busy' | 'unseen';
+const QUICK_FILTER_KEY = 'overlord:roomTabsQuickFilter';
+function readQuickFilter(): Set<QuickFilter> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUICK_FILTER_KEY) ?? '[]') as unknown;
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is QuickFilter => x === 'busy' || x === 'unseen') : []);
+  } catch { return new Set(); }
+}
+
 /** Fold key of the built-in "Inactive" group — NUL keeps it apart from any user group name. */
 const INACTIVE_GROUP = '\u0000inactive';
 
@@ -188,6 +198,36 @@ export const RoomTabs = React.memo(function RoomTabs({
         .map(d => ({ ...d, roomId: r.id, roomName: r.name }))))
     : '[]';
   const starred = useMemo<StarredDot[]>(() => JSON.parse(starredKey) as StarredDot[], [starredKey]);
+
+  // Quick filter: with one or both on, only matching rows, rooms without any
+  // drop out, and folds are ignored so nothing matching stays hidden.
+  const [quick, setQuick] = useState<Set<QuickFilter>>(readQuickFilter);
+  const toggleQuick = (f: QuickFilter) => setQuick(prev => {
+    const next = new Set(prev);
+    if (!next.delete(f)) next.add(f);
+    try { localStorage.setItem(QUICK_FILTER_KEY, JSON.stringify([...next])); } catch { /* private mode */ }
+    return next;
+  });
+  const filtering = showSessions && quick.size > 0;
+  const keep = (d: SessionDot) => quick.has(d.status as QuickFilter);
+  const shownTabs = useMemo(
+    () => (filtering ? tabs.map(t => ({ ...t, sessions: t.sessions.filter(keep) })).filter(t => t.sessions.length > 0) : tabs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tabs, filtering, quick],
+  );
+  const shownStarred = useMemo(
+    () => (filtering ? starred.filter(keep) : starred),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [starred, filtering, quick],
+  );
+  const quickCounts = useMemo(() => {
+    const ids = new Set<string>();
+    const n = { busy: 0, unseen: 0 };
+    for (const t of tabs) for (const d of t.sessions) {
+      if ((d.status === 'busy' || d.status === 'unseen') && !ids.has(d.id)) { ids.add(d.id); n[d.status]++; }
+    }
+    return n;
+  }, [tabs]);
 
   // The click handler needs the live Session object, not the memoized dot.
   const roomsRef = useRef(rooms);
@@ -312,8 +352,20 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   return (
     <nav className={`${styles.strip} ${side ? styles.side : ''}`} aria-label="Rooms">
-      {starred.length > 0 && (() => {
-        const folded = collapsed.has(STARRED_ROOM_ID);
+      {showSessions && (
+        <div className={styles.quickFilters} role="group" aria-label="Show only">
+          {(['busy', 'unseen'] as const).map(f => (
+            <button key={f} type="button" className={`${styles.quickFilter} ${styles[f]}`} aria-pressed={quick.has(f)}
+              title={quick.has(f) ? 'Show every session again' : f === 'busy' ? 'Show only sessions the agent is working in' : 'Show only sessions waiting for you'}
+              onClick={() => toggleQuick(f)}>
+              <span className={styles.statusDot} aria-hidden="true" />
+              {f === 'busy' ? 'Working' : 'Waiting'} <span className={styles.quickCount}>{quickCounts[f]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {shownStarred.length > 0 && (() => {
+        const folded = !filtering && collapsed.has(STARRED_ROOM_ID);
         return (
           <div className={[styles.tab, styles.starredTab, folded ? '' : styles.withSessions].filter(Boolean).join(' ')}
             data-room-tab={STARRED_ROOM_ID}>
@@ -330,11 +382,11 @@ export const RoomTabs = React.memo(function RoomTabs({
             <button type="button" className={styles.tabBtn} title="Starred sessions from every room"
               onClick={() => toggleCollapsed(STARRED_ROOM_ID)}>
               <span className={styles.name}><span className={styles.star} aria-hidden="true">★</span> Starred</span>
-              {folded && <span className={styles.foldCount}>{starred.length}</span>}
+              {folded && <span className={styles.foldCount}>{shownStarred.length}</span>}
             </button>
             {!folded && (
               <span className={styles.sessions}>
-                {starred.map(d => (
+                {shownStarred.map(d => (
                   <button
                     key={d.id}
                     type="button"
@@ -362,9 +414,9 @@ export const RoomTabs = React.memo(function RoomTabs({
           </div>
         );
       })()}
-      {tabs.map(t => {
+      {shownTabs.map(t => {
         const hasSessions = showSessions && t.sessions.length > 0;
-        const folded = hasSessions && collapsed.has(t.id);
+        const folded = hasSessions && !filtering && collapsed.has(t.id);
         return (
         <div
           key={t.id}
@@ -460,7 +512,7 @@ export const RoomTabs = React.memo(function RoomTabs({
             // `builtIn` = the Inactive group: fixed name, no rename; a search opens it.
             const renderGroup = (g: string, label: string, dots: SessionDot[], builtIn = false) => {
                 const key = groupKey(t.id, g);
-                const gFolded = groupsCollapsed.has(key) && !(builtIn && includeClosed);
+                const gFolded = !filtering && groupsCollapsed.has(key) && !(builtIn && includeClosed);
                 const waiting = dots.some(d => d.status === 'unseen');
                 return (
                   <span key={`g:${g}`} className={`${styles.group} ${builtIn ? styles.groupInactive : ''}`} data-group={builtIn ? 'inactive' : g}>

@@ -516,3 +516,39 @@
   opacity: 1;
 }
 
+
+/* Quick filter above the list: violet = working, green = waiting for you. */
+.quickFilters {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0 8px;
+}
+.quickFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 13px;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.75);
+  font: 500 12.5px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.quickFilter:hover { background: rgba(255, 255, 255, 0.06); color: #ececf2; }
+.quickFilter.busy[aria-pressed='true'] {
+  border-color: rgba(167, 139, 250, 0.7);
+  background: rgba(167, 139, 250, 0.14);
+  color: #ececf2;
+}
+.quickFilter.unseen[aria-pressed='true'] {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(74, 222, 128, 0.12);
+  color: #ececf2;
+}
+.quickCount {
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 235, 245, 0.55);
+}
