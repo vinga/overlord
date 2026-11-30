@@ -398,13 +398,13 @@ export const RoomTabs = React.memo(function RoomTabs({
     <nav className={`${styles.strip} ${side ? styles.side : ''}`} aria-label="Rooms">
       {(showSessions || filterExtra) && (
         <div className={styles.quickFilters}>
+          {filterExtra}
           {showSessions && <button type="button" className={styles.quickFilter} aria-pressed={quick}
             title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just read stays 3 min)'}
             onClick={toggleQuick}>
             <span className={styles.quickDots} aria-hidden="true"><span className={styles.busy}><span className={styles.statusDot} /></span><span className={styles.unseen}><span className={styles.statusDot} /></span></span>
             Active <span className={styles.quickCount}>{activeCount}</span>
           </button>}
-          {filterExtra}
         </div>
       )}
       {shownStarred.length > 0 && (() => {

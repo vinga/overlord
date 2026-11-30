@@ -520,6 +520,7 @@
 /* Quick filter above the list: violet = working, green = waiting for you. */
 .quickFilters {
   display: flex;
+  justify-content: space-between;
   gap: 6px;
   padding: 2px 0 8px;
 }
@@ -537,6 +538,8 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
+/* Active stays at the right edge even when the hidden-rooms button is absent. */
+.quickFilters > .quickFilter { margin-left: auto; }
 .quickFilter:hover { background: rgba(255, 255, 255, 0.06); color: #ececf2; }
 .quickFilter[aria-pressed='true'] {
   border-color: rgba(167, 139, 250, 0.6);
