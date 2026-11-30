@@ -260,6 +260,28 @@ export const RoomTabs = React.memo(function RoomTabs({
     if (session) onSelectSession?.(session);
   };
 
+  // Hover a row ~0.5 s: a card with the agent's last message. Read from the
+  // snapshot — the session is not opened, so nothing is marked read.
+  const [peek, setPeek] = useState<{ roomId: string; sessionId: string; top: number; left: number } | null>(null);
+  const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startPeek = (el: HTMLElement, roomId: string, sessionId: string) => {
+    if (peekTimer.current) clearTimeout(peekTimer.current);
+    peekTimer.current = setTimeout(() => {
+      const r = el.getBoundingClientRect();
+      setPeek({ roomId, sessionId, top: r.top - 4, left: r.right + 10 });
+    }, 500);
+  };
+  const endPeek = () => {
+    if (peekTimer.current) clearTimeout(peekTimer.current);
+    peekTimer.current = null;
+    setPeek(null);
+  };
+  useEffect(() => () => { if (peekTimer.current) clearTimeout(peekTimer.current); }, []);
+  const peekSession = peek
+    ? (roomsRef.current.find(r => r.id === peek.roomId) ?? allRoomsRef.current?.find(r => r.id === peek.roomId))
+      ?.sessions.find(s => s.sessionId === peek.sessionId)
+    : undefined;
+
   const [activeId, setActiveId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed);
   const toggleCollapsed = (id: string) => setCollapsed(prev => {
@@ -416,7 +438,9 @@ export const RoomTabs = React.memo(function RoomTabs({
                     ].filter(Boolean).join(' ')}
                     style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
                     title={`${d.name} — ${d.roomName} — ${STATUS_LABEL[d.status]}${d.background ? ' · background task running' : ''}`}
-                    onClick={() => openSession(d.roomId, d.sessionId)}
+                    onClick={() => { endPeek(); openSession(d.roomId, d.sessionId); }}
+                    onMouseEnter={(e) => startPeek(e.currentTarget, d.roomId, d.sessionId)}
+                    onMouseLeave={endPeek}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setMenu({ x: e.clientX, y: e.clientY, roomId: d.roomId, sessionId: d.sessionId, current: d.group, starred: true });
@@ -507,7 +531,9 @@ export const RoomTabs = React.memo(function RoomTabs({
                   style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
                   title={`${d.name} — ${STATUS_LABEL[d.status]}${d.background ? ' · background task running' : ''}`}
                   draggable={false}
-                  onClick={(e) => { e.stopPropagation(); openSession(t.id, d.sessionId); }}
+                  onClick={(e) => { e.stopPropagation(); endPeek(); openSession(t.id, d.sessionId); }}
+                  onMouseEnter={(e) => startPeek(e.currentTarget, t.id, d.sessionId)}
+                  onMouseLeave={endPeek}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -621,6 +647,28 @@ export const RoomTabs = React.memo(function RoomTabs({
         </div>,
         document.body,
       )}
+      {peek && peekSession && createPortal(
+        <div className={styles.peek} role="tooltip"
+          style={{ top: Math.min(peek.top, window.innerHeight - 260), left: peek.left }}>
+          <div className={styles.peekHead}>
+            <span className={styles.peekName}>{customNames[peekSession.sessionId] ?? peekSession.proposedName ?? peekSession.slug ?? peekSession.sessionId.slice(0, 8)}</span>
+            <span className={styles.peekTime}>{peekAgo(peekSession.lastActivity)}</span>
+          </div>
+          <div className={styles.peekText}>{peekSession.lastMessage?.trim() || 'No reply yet.'}</div>
+        </div>,
+        document.body,
+      )}
     </nav>
   );
 });
+
+/** "3 min ago" for the hover card. */
+function peekAgo(iso: string | undefined): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}

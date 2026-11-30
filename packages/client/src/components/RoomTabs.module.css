@@ -549,3 +549,49 @@
   font-variant-numeric: tabular-nums;
   color: rgba(235, 235, 245, 0.55);
 }
+
+/* Hover card: the agent's last message, without opening the session. */
+.peek {
+  position: fixed;
+  z-index: 1000;
+  width: 380px;
+  max-width: calc(100vw - 40px);
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: #1c1c26;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: peekIn 0.12s ease;
+}
+@keyframes peekIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+.peekHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.peekName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13.5px/1.4 'Inter', system-ui, sans-serif;
+  color: #ececf2;
+}
+.peekTime {
+  flex-shrink: 0;
+  font: 400 12px/1.4 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.55);
+}
+.peekText {
+  font: 400 14px/1.5 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.88);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 9;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
