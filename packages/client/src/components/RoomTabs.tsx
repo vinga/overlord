@@ -148,6 +148,11 @@ const STAR_TITLE: Record<StarMode, string> = {
 function readStarMode(): StarMode {
   try { const v = localStorage.getItem(STAR_MODE_KEY); return v === 'only' || v === 'off' ? v : 'room'; } catch { return 'room'; }
 }
+/** The Closed chip: show each room's "Inactive" group of closed sessions. */
+const SHOW_CLOSED_KEY = 'overlord:roomTabsShowClosed';
+function readShowClosed(): boolean {
+  try { return localStorage.getItem(SHOW_CLOSED_KEY) !== 'false'; } catch { return true; }
+}
 function readQuickFilter(): boolean {
   try {
     const raw = JSON.parse(localStorage.getItem(QUICK_FILTER_KEY) ?? 'false') as unknown;
@@ -226,6 +231,11 @@ export const RoomTabs = React.memo(function RoomTabs({
     return !prev;
   });
   const filtering = showSessions && quick;
+  const [showClosed, setShowClosed] = useState<boolean>(readShowClosed);
+  const toggleShowClosed = () => setShowClosed(prev => {
+    try { localStorage.setItem(SHOW_CLOSED_KEY, String(!prev)); } catch { /* private mode */ }
+    return !prev;
+  });
   const [starMode, setStarMode] = useState<StarMode>(readStarMode);
   const cycleStarMode = () => setStarMode(prev => {
     const next = STAR_MODES[(STAR_MODES.indexOf(prev) + 1) % STAR_MODES.length];
@@ -427,19 +437,25 @@ export const RoomTabs = React.memo(function RoomTabs({
       {(showSessions || filterExtra) && (
         <div className={styles.quickFilters}>
           {filterExtra}
-          {showSessions && <span className={styles.quickRight}>
+          {showSessions && <>
           {!quick && <button type="button" className={styles.quickFilter} data-star-mode={starMode}
             aria-label={`Starred: ${STAR_LABEL[starMode]}`} title={STAR_TITLE[starMode]} onClick={cycleStarMode}>
             <span className={styles.starChipIcon} aria-hidden="true">{starMode === 'off' ? '☆' : '★'}</span>
             {STAR_LABEL[starMode]}
           </button>}
+          {!quick && <button type="button" className={styles.quickFilter} data-kind="closed" aria-pressed={showClosed}
+            title={showClosed ? "Hide each room's Inactive group (closed sessions)" : "Show each room's Inactive group (closed sessions)"}
+            onClick={toggleShowClosed}>
+            <span className={styles.closedChipDot} aria-hidden="true" />
+            Closed
+          </button>}
           <button type="button" className={styles.quickFilter} aria-pressed={quick}
-            title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just left stays 5 min)'}
+            title={quick ? 'Show every session again' : 'Show only running sessions: working, or waiting for you (a session you just left stays 5 min)'}
             onClick={toggleQuick}>
             <span className={styles.quickDots} aria-hidden="true"><span className={styles.busy}><span className={styles.statusDot} /></span><span className={styles.unseen}><span className={styles.statusDot} /></span></span>
-            Active <span className={styles.quickCount}>{activeCount}</span>
+            Running <span className={styles.quickCount}>{activeCount}</span>
           </button>
-          </span>}
+          </>}
         </div>
       )}
       {shownStarred.length > 0 && (() => {
@@ -629,7 +645,7 @@ export const RoomTabs = React.memo(function RoomTabs({
             <span className={styles.sessions}>
               {loose.map(renderDot)}
               {groups.map(([g, dots]) => renderGroup(g, g, dots))}
-              {inactive.length > 0 && renderGroup(INACTIVE_GROUP, 'Inactive', inactive, true)}
+              {inactive.length > 0 && (showClosed || includeClosed) && renderGroup(INACTIVE_GROUP, 'Inactive', inactive, true)}
             </span>
             );
           })()}

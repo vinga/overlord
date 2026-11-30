@@ -520,7 +520,8 @@
 /* Quick filter above the list: violet = working, green = waiting for you. */
 .quickFilters {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 6px;
   padding: 2px 0 8px;
 }
@@ -540,8 +541,9 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-/* Star + Active stay at the right edge even when the hidden-rooms button is absent. */
-.quickRight { display: inline-flex; gap: 6px; margin-left: auto; }
+/* Closed chip: the hollow grey dot closed sessions carry in the list. */
+.closedChipDot { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.45); }
+.quickFilter[aria-pressed='true'] .closedChipDot { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.8); }
 .starChipIcon { color: #e2b93b; font-size: 13px; line-height: 1; }
 .quickFilter[data-star-mode='off'] .starChipIcon { color: rgba(235, 235, 245, 0.45); }
 .quickFilter[data-star-mode='only'] {
@@ -627,4 +629,11 @@
   margin: -2px 0 8px;
   font: 400 12px/1.4 'Inter', system-ui, sans-serif;
   color: rgba(235, 235, 245, 0.55);
+}
+
+/* Closed on is a plain "shown" state, not a filter — neutral, not violet/green. */
+.quickFilter[data-kind='closed'][aria-pressed='true'] {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ececf2;
 }
