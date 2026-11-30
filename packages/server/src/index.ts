@@ -938,6 +938,24 @@ try {
 // dead, consumeLivePtyFallback's "every recorded pid is dead" guard holds and
 // those sessions auto-resume instead of being abandoned alongside a leaked
 // process tree. Reads the heartbeat without consuming it.
+// Codex / OpenCode sessions the PTY host kept running: the server learns
+// they are live from the spawn path (reviveManagedProviderSession), which an
+// adopted PTY never went through — without this they show as closed.
+for (const p of remotePty?.adopted ?? []) {
+  const s = p.ovrId ? stateManager.getSession(p.ovrId) : undefined;
+  if (s && (s.provider === 'codex' || s.provider === 'opencode') && s.state === 'closed') {
+    stateManager.reviveManagedProviderSession(s.sessionId, p.pid);
+  }
+}
+// With the PTY host a fresh spawn's pid arrives a moment later; the spawn path
+// recorded 0 for Codex / OpenCode, so fill it in.
+remotePty?.on('pid-ready', (ptyId: string, pid: number) => {
+  const s = stateManager.getSession(ptyToOvr.get(ptyId) ?? ptyId);
+  if (s && (s.provider === 'codex' || s.provider === 'opencode') && !s.pid && pid) {
+    stateManager.reviveManagedProviderSession(s.sessionId, pid);
+  }
+});
+
 try {
   reapPreviousInstance(adoptedPids);
 } catch (err) {
