@@ -100,3 +100,53 @@ describe('a fetch that never settles', () => {
     }
   });
 });
+
+describe('failed fetches', () => {
+  let now = 1_000_000;
+  let reply: () => Promise<Response>;
+  beforeEach(() => {
+    clearJiraTitleCache();
+    now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    jira.calls = 0;
+    vi.stubGlobal('fetch', async () => { jira.calls++; return reply(); });
+  });
+  const ok = (summary: string) => async () => ({
+    ok: true, status: 200,
+    json: async () => ({ fields: { summary, issuetype: { name: 'Bug' }, status: { name: 'Done' } } }),
+  }) as unknown as Response;
+  const down = async (): Promise<Response> => { throw new TypeError('fetch failed'); };
+  const minutes = (m: number) => { now += m * 60_000; };
+
+  it('keeps the last good title through a network error', async () => {
+    reply = ok('kept title');
+    getCachedJiraMeta('CORE-7'); await settle();
+    expect(jira.calls).toBe(1);
+    minutes(61);  // stale: the next read refreshes
+    reply = down;
+    getCachedJiraMeta('CORE-7'); await settle();
+    expect(jira.calls).toBe(2);
+    expect(getCachedJiraMeta('CORE-7')?.title).toBe('kept title');
+  });
+
+  it('backs off after repeated errors: 5m, then 10m', async () => {
+    reply = down;
+    getCachedJiraMeta('CORE-8'); await settle();
+    expect(jira.calls).toBe(1);
+    minutes(5); getCachedJiraMeta('CORE-8'); await settle();
+    expect(jira.calls).toBe(2);
+    minutes(5); getCachedJiraMeta('CORE-8'); await settle();
+    expect(jira.calls).toBe(2);  // second failure waits 10m
+    minutes(5); getCachedJiraMeta('CORE-8'); await settle();
+    expect(jira.calls).toBe(3);
+  });
+
+  it('asks about a missing ticket (404) once a day, not every 5 minutes', async () => {
+    reply = async () => ({ ok: false, status: 404, json: async () => ({}) }) as unknown as Response;
+    getCachedJiraMeta('GONE-1'); await settle();
+    minutes(60); getCachedJiraMeta('GONE-1'); await settle();
+    expect(jira.calls).toBe(1);
+    minutes(24 * 60); getCachedJiraMeta('GONE-1'); await settle();
+    expect(jira.calls).toBe(2);
+  });
+});
