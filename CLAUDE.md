@@ -2,7 +2,7 @@
 
 ## Project
 
-**Claude Office Monitor** — real-time visualization of Claude Code sessions as office workers in a 2D top-down view. Sessions grouped into rooms by workspace (cwd). Subagents appear as smaller characters near their parent. Click a worker to open a detail panel.
+**Overlord — Session Monitor** — command center for Claude Code, Codex and OpenCode sessions. Sidebar: one room per folder (`cwd`, or `roomCwd` after a move), live sessions on top, inactive folded below, plus a virtual "Starred" room. Main area: the session panel (`DetailPanel`) or the room panel (`RoomPanel`), each with a context column. The old office grid of desk cards survives only behind `VITE_OVERLORD_ROOM_GRID`.
 
 ## UI Standard
 
