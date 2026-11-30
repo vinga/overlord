@@ -140,6 +140,7 @@ import { artifactStore } from '../artifacts/artifactStore.js';
 // Safe edge: archiveManager imports only sessionStore + types, never stateManager.
 import { archiveManager } from '../archive/archiveManager.js';
 import type { ArtifactStatus } from '../artifacts/types.js';
+import { COMPACT_STICKY_TTL_MS, isIdleCompaction } from '../pty/compactDetect.js';
 
 function planStatusFromClaude(status: 'approved' | 'rejected' | 'pending'): ArtifactStatus {
   if (status === 'approved') return 'active';
@@ -1334,7 +1335,15 @@ export class StateManager {
       model: transcript?.model,
       inputTokens: transcript?.inputTokens,
       compactCount: transcript?.compactCount,
-      isCompacting: transcript?.isCompacting,
+      // A PTY-detected compaction is live-only state. Claude rewrites its pid
+      // file when it goes busy, which rebuilds this session mid-compaction —
+      // carry the sticky flag, or the compaction shows as "Working".
+      isCompacting: transcript?.isCompacting || (existingSession?.ptyCompactBaseline !== undefined && existingSession?.isCompacting) || undefined,
+      compactIdle: existingSession?.compactIdle,
+      ptyCompactBaseline: existingSession?.ptyCompactBaseline,
+      ptyCompactBaselineAt: existingSession?.ptyCompactBaselineAt,
+      ptyCompactBoundarySeen: existingSession?.ptyCompactBoundarySeen,
+      ptyCompactItems: existingSession?.ptyCompactItems,
       ideName,
       sessionType,
       ...teammate,
@@ -2138,6 +2147,7 @@ export class StateManager {
       session.ptyCompactBoundarySeen = undefined;
       session.compactCount = undefined;
       session.isCompacting = undefined;
+      session.compactIdle = undefined;
       session.needsPermission = undefined;
       session.permissionPromptText = undefined;
       session.isLimitPrompt = undefined;
@@ -2282,7 +2292,7 @@ export class StateManager {
       const baselineAgeMs = session.ptyCompactBaselineAt ? Date.now() - session.ptyCompactBaselineAt : 0;
       const countAdvanced = baseline !== undefined && (result.compactCount ?? 0) > baseline;
       const boundaryObserved = baseline !== undefined && session.ptyCompactBoundarySeen === true && !result.isCompacting;
-      const ttlExpired = baseline !== undefined && baselineAgeMs > 90_000;
+      const ttlExpired = baseline !== undefined && baselineAgeMs > COMPACT_STICKY_TTL_MS;
       const boundaryLanded = countAdvanced || boundaryObserved || ttlExpired;
       if (boundaryLanded) {
         session.ptyCompactBaseline = undefined;
@@ -2291,6 +2301,7 @@ export class StateManager {
       }
       const stickyCompacting = baseline !== undefined && !boundaryLanded;
       session.isCompacting = result.isCompacting || stickyCompacting;
+      if (!stickyCompacting) session.compactIdle = undefined;
       // Only overwrite permissionMode from transcript if screen hasn't locked it recently
       // and the value actually differs (avoids gratuitous onChange churn).
       if (result.permissionMode
@@ -2799,6 +2810,8 @@ export class StateManager {
       now - new Date(i.timestamp).getTime() < 30_000
     );
     if (recentTranscriptBoundary) return;
+    // Spinner redraws can re-trigger the detector; one compaction = one feed item.
+    if (session.isCompacting && session.ptyCompactBaseline !== undefined) return;
     const item: import('../types.js').ActivityItem = {
       kind: 'compact',
       content: text,
@@ -2811,6 +2824,7 @@ export class StateManager {
     if (!session.activityFeed) session.activityFeed = [];
     session.activityFeed.push(item);
     session.isCompacting = true;
+    session.compactIdle = isIdleCompaction(session.lastActivity, now) || undefined;
     // Snapshot the current compactCount — refreshTranscript will keep
     // isCompacting sticky until compactCount advances past this baseline,
     // i.e. a real compact_boundary lands in the transcript.

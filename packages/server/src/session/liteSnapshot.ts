@@ -88,6 +88,7 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.lastMessage) out.lastMessage = cut(session.lastMessage, PREVIEW_MAX);
   if (session.review != null) out.review = session.review;
   if (session.isCompacting) out.isCompacting = true;
+  if (session.isCompacting && session.compactIdle) out.compactIdle = true;
   if (session.starred) out.starred = true;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
 

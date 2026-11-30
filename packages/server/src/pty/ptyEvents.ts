@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { PtyManager } from './ptyManager.js';
 import type { StateManager } from '../session/stateManager.js';
-import { feedCompactDetector, clearCompactDetector } from './compactDetect.js';
+import { feedCompactDetector, clearCompactDetector, screenShowsCompacting } from './compactDetect.js';
 import { appendOutput as appendShellHistory } from './shellHistoryLog.js';
 import { detectModeFromText } from '../session/modeDetect.js';
 import { feedGrid, migrateGrid, disposeGrid, readGridText } from './screenGrid.js';
@@ -239,8 +239,19 @@ export function wirePtyEvents(ctx: PtyEventsContext): void {
 
     // Detect "Compacting conversation" in PTY output — set isCompacting immediately,
     // before the compact_boundary event lands in the transcript.
+    // The words alone also show up in code and text a session prints, so a hit
+    // only counts once the rendered screen has the spinner status line.
+    // xterm parses on a queue — read the grid a moment later.
     feedCompactDetector(ptySessionId, data, (line) => {
-      ctx.stateManager.addPtyCompact(ovrId, line);
+      let tries = 0;
+      const confirm = () => {
+        if (screenShowsCompacting(readGridText(ptySessionId))) {
+          ctx.stateManager.addPtyCompact(ovrId, line);
+        } else if (++tries < 3) {
+          setTimeout(confirm, 400);
+        }
+      };
+      setTimeout(confirm, 150);
     });
 
     // Detect active state (status bar "esc to interrupt" / spinner line)

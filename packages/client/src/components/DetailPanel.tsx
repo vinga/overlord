@@ -3212,7 +3212,7 @@ const currentDisplayName =
     && !stateBarNeedsApproval && !stateBarHasQuestion && !stateBarScheduledAt
     ? selectedSession.backgroundTasks?.[0]
     : undefined;
-  const stateBarLabel = isCompacting ? 'Compacting conversation…'
+  const stateBarLabel = isCompacting ? (selectedSession?.compactIdle ? 'Compacting while idle…' : 'Compacting conversation…')
     : stateBarNeedsApproval ? 'Waiting for approval'
     : stateBarHasQuestion ? 'Question for you'
     : stateBarScheduledAt ? new Date(stateBarScheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

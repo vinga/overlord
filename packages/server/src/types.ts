@@ -291,6 +291,8 @@ export interface Session {
   inputTokens?: number;
   compactCount?: number;
   isCompacting?: boolean;
+  /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
+  compactIdle?: boolean;
   ideName?: string;
   sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw' | 'note';
   /** teammate_id of the Claude Code lead driving this session — set when the first
@@ -604,6 +606,8 @@ export interface LiveSession {
   inputTokens?: number;
   compactCount?: number;
   isCompacting?: boolean;
+  /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
+  compactIdle?: boolean;
   ideName?: string;
   needsPermission?: boolean;
   permissionPromptText?: string;
