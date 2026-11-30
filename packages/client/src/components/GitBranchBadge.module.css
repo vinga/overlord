@@ -844,3 +844,6 @@ a.checkName:hover {
   from { background-position: 200% 0; }
   to   { background-position: -200% 0; }
 }
+
+/* PR chip + its details icon (opens the PR card). */
+.prWrap { display: inline-flex; align-items: center; gap: 2px; }

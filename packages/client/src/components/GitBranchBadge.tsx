@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import styles from './GitBranchBadge.module.css';
+import { PrPeek, prRefFromUrl } from './PrChips';
+import { PrHoverCard } from './PrHoverCard';
 
 interface GitStatus {
   branch: string | null;
@@ -48,6 +50,9 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prData, setPrData] = useState<PrData | null>(null);
+  // The PR chip beside the branch opens the same PR card as the context column.
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const prRef = pullRequest ? prRefFromUrl(pullRequest.url) : undefined;
   const [prLoading, setPrLoading] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
   const [history, setHistory] = useState<PrHistoryEntry[]>([]);
@@ -175,7 +180,8 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
   }, [open, anchor, status, loading, error, prData, prLoading, prError, history]);
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} ref={setWrapEl}>
+      {prRef && <PrHoverCard container={wrapEl} />}
       <span
         ref={spanRef}
         className={styles.badge}
@@ -210,18 +216,22 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
         )}
       </span>
       {pullRequest && (
-        <a
-          className={`${styles.pillPr} ${prStateClass(pullRequest)}`}
-          href={pullRequest.url}
-          target="_blank"
-          rel="noreferrer"
-          onClick={e => e.stopPropagation()}
-          onMouseDown={e => e.stopPropagation()}
-          title={`Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state}\n${pullRequest.title}`}
-        >
-          <PullRequestIcon/>
-          <span>#{pullRequest.number}</span>
-        </a>
+        <span className={styles.prWrap} data-pr-ref={prRef}>
+          <a
+            className={`${styles.pillPr} ${prStateClass(pullRequest)}`}
+            href={pullRequest.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={e => e.stopPropagation()}
+            onMouseDown={e => e.stopPropagation()}
+            aria-label={`Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state} — ${pullRequest.title}`}
+            title={prRef ? undefined : `Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state}\n${pullRequest.title}`}
+          >
+            <PullRequestIcon/>
+            <span>#{pullRequest.number}</span>
+          </a>
+          {prRef && <PrPeek />}
+        </span>
       )}
       {open && ReactDOM.createPortal(
         <div
