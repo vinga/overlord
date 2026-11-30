@@ -232,7 +232,9 @@ export const RoomTabs = React.memo(function RoomTabs({
     try { localStorage.setItem(STAR_MODE_KEY, next); } catch { /* private mode */ }
     return next;
   });
-  const starOnly = showSessions && starMode === 'only';
+  // Active overrides the star chip: every active session, no Starred group.
+  const effectiveStarMode: StarMode = filtering ? 'off' : starMode;
+  const starOnly = showSessions && effectiveStarMode === 'only';
   // A narrowed list ignores folds, so nothing it keeps stays hidden.
   const narrowed = filtering || starOnly;
   // When you left each session you had open; it lingers QUICK_LINGER_MS after.
@@ -265,12 +267,12 @@ export const RoomTabs = React.memo(function RoomTabs({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabs, filtering, starOnly, now, selectedSessionId]);
   const shownStarred = useMemo(() => {
-    if (starMode !== 'room') return [];
+    if (effectiveStarMode !== 'room') return [];
     if (!filtering) return starred;
     const at = Date.now();
     return starred.filter(d => keep(d, at));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [starred, filtering, starMode, now, selectedSessionId]);
+  }, [starred, filtering, effectiveStarMode, now, selectedSessionId]);
   const activeCount = useMemo(() => {
     const ids = new Set<string>();
     for (const t of tabs) for (const d of t.sessions) if (isActiveDot(d)) ids.add(d.id);
@@ -426,11 +428,11 @@ export const RoomTabs = React.memo(function RoomTabs({
         <div className={styles.quickFilters}>
           {filterExtra}
           {showSessions && <span className={styles.quickRight}>
-          <button type="button" className={styles.quickFilter} data-star-mode={starMode}
+          {!quick && <button type="button" className={styles.quickFilter} data-star-mode={starMode}
             aria-label={`Starred: ${STAR_LABEL[starMode]}`} title={STAR_TITLE[starMode]} onClick={cycleStarMode}>
             <span className={styles.starChipIcon} aria-hidden="true">{starMode === 'off' ? '☆' : '★'}</span>
             {STAR_LABEL[starMode]}
-          </button>
+          </button>}
           <button type="button" className={styles.quickFilter} aria-pressed={quick}
             title={quick ? 'Show every session again' : 'Show only sessions working or waiting for you (a session you just left stays 5 min)'}
             onClick={toggleQuick}>
