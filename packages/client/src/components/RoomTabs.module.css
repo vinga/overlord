@@ -604,3 +604,11 @@
   color: #a78bfa;
 }
 .peekWhoYou { color: #d4af37; }
+
+.peekPart + .peekPart {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.peekTextYou { -webkit-line-clamp: 4; }
+.peekPending { color: rgba(235, 235, 245, 0.5); font-style: italic; }

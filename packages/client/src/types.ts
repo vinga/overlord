@@ -298,7 +298,7 @@ interface Session {
   /** Metadata only — the plan `body` is fetched on demand via GET /api/artifacts/:artifactId. */
   latestPlan?: { artifactId: string; title: string; status: string; claudePlanToolUseId?: string; updatedAt: string; };
   lastUserMessageTs?: string;     // newest user-message ts from untrimmed feed; confirms optimistic echoes past the tail
-  /** Who wrote the newest message; with 'user', `lastUserText` holds it (300 chars). */
+  /** Who wrote the newest message; `lastUserText`: your newest message (300 chars). */
   lastSpeaker?: 'user' | 'agent';
   lastUserText?: string;
   intent?: string;                // rolling Haiku-generated summary of what the session is doing

@@ -391,7 +391,7 @@ export interface Session {
    *  Client uses it to confirm optimistic echoes even when the real message has
    *  scrolled out of the 30-item snapshot tail. */
   lastUserMessageTs?: string;
-  /** Who wrote the newest message: you or the agent. With 'user', `lastUserText` holds it (300 chars). */
+  /** Who wrote the newest message: you or the agent. `lastUserText`: your newest message (300 chars). */
   lastSpeaker?: 'user' | 'agent';
   lastUserText?: string;
   /** Rolling Haiku-generated summary of what the session is working on. Replaces requestSummary and completionSummary on the worker card. */

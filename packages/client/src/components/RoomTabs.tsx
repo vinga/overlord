@@ -654,16 +654,22 @@ export const RoomTabs = React.memo(function RoomTabs({
             <span className={styles.peekName}>{customNames[peekSession.sessionId] ?? peekSession.proposedName ?? peekSession.slug ?? peekSession.sessionId.slice(0, 8)}</span>
             <span className={styles.peekTime}>{peekAgo(peekSession.lastActivity)}</span>
           </div>
-          {(() => {
-            const mine = peekSession.lastSpeaker === 'user' && !!peekSession.lastUserText;
-            const text = mine ? peekSession.lastUserText : peekSession.lastMessage?.trim();
-            return (
-              <>
-                <div className={`${styles.peekWho} ${mine ? styles.peekWhoYou : ''}`}>{mine ? 'You' : 'Agent'}</div>
-                <div className={styles.peekText}>{text || 'No messages yet.'}</div>
-              </>
-            );
-          })()}
+          {/* Yours first, then the agent's. When yours is the newest, the
+              agent's last message predates it — say so instead of showing it. */}
+          {peekSession.lastUserText && (
+            <div className={styles.peekPart}>
+              <div className={`${styles.peekWho} ${styles.peekWhoYou}`}>You</div>
+              <div className={`${styles.peekText} ${styles.peekTextYou}`}>{peekSession.lastUserText}</div>
+            </div>
+          )}
+          <div className={styles.peekPart}>
+            <div className={styles.peekWho}>Agent</div>
+            <div className={styles.peekText}>
+              {peekSession.lastSpeaker === 'user'
+                ? <span className={styles.peekPending}>No reply yet.</span>
+                : (peekSession.lastMessage?.trim() || <span className={styles.peekPending}>No reply yet.</span>)}
+            </div>
+          </div>
         </div>,
         document.body,
       )}
