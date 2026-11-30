@@ -142,7 +142,7 @@ const STAR_MODE_KEY = 'overlord:roomTabsStarMode';
 const STAR_MODES: StarMode[] = ['room', 'only', 'off'];
 const STAR_LABEL: Record<StarMode, string> = { room: 'Top', only: 'Only', off: 'Off' };
 const STAR_TITLE: Record<StarMode, string> = {
-  room: 'Starred sessions on top, and in their rooms. Click: show only starred',
+  room: 'Starred sessions on top (not repeated in their rooms). Click: show only starred',
   only: 'Only starred sessions. Click: no Starred group',
   off: 'No Starred group; stars only mark sessions. Click: Starred on top',
 };
@@ -261,14 +261,17 @@ export const RoomTabs = React.memo(function RoomTabs({
     return d.id === selectedSessionId || d.sessionId === selectedSessionId
       || (opened !== undefined && at - opened < QUICK_LINGER_MS);
   };
+  // Top: a starred session is listed in the Starred group only, not again in its room.
+  const starTop = showSessions && effectiveStarMode === 'room';
   const shownTabs = useMemo(() => {
-    if (!narrowed) return tabs;
+    if (!narrowed && !starTop) return tabs;
+    if (!narrowed) return tabs.map(t => (t.sessions.some(d => d.starred) ? { ...t, sessions: t.sessions.filter(d => !d.starred) } : t));
     const at = Date.now();
     return tabs
       .map(t => ({ ...t, sessions: t.sessions.filter(d => (!starOnly || d.starred) && (!filtering || keep(d, at))) }))
       .filter(t => t.sessions.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, filtering, starOnly, now, selectedSessionId]);
+  }, [tabs, filtering, starOnly, starTop, now, selectedSessionId]);
   const shownStarred = useMemo(() => {
     if (effectiveStarMode !== 'room') return [];
     if (!filtering) return starred;
