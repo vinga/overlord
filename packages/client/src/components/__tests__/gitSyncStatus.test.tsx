@@ -27,10 +27,10 @@ describe('GitSyncStatus', () => {
 
   it('lists push, pull and modified counts', () => {
     expect(render({ gitUpstream: 'origin/main', gitAhead: 2, gitBehind: 3, gitDirty: 4 }))
-      .toBe('↑2 to push·↓3 to pull·4 modified');
+      .toBe('↑2 to push·↓3 to pull·✎ 4');
   });
 
   it('flags a branch that tracks no remote', () => {
-    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('not on remote·1 modified');
+    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('not on remote·✎ 1');
   });
 });
