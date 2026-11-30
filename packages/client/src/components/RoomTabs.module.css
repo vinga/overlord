@@ -328,28 +328,37 @@
 .tab:hover .hideBtn, .tab:focus-within .hideBtn { opacity: 1; }
 .hideBtn:hover, .hideBtn:focus-visible { color: #f2dc8c; background: #302b20; }
 .tab:has(.hideBtn) .tabBtn { padding-right: 24px; }
-/* Left of the hide button; same hover reveal. */
+/* Name row: the name shrinks (ellipsis), the "+" follows it directly. */
+.tabHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tabHead .tabBtn { flex: 0 1 auto; min-width: 0; }
+.tab:has(.hideBtn) .tabHead .tabBtn { padding-right: 0; }
+.tab:has(.hideBtn) .tabHead { padding-right: 24px; }
+.tab:has(.foldBtn) .tabHead .tabBtn { padding-left: 10px; }
+/* Same hover reveal as the hide button. */
 .newBtn {
-  position: absolute;
-  top: 3px;
-  right: 27px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 20px;
+  width: 20px;
+  height: 18px;
+  /* Overhangs the 12px name line, so the row height and fold-chevron alignment stay put. */
+  margin: -3px 0;
   padding: 0;
   border: 0;
   border-radius: 4px;
-  background: #15141a;
+  background: none;
   color: #aaa;
   cursor: pointer;
   opacity: 0;
 }
 .tab:hover .newBtn, .tab:focus-within .newBtn { opacity: 1; }
-.newBtn:hover, .newBtn:focus-visible { color: #8fd8a0; background: #1f2d23; }
-.tab:has(.newBtn):has(.hideBtn) .tabBtn { padding-right: 50px; }
-.tab:has(.newBtn):not(:has(.hideBtn)) .newBtn { right: 3px; }
+.newBtn:hover, .newBtn:focus-visible { color: #8fd8a0; background: #1f2d23; outline: none; }
 
 /* While searching: where the query matched, on a line under the session name
    (indented past the status dot). Colours follow the advanced search's roles. */

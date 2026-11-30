@@ -547,6 +547,8 @@ export const RoomTabs = React.memo(function RoomTabs({
             </button>
           )}
           {/* The badge is an overlay, so state changes never shift tab widths. */}
+          {/* Name and "+" share a row, so the "+" sits right after the name. */}
+          <span className={styles.tabHead}>
           <button type="button" className={styles.tabBtn} title={`${t.cwd}\n${(sessionCounts?.[t.id] ?? rooms.find(r => r.id === t.id)?.sessions.length ?? 0) + (archiveCounts?.[t.id] ?? 0)} sessions total\nDrag to reorder`}>
             <span className={styles.name}>{t.name}</span>
             {folded && <span className={styles.foldCount}>{t.sessions.filter(d => d.status !== 'closed').length}</span>}
@@ -558,6 +560,7 @@ export const RoomTabs = React.memo(function RoomTabs({
               <path d="M8 3v10M3 8h10" />
             </svg>
           </button>}
+          </span>
           {onHide && <button type="button" className={styles.hideBtn}
             title="Hide room" aria-label={`Hide room ${t.name}`} draggable={false}
             onClick={e => { e.stopPropagation(); onHide(t.id, t.cwd); }}>
