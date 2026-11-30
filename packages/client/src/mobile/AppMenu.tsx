@@ -43,12 +43,13 @@ export function AppMenu({ onClose, onUpdates, autoUpdates, updateSeconds, rooms,
   }, [onClose]);
   const toggleVoice = async () => {
     if (muted === null || saving) return;
-    setSaving(true); setError(false);
+    // Flip at once; put it back if the server refuses.
+    const next = !muted;
+    setMuted(next); setSaving(true); setError(false);
     try {
-      const response = await setAgentSpeechMuted(!muted);
+      const response = await setAgentSpeechMuted(next);
       if (!response.ok) throw new Error('Could not change voice setting');
-      setMuted(!muted);
-    } catch { setError(true); }
+    } catch { setMuted(!next); setError(true); }
     finally { setSaving(false); }
   };
   if (choosingRoom) return <div className={styles.sheetBackdrop} onClick={onClose}>
