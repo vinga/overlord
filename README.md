@@ -16,6 +16,12 @@ A command center for your AI coding agent sessions. Overlord runs and watches [C
 - **Phone** — a mobile shell (session list and conversation) for remote access over Tailscale.
 - **`ovr` CLI** — pins, TODOs and room moves from inside a session.
 
+## Your process, not ours
+
+Overlord has no built-in task board and no fixed ticket-to-PR pipeline. Tasks live in your tracker (Jira, Linear, GitHub Issues). The delivery process (branch, implement, review, open the PR, fix CI and review comments) is driven by agent skills, so it is versioned with your other agent configuration and shared with your team, and you can change it without changing Overlord.
+
+Overlord hosts that process and makes it visible: tickets and PRs pinned to the session, the room's branch and PR state, plans with their status, and progress cards from long-running steps.
+
 ## Quick Start
 
 ```bash
