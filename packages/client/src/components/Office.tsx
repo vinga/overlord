@@ -487,6 +487,7 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
           onUnhide={unhide}
           onUnhideAll={() => unhideAll(allHiddenRooms)}
           align="left"
+          chip
         />
       }
     />

@@ -301,6 +301,8 @@ interface Session {
   /** Who wrote the newest message; `lastUserText`: your newest message (300 chars). */
   lastSpeaker?: 'user' | 'agent';
   lastUserText?: string;
+  /** The agent's newest message for the list's hover card: head (150) + … + tail (500). */
+  lastAgentText?: string;
   intent?: string;                // rolling Haiku-generated summary of what the session is doing
   isWorker?: boolean;
   ptyInputPendingSince?: number;  // ms epoch when pending terminal input started; cleared on Enter

@@ -394,6 +394,8 @@ export interface Session {
   /** Who wrote the newest message: you or the agent. `lastUserText`: your newest message (300 chars). */
   lastSpeaker?: 'user' | 'agent';
   lastUserText?: string;
+  /** The agent's newest message for the list's hover card: head (150) + … + tail (500). */
+  lastAgentText?: string;
   /** Rolling Haiku-generated summary of what the session is working on. Replaces requestSummary and completionSummary on the worker card. */
   intent?: string;
   /** @deprecated Use Task.title instead. Kept for backwards-compat with aiClassifier. */

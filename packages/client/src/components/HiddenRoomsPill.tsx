@@ -11,6 +11,8 @@ interface HiddenRoomsPillProps {
   onUnhideAll: () => void;
   /** Which edge of the button the menu lines up with: 'right' (header) or 'left' (side list). */
   align?: 'left' | 'right';
+  /** Rounded chip like the side list's Active filter (instead of the header's square button). */
+  chip?: boolean;
 }
 
 function EyeIcon({ size = 12 }: { size?: number }) {
@@ -36,7 +38,7 @@ function roomHasAttention(room: Room): boolean {
   return room.sessions.some(s => s.state === 'waiting' && s.review == null);
 }
 
-export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhideAll, align = 'right' }: HiddenRoomsPillProps) {
+export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhideAll, align = 'right', chip = false }: HiddenRoomsPillProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -78,7 +80,7 @@ export function HiddenRoomsPill({ hiddenRooms, attentionCount, onUnhide, onUnhid
     <div className={styles.wrapper} ref={ref}>
       <button
         ref={btnRef}
-        className={styles.pill}
+        className={`${styles.pill} ${chip ? styles.pillChip : ''}`}
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
         aria-label={`Hidden rooms: ${hiddenRooms.length}`}

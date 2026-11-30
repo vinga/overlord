@@ -3225,7 +3225,16 @@ export class StateManager {
       for (let i = session.activityFeed.length - 1; i >= 0; i--) {
         const item = session.activityFeed[i];
         if (item.kind !== 'message' || !item.content?.trim()) continue;
-        if (item.role === 'assistant') { out.lastSpeaker ??= 'agent'; continue; }
+        if (item.role === 'assistant') {
+          out.lastSpeaker ??= 'agent';
+          // The agent's newest message for the card: a short head and a longer
+          // tail — the end (result, question) matters more than the start.
+          if (out.lastAgentText === undefined) {
+            const text = item.content.trim();
+            out.lastAgentText = text.length <= 700 ? text : `${text.slice(0, 150).trimEnd()}\n…\n${text.slice(-500).trimStart()}`;
+          }
+          continue;
+        }
         if (item.role === 'user' && !item.content.trimStart().startsWith('<')) {
           out.lastSpeaker ??= 'user';
           out.lastUserText = item.content.trim().slice(0, 300);

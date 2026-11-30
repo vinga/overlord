@@ -650,7 +650,7 @@ export const RoomTabs = React.memo(function RoomTabs({
       )}
       {peek && peekSession && createPortal(
         <div className={styles.peek} role="tooltip"
-          style={{ top: Math.min(peek.top, window.innerHeight - 260), left: peek.left }}>
+          style={{ top: Math.max(8, Math.min(peek.top, window.innerHeight - 580)), left: peek.left }}>
           <div className={styles.peekHead}>
             <span className={styles.peekName}>{customNames[peekSession.sessionId] ?? peekSession.proposedName ?? peekSession.slug ?? peekSession.sessionId.slice(0, 8)}</span>
             <span className={styles.peekTime}>{peekAgo(peekSession.lastActivity)}</span>
@@ -671,7 +671,7 @@ export const RoomTabs = React.memo(function RoomTabs({
             <div className={styles.peekText}>
               {peekSession.lastSpeaker === 'user'
                 ? <span className={styles.peekPending}>No reply yet.</span>
-                : (peekSession.lastMessage?.trim() || <span className={styles.peekPending}>No reply yet.</span>)}
+                : ((peekSession.lastAgentText ?? peekSession.lastMessage)?.trim() || <span className={styles.peekPending}>No reply yet.</span>)}
             </div>
           </div>
         </div>,
