@@ -11,13 +11,14 @@ type Filter = 'all' | 'starred' | 'summary';
  *  messages), newest first, each with the end of the agent's answer. A click
  *  on the question scrolls the conversation to the question, a click on the
  *  answer to the answer; the chevron expands the full answer in place. */
-export function QuestionList({ sessionId, questions, starred, loaded, lastSummary, sideTask }: {
+export function QuestionList({ sessionId, questions, starred, loaded, lastSummary, summaryHistory, sideTask }: {
   sessionId: string;
   questions: SessionQuestion[];
   starred: ReadonlySet<string>;
   loaded: boolean;
   /** Newest summary generated aside — the "Summary" sub-tab. */
   lastSummary?: Session['lastSummary'];
+  summaryHistory?: Session['summaryHistory'];
   sideTask?: Session['sideTask'];
 }) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -46,11 +47,11 @@ export function QuestionList({ sessionId, questions, starred, loaded, lastSummar
             onClick={() => setFilter(f)}
           >
             {f === 'all' ? `All ${questions.length}` : f === 'starred' ? `Starred ${questions.filter(q => starred.has(q.id)).length}` : 'Summary'}
-            {f === 'summary' && lastSummary && <span className={styles.filledDot} aria-label="has a summary" />}
+            {f === 'summary' && (lastSummary || !!summaryHistory?.length) && <span className={styles.filledDot} aria-label="has a summary" />}
           </button>
         ))}
       </div>
-      {filter === 'summary' && <SummaryView sessionId={sessionId} summary={lastSummary} sideTask={sideTask} />}
+      {filter === 'summary' && <SummaryView sessionId={sessionId} summaries={summaryHistory ?? (lastSummary ? [lastSummary] : [])} sideTask={sideTask} />}
       {filter !== 'summary' && <>
       {!loaded && <p className={styles.muted}>Loading…</p>}
       {loaded && rows.length === 0 && (
@@ -116,23 +117,29 @@ export function QuestionList({ sessionId, questions, starred, loaded, lastSummar
   );
 }
 
-/** The newest summary generated aside, with a button for a fresh one. */
-function SummaryView({ sessionId, summary, sideTask }: { sessionId: string; summary?: Session['lastSummary']; sideTask?: Session['sideTask'] }) {
+/** Summaries generated aside, newest first, with a button for a fresh one. */
+function SummaryView({ sessionId, summaries, sideTask }: { sessionId: string; summaries: NonNullable<Session['summaryHistory']>; sideTask?: Session['sideTask'] }) {
   const running = sideTask?.kind === 'summary' && sideTask.state === 'running';
   const failed = sideTask?.kind === 'summary' && sideTask.state === 'failed';
-  const html = useMemo(() => (summary ? renderMarkdown(summary.content) : ''), [summary]);
+  const entries = useMemo(() => summaries.map(summary => ({ ...summary, html: renderMarkdown(summary.content) })), [summaries]);
   return (
     <div className={styles.summary}>
       <div className={styles.summaryHead}>
-        <span className={styles.age}>{summary ? new Date(summary.timestamp).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</span>
+        <span className={styles.age}>{entries.length > 1 ? `${entries.length} summaries` : ''}</span>
         <button type="button" className={styles.summaryBtn} disabled={running} onClick={() => startSideTask(sessionId, 'summary')} title="Runs aside — the session keeps working">
-          {running ? 'Summarizing…' : summary ? 'New summary' : 'Summarize now'}
+          {running ? 'Summarizing…' : entries.length ? 'New summary' : 'Summarize now'}
         </button>
       </div>
       {failed && <p className={styles.muted}>Summary failed{sideTask?.error ? `: ${sideTask.error}` : ''}</p>}
-      {summary
-        ? <div className={styles.summaryBody} dangerouslySetInnerHTML={{ __html: html }} />
-        : !running && <p className={styles.muted}>No summary yet.</p>}
+      {entries.map((summary, index) => (
+        <article className={styles.summaryEntry} key={`${summary.timestamp}:${index}`} aria-label={index === 0 ? 'Latest summary' : 'Previous summary'}>
+          <time className={styles.age} dateTime={summary.timestamp}>
+            {new Date(summary.timestamp).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+          </time>
+          <div className={styles.summaryBody} dangerouslySetInnerHTML={{ __html: summary.html }} />
+        </article>
+      ))}
+      {!entries.length && !running && <p className={styles.muted}>No summary yet.</p>}
     </div>
   );
 }

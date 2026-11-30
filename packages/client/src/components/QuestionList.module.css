@@ -82,8 +82,10 @@
 .star:hover { color: rgba(255,255,255,.75); }
 .star[aria-pressed='true'] { color: #d4af37; }
 
-/* "Summary" sub-tab: newest summary generated aside. */
+/* "Summary" sub-tab: summary history, newest first. */
 .summary { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.summaryEntry { display: flex; flex-direction: column; gap: 6px; }
+.summaryEntry + .summaryEntry { margin-top: 12px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.08); }
 .summaryHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .summaryHead .age { font-size: 12px; }
 .summaryBtn {

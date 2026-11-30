@@ -91,6 +91,26 @@ describe('runSideTask', () => {
 });
 
 describe('stateManager side results', () => {
+  it('keeps every summary across rebuilds and sends focused history newest first', () => {
+    const sid = 'sid-history';
+    const sm = new StateManager(() => {});
+    sm.addOrUpdate({ pid: 0, sessionId: sid, cwd: '/tmp/summary-history', startedAt: Date.now() });
+    // More than the former five-summary limit; include identical text as distinct runs.
+    for (let i = 0; i < 7; i++) sm.addSideSummary(sid, i < 2 ? 'Same summary' : `Summary ${i}`, 1_000 + i);
+    const ovr = sm.getSession(sid)!.overlordId!;
+    expect(sessionStore.getByOverlordId(ovr)?.sideSummaries).toHaveLength(7);
+    const rebuilt = new StateManager(() => {});
+    rebuilt.addOrUpdate({ pid: 0, sessionId: sid, cwd: '/tmp/summary-history', startedAt: Date.now() });
+    const focused = rebuilt.getSnapshot(ovr).rooms.flatMap(r => r.sessions).find(s => s.sessionId === sid)!;
+    expect(focused.summaryHistory?.map(s => s.content)).toEqual([
+      'Summary 6', 'Summary 5', 'Summary 4', 'Summary 3', 'Summary 2', 'Same summary', 'Same summary',
+    ]);
+    expect(focused.lastSummary).toEqual(focused.summaryHistory![0]);
+    expect(rebuilt.getSession(sid)!.sideItems?.[0].timestamp).toBe(new Date(1_000).toISOString());
+    const unfocused = rebuilt.getSnapshot().rooms.flatMap(r => r.sessions).find(s => s.sessionId === sid)!;
+    expect(unfocused.summaryHistory).toBeUndefined();
+  });
+
   it('renames, and keeps a summary in the feed and on the record', () => {
     const sm = new StateManager(() => {});
     sm.addOrUpdate({ pid: 0, sessionId: 'sid-side', cwd: '/tmp/side-room', startedAt: Date.now() });

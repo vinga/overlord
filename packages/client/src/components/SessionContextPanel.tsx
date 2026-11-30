@@ -182,7 +182,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
   return (
     <aside className={styles.panel} aria-label="Session context">
       <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={{ notes: notesFilled.notes || notesFilled.room || notesFilled.global, questions: !!session.lastSummary }} />
-      {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} lastSummary={session.lastSummary} sideTask={session.sideTask} />}
+      {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} lastSummary={session.lastSummary} summaryHistory={session.summaryHistory} sideTask={session.sideTask} />}
       {view === 'notes' && <NotesTabs sessionId={session.sessionId} cwd={room?.cwd} />}
       {view === 'context' && <>
       <section ref={setTicketSection} className={styles.card} aria-label="Ticket">

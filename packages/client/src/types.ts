@@ -282,6 +282,8 @@ interface Session {
   sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   /** The newest summary generated aside (Q&A "Summary" tab). */
   lastSummary?: { content: string; timestamp: string };
+  /** Summary history, newest first. Sent only for the focused session. */
+  summaryHistory?: { content: string; timestamp: string }[];
   /** Branches this session pushed, as `owner/repo:branch`. */
   branches?: string[];
   skillsUsed?: string[];         // skill/command names invoked in this session, accumulated server-side

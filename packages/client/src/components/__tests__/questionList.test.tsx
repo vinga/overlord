@@ -25,6 +25,26 @@ const qs: SessionQuestion[] = [
 ];
 
 describe('QuestionList', () => {
+  it('prepends a new summary without replacing history, including while running or failed', () => {
+    const old = { content: 'Older saved summary', timestamp: '2026-11-28T09:00:00.000Z' };
+    const latest = { content: 'Newest saved summary', timestamp: '2026-11-29T09:00:00.000Z' };
+    const render = (history: typeof old[], sideTask?: { kind: 'summary'; state: 'running' | 'failed' }) =>
+      act(() => root.render(<QuestionList sessionId="s1" questions={qs} starred={new Set()} loaded
+        lastSummary={history[0]} summaryHistory={history} sideTask={sideTask} />));
+    render([old]);
+    act(() => ([...container.querySelectorAll('button[role="radio"]')].find(b => b.textContent === 'Summary') as HTMLButtonElement).click());
+    render([old], { kind: 'summary', state: 'running' });
+    expect(container.querySelector('article')?.textContent).toContain(old.content);
+    render([latest, old]);
+    expect([...container.querySelectorAll('article')].map(a => a.textContent)).toEqual([
+      expect.stringContaining(latest.content), expect.stringContaining(old.content),
+    ]);
+    expect([...container.querySelectorAll('time')].map(t => t.dateTime)).toEqual([latest.timestamp, old.timestamp]);
+    render([latest, old], { kind: 'summary', state: 'failed' });
+    expect(container.querySelectorAll('article')).toHaveLength(2);
+    expect(container.textContent).toContain('Summary failed');
+  });
+
   it('Summary sub-tab shows the last summary and asks for a new one aside', async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, text: async () => '' }));
     vi.stubGlobal('fetch', fetchMock);

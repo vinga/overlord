@@ -224,7 +224,6 @@ export function shouldAdoptArchived(
 
 /** Muted `say` lines kept per session (in memory). */
 export const MUTED_SPEECH_MAX = 50;
-export const SIDE_SUMMARIES_MAX = 5;
 
 function sideItemsFromRecord(list: { content: string; timestamp: string }[] | undefined): ActivityItem[] | undefined {
   return list?.length ? list.map(s => ({ kind: 'summary' as const, content: s.content, timestamp: s.timestamp })) : undefined;
@@ -2779,7 +2778,7 @@ export class StateManager {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
     const item: ActivityItem = { kind: 'summary', content: text, timestamp: new Date(now).toISOString() };
-    session.sideItems = [...(session.sideItems ?? []), item].slice(-SIDE_SUMMARIES_MAX);
+    session.sideItems = [...(session.sideItems ?? []), item];
     session.activityFeed = [...(session.activityFeed ?? []), item];
     const ovr = session.overlordId;
     if (ovr) sessionStore.patch(ovr, { sideSummaries: session.sideItems.map(i => ({ content: i.content, timestamp: i.timestamp! })) });
@@ -3498,8 +3497,11 @@ export class StateManager {
     }
     // Never read by the client (verified: zero references outside types).
     out.transcriptPath = undefined;
-    // Already merged into activityFeed; the Q&A "Summary" tab needs only the
-    // newest, which the trimmed feed may no longer hold.
+    // The Summary tab keeps the full history even when the feed tail is trimmed.
+    // Send history only for the focused session, not every room on every tick.
+    out.summaryHistory = focused
+      ? session.sideItems?.map(i => ({ content: i.content, timestamp: i.timestamp! })).reverse()
+      : undefined;
     const lastSide = session.sideItems?.at(-1);
     out.lastSummary = lastSide ? { content: lastSide.content, timestamp: lastSide.timestamp! } : undefined;
     out.sideItems = undefined;

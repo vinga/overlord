@@ -483,6 +483,6 @@ A session can be starred; starred sessions are listed in a virtual "Starred" roo
 The composer menu's "Generate a title" and "Summarize this conversation" do not prompt the session's agent. `POST /api/sessions/:id/side-task {kind}` answers 202 and runs a hidden `claude -p` in the query worker (`ai/sideTasks.ts` → `runClaudeQuery`, priority, no MCP). Its input is a text excerpt of the transcript: user and assistant text only (no tool calls/results, thinking or `isMeta`), the newest ~40k chars plus the first user message, with the session's ticket keys and branch.
 
 - Title → `stateManager.applySideTitle` (same `nextNameForTitle` rename as the `<<overlord:title>>` sentinel).
-- Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (last 5). `/clear` drops them.
+- Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (full history, oldest first). Q&A → Summary shows all saved summaries newest first with dates; generating a new one preserves earlier entries. The focused snapshot carries `summaryHistory`, while other sessions carry only `lastSummary`. `/clear` drops them.
 - `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
 - Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.

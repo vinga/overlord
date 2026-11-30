@@ -280,6 +280,8 @@ export interface Session {
   sideItems?: ActivityItem[];
   /** Snapshot only: the newest of `sideItems` (Q&A "Summary" tab). */
   lastSummary?: { content: string; timestamp: string };
+  /** Summary history, newest first. Sent only for the focused session. */
+  summaryHistory?: { content: string; timestamp: string }[];
   /** A title/summary running in the hidden query worker, or the last one failed. */
   sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   ptyCompactBaseline?: number;  // compactCount at the moment PTY detected "Compacting conversation"; keeps isCompacting sticky until a new boundary lands
@@ -505,7 +507,7 @@ export interface OverlordSession {
    *  Used to dedupe sentinel-driven renames across transcript rereads and restarts:
    *  the apply path is a no-op when the extracted title matches this. */
   titleSentinel?: string;
-  /** Summaries generated aside (newest last, capped). Survive a restart. */
+  /** Summaries generated aside (newest last). Full history survives a restart. */
   sideSummaries?: { content: string; timestamp: string }[];
 
   intent?: string;
