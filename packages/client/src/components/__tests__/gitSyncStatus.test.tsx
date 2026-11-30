@@ -21,16 +21,20 @@ describe('GitSyncStatus', () => {
     expect(render({})).toBe('');
   });
 
-  it('reports up to date against the upstream', () => {
-    expect(render({ gitUpstream: 'origin/main' })).toBe('✓');
+  it('says all pushed when nothing is left to commit, push or pull', () => {
+    expect(render({ gitUpstream: 'origin/main' })).toBe('✓ all pushed');
   });
 
-  it('lists push, pull and modified counts', () => {
+  it('says what is left to commit, and nothing more when in sync', () => {
+    expect(render({ gitUpstream: 'origin/main', gitDirty: 11 })).toBe('11 to commit');
+  });
+
+  it('lists commit, push and pull, commit first', () => {
     expect(render({ gitUpstream: 'origin/main', gitAhead: 2, gitBehind: 3, gitDirty: 4 }))
-      .toBe('↑2 to push·↓3 to pull·✎ 4');
+      .toBe('4 to commit·↑2 to push·↓3 to pull');
   });
 
   it('flags a branch that tracks no remote', () => {
-    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('not on remote·✎ 1');
+    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('1 to commit·not on remote');
   });
 });

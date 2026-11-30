@@ -21,10 +21,11 @@ export const GitSyncStatus = React.memo(function GitSyncStatus({ gitAhead = 0, g
     parts.push(<span key="behind" className={styles.behind} title={`${gitBehind} commit${gitBehind === 1 ? '' : 's'} on ${gitUpstream ?? 'the remote'} not pulled (as of the last fetch)`}>↓{gitBehind} to pull</span>);
   }
   if (gitDirty > 0) {
-    parts.push(<span key="dirty" className={styles.dirty} title={`${gitDirty} modified file${gitDirty === 1 ? '' : 's'}: tracked files with uncommitted changes, staged or not (new untracked files not counted)`} aria-label={`${gitDirty} modified`}>✎ {gitDirty}</span>);
+    // First: the thing most often left to do.
+    parts.unshift(<span key="dirty" className={styles.dirty} title={`${gitDirty} modified file${gitDirty === 1 ? '' : 's'}: tracked files with uncommitted changes, staged or not (new untracked files not counted)`}>{gitDirty} to commit</span>);
   }
-  if (gitUpstream && !gitAhead && !gitBehind) {
-    parts.unshift(<span key="ok" className={styles.ok} title={`In sync with ${gitUpstream}: nothing to push, nothing to pull (as of the last fetch). Uncommitted files are counted separately.`} aria-label={`up to date with ${gitUpstream}`}>✓</span>);
+  if (gitUpstream && !gitAhead && !gitBehind && !gitDirty) {
+    parts.unshift(<span key="ok" className={styles.ok} title={`Nothing to commit, nothing to push or pull — in sync with ${gitUpstream} (as of the last fetch)`}>✓ all pushed</span>);
   }
 
   return (
