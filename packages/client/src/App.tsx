@@ -37,6 +37,7 @@ import { SettingsModal, type PageId } from './components/SettingsModal';
 import type { GlobalSettings } from './types';
 import { SESSION_NAMES, pickSessionName, resolveQuickSpawn, setSpawnDefault } from './components/quickSpawn';
 import type { Room } from './types';
+import { useWaitingSessions, nextWaiting } from './hooks/useWaitingSessions';
 
 function StatsModal({ onClose }: { onClose: () => void }) {
   const [json, setJson] = useState<string>('Loading…');
@@ -594,6 +595,30 @@ export function App() {
     setDictation(null, '');
   }, [voice.state, voice.captured, voice.preview]);
 
+  // Sessions waiting for you: their count in the tab title, Alt+N opens the
+  // next one (questions/permission first, longest-waiting first). No popups.
+  const waiting = useWaitingSessions(snapshot);
+  useEffect(() => {
+    document.title = waiting.length > 0 ? `(${waiting.length}) Overlord` : 'Overlord';
+  }, [waiting.length]);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  const selectedIdRef = useRef(selectedSessionId);
+  selectedIdRef.current = selectedSessionId;
+  const selectSessionRef = useRef<(s: Session) => void>(() => {});
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      // `code`: Option+N types a dead key on macOS, so `key` is not "n".
+      if (!(e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN')) return;
+      const next = nextWaiting(waitingRef.current, selectedIdRef.current);
+      if (!next) return;
+      e.preventDefault();
+      selectSessionRef.current(next);
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // Alt+V starts / sends, Enter sends a push capture, Esc abandons, Alt+M mutes.
   // Matched on `code`: on macOS Option+V types "√" and Option+M "µ", so `key`
   // never reads "v"/"m". Capture phase, so Enter and Esc during dictation reach
@@ -686,6 +711,7 @@ export function App() {
     return () => clearTimeout(id);
   }, [voiceNotice]);
 
+  selectSessionRef.current = (s: Session) => handleSelectSession(s);
   function handleSelectSession(session: Session, subagentId?: string, timestamp?: string, query?: string) {
     // Use ovrId as the stable session key; fall back to sessionId for sessions without one
     const id = session.overlordId ?? session.sessionId;
