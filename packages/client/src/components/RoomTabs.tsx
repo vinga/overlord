@@ -9,6 +9,7 @@ import { hasBackground, isAgent, isBusy, turnEnded } from '../lib/sessionAttenti
 import { SOURCE_LABEL, type SearchSource } from '../lib/searchSources';
 import { GROUPS_COLLAPSED_EVENT, groupKey, putGroup, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
 import { useShowClosedSessions } from '../lib/showClosedSessions';
+import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './RoomTabs.module.css';
 import { MarqueeText } from './MarqueeText';
 
@@ -245,10 +246,12 @@ export const RoomTabs = React.memo(function RoomTabs({
   // When you left each session you had open; it lingers QUICK_LINGER_MS after.
   const openedAt = useRef(new Map<string, number>());
   const prevSelected = useRef(selectedSessionId);
-  useEffect(() => {
-    if (prevSelected.current && prevSelected.current !== selectedSessionId) openedAt.current.set(prevSelected.current, Date.now());
+  // Recorded during render, before the memo below runs: an effect fires after
+  // it, so the session just left vanished until the next 20 s re-check.
+  if (prevSelected.current !== selectedSessionId) {
+    if (prevSelected.current) openedAt.current.set(prevSelected.current, Date.now());
     prevSelected.current = selectedSessionId;
-  }, [selectedSessionId]);
+  }
   // Re-evaluate lingering rows every 20 s while the filter is on.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -713,16 +716,25 @@ export const RoomTabs = React.memo(function RoomTabs({
           {peekSession.lastUserText && (
             <div className={styles.peekPart}>
               <div className={`${styles.peekWho} ${styles.peekWhoYou}`}>You</div>
-              <div className={`${styles.peekText} ${styles.peekTextYou}`}>{peekSession.lastUserText}</div>
+              <PeekMarkdown text={peekSession.lastUserText} className={`${styles.peekText} ${styles.peekTextYou}`} />
             </div>
           )}
           <div className={styles.peekPart}>
             <div className={styles.peekWho}>Agent</div>
-            <div className={styles.peekText}>
-              {peekSession.lastSpeaker === 'user'
-                ? <span className={styles.peekPending}>No reply yet.</span>
-                : ((peekSession.lastAgentText ?? peekSession.lastMessage)?.trim() || <span className={styles.peekPending}>No reply yet.</span>)}
-            </div>
+            {(() => {
+              const text = peekSession.lastSpeaker === 'user' ? '' : (peekSession.lastAgentText ?? peekSession.lastMessage)?.trim();
+              if (!text) return <div className={styles.peekText}><span className={styles.peekPending}>No reply yet.</span></div>;
+              // Head and tail of a long reply render apart, so a cut through
+              // a list or code fence does not garble the rest.
+              const [head, tail] = text.split('\n…\n');
+              return tail === undefined
+                ? <PeekMarkdown text={head} className={styles.peekText} />
+                : <>
+                    <PeekMarkdown text={head} className={styles.peekText} />
+                    <div className={styles.peekGap} aria-hidden="true">…</div>
+                    <PeekMarkdown text={tail} className={styles.peekText} />
+                  </>;
+            })()}
           </div>
         </div>,
         document.body,
@@ -730,6 +742,11 @@ export const RoomTabs = React.memo(function RoomTabs({
     </nav>
   );
 });
+
+/** Markdown in the hover card (sanitized). */
+function PeekMarkdown({ text, className }: { text: string; className: string }) {
+  return <div className={`${className} ${styles.peekMd}`} dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />;
+}
 
 /** "3 min ago" for the hover card. */
 function peekAgo(iso: string | undefined): string {

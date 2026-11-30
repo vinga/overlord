@@ -246,6 +246,18 @@ export function resolveTranscriptPath(session: {
   return null;
 }
 
+/** A long agent message for the list's hover card: its opening paragraph(s)
+ *  and closing ones, cut on blank lines so a table, list or code fence is
+ *  never split (the card renders markdown). Falls back to a plain cut. */
+export function headAndTail(text: string, headMax = 300, tailMax = 600): string {
+  if (text.length <= headMax + tailMax) return text;
+  const headBreak = text.lastIndexOf('\n\n', headMax);
+  const head = text.slice(0, headBreak > 0 ? headBreak : 150).trimEnd();
+  const tailStart = text.indexOf('\n\n', text.length - tailMax);
+  const tail = text.slice(tailStart !== -1 && text.length - tailStart > 60 ? tailStart : text.length - tailMax).trimStart();
+  return `${head}\n…\n${tail}`;
+}
+
 export class StateManager {
   private sessions: Map<string, Session> = new Map();
   private onChangeCallback: () => void;
@@ -3241,7 +3253,7 @@ export class StateManager {
           // tail — the end (result, question) matters more than the start.
           if (out.lastAgentText === undefined) {
             const text = item.content.trim();
-            out.lastAgentText = text.length <= 700 ? text : `${text.slice(0, 150).trimEnd()}\n…\n${text.slice(-500).trimStart()}`;
+            out.lastAgentText = headAndTail(text);
           }
           continue;
         }

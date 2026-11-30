@@ -659,3 +659,21 @@
   font: 400 12px/1.4 'Inter', system-ui, sans-serif;
   color: rgba(235, 235, 245, 0.55);
 }
+
+/* Markdown inside the hover card: compact, no clamp (it breaks on blocks). */
+.peekMd { display: block; -webkit-line-clamp: unset; max-height: 18em; overflow: hidden; white-space: normal; }
+.peekTextYou.peekMd { max-height: 6.5em; }
+.peekMd > :first-child { margin-top: 0; }
+.peekMd > :last-child { margin-bottom: 0; }
+.peekMd p { margin: 0 0 6px; }
+.peekMd ul, .peekMd ol { margin: 0 0 6px; padding-left: 18px; }
+.peekMd li { margin: 1px 0; }
+.peekMd h1, .peekMd h2, .peekMd h3, .peekMd h4 { margin: 6px 0 4px; font-size: 14px; font-weight: 600; color: #ececf2; }
+.peekMd code { font-size: 12.5px; padding: 0 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); }
+.peekMd pre { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.3); overflow: hidden; }
+.peekMd pre code { background: none; padding: 0; }
+.peekMd a { color: #a5b4fc; text-decoration: none; }
+.peekMd strong { color: #f4f4f8; }
+.peekMd table { border-collapse: collapse; font-size: 12.5px; }
+.peekMd th, .peekMd td { border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; }
+.peekGap { margin: 4px 0; color: rgba(235, 235, 245, 0.45); }
