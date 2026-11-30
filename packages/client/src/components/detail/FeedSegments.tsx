@@ -110,19 +110,38 @@ export function conversationText(feed: ActivityItem[]): string {
 export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, cwd, subagents, onSelectSubagent, scrollTargetTs, questionSessionId, questionStageRef, onQuestionDismissedToChat, questionStale, liveQuestion, markUserMessages, starSessionId, progressCards, progressSessionId }: FeedSegmentsProps) {
   const { starred } = useSessionQuestions(starSessionId);
   const segments = useMemo(() => buildSegments(feed), [feed]);
-  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<number>>(new Set());
+  // Feed positions shift when older messages or timestamped overlays arrive.
+  // Result/input text can change while a tool runs, so neither belongs in its key.
+  const itemKeys = useMemo(() => {
+    const counts = new Map<string, number>();
+    const keys = new Map<ActivityItem, string>();
+    for (const item of feed) {
+      const base = JSON.stringify([item.timestamp, item.kind, item.role, item.toolName]);
+      const n = counts.get(base) ?? 0;
+      counts.set(base, n + 1);
+      keys.set(item, `${base}:${n}`);
+    }
+    return keys;
+  }, [feed]);
+  const groupKey = useCallback((items: ActivityItem[]) => `tools:${itemKeys.get(items[0])}`, [itemKeys]);
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set());
+  // Interacting with a tool pins its group open, including once a reply arrives.
+  const keepToolOpen = (key: string) => (event: React.MouseEvent) => {
+    if (!(event.target as HTMLElement).closest('button')) return;
+    setExpandedToolGroups(prev => prev.has(key) ? prev : new Set(prev).add(key));
+  };
   // The in-flight group is expanded by default; this records an explicit collapse of it.
-  const [collapsedToolGroups, setCollapsedToolGroups] = useState<Set<number>>(new Set());
+  const [collapsedToolGroups, setCollapsedToolGroups] = useState<Set<string>>(new Set());
 
   // Auto-expand any multi-tool group that contains the scroll target so its
   // children are in the DOM and the scroll handler can find them.
   useEffect(() => {
     if (!scrollTargetTs) return;
-    const toExpand: number[] = [];
-    segments.forEach((seg, idx) => {
+    const toExpand: string[] = [];
+    segments.forEach(seg => {
       if (seg.type === 'toolGroup' && seg.items.length > 1 &&
           seg.items.some(t => t.timestamp === scrollTargetTs)) {
-        toExpand.push(idx);
+        toExpand.push(groupKey(seg.items));
       }
     });
     if (toExpand.length === 0) return;
@@ -131,7 +150,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
       for (const idx of toExpand) next.add(idx);
       return next;
     });
-  }, [scrollTargetTs, segments]);
+  }, [scrollTargetTs, segments, groupKey]);
   const [expandedDiffs, setExpandedDiffs] = useState<Set<string>>(new Set());
   const [rawSegments, setRawSegments] = useState<Set<number>>(new Set());
   const [copiedBubble, setCopiedBubble] = useState<number | null>(null);
@@ -139,7 +158,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
   const [collapsedThinking, setCollapsedThinking] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<string>>(new Set());
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set());
-  const [expandedInlineAgents, setExpandedInlineAgents] = useState<Set<number>>(new Set());
+  const [expandedInlineAgents, setExpandedInlineAgents] = useState<Set<string>>(new Set());
   // Keyed by message content so state survives UserMessageContent remounts
   const [expandedImagesMap, setExpandedImagesMap] = useState<Map<string, Set<number>>>(new Map());
   const toggleImage = useCallback((contentKey: string, idx: number) => {
@@ -155,11 +174,13 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
   return (
     <>
       {segments.map((seg, segIdx) => {
+        const segKey = seg.type === 'toolGroup' ? groupKey(seg.items)
+          : seg.type === 'progress' ? `progress:${seg.toolUseId}` : itemKeys.get(seg.item)!;
         if (seg.type === 'progress') {
           const card = progressCards?.get(seg.toolUseId);
           if (!card || !progressSessionId) return null;
           // Running cards are pinned in the dock above the composer; their feed spot is a one-liner.
-          return <ProgressCard key={segIdx} card={card} sessionId={progressSessionId} variant={card.status === 'running' ? 'line' : 'inline'} />;
+          return <ProgressCard key={segKey} card={card} sessionId={progressSessionId} variant={card.status === 'running' ? 'line' : 'inline'} />;
         }
         if (seg.type === 'question') {
           // Pending (unanswered, live in the TUI) → interactive prompt that injects
@@ -168,7 +189,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           const qSet = isPending && !questionStale ? (liveQuestion ?? questionInputToSet(seg.item.inputJson)) : null;
           if (isPending && qSet && questionSessionId && questionStageRef) {
             return (
-              <div key={segIdx} data-ts={seg.item.timestamp} style={{ display: 'contents' }}>
+              <div key={segKey} data-ts={seg.item.timestamp} style={{ display: 'contents' }}>
                 <QuestionPrompt
                   key={questionSessionId + '-q'}
                   sessionId={questionSessionId}
@@ -181,7 +202,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
               </div>
             );
           }
-          return <div key={segIdx} data-ts={seg.item.timestamp} style={{ display: 'contents' }}><QuestionEntry item={seg.item} styles={styles} stale={isPending && questionStale} /></div>;
+          return <div key={segKey} data-ts={seg.item.timestamp} style={{ display: 'contents' }}><QuestionEntry item={seg.item} styles={styles} stale={isPending && questionStale} /></div>;
         }
         if (seg.type === 'compact') {
           const meta = seg.item.compactMeta;
@@ -191,7 +212,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             ? seg.item.content.match(/\(([^)]+)\)/)?.[1] ?? null
             : null;
           return (
-            <div key={segIdx} className={styles.compactDivider} data-ts={seg.item.timestamp}>
+            <div key={segKey} className={styles.compactDivider} data-ts={seg.item.timestamp}>
               <span className={styles.compactDividerLabel}>
                 ✦ Compacted{meta?.trigger === 'manual' ? ' (manual)' : ''}{tokens ? ` · ${tokens} tokens` : ''}{ptyMeta ? ` · ${ptyMeta}` : ''}
               </span>
@@ -204,7 +225,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
           const silenced = speechWasMuted(seg.item);
           return (
-            <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
+            <div key={segKey} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
               <div className={`${styles.transcriptBubble} ${styles.speechBubble}`}>
                 <div className={styles.speechHeader} title={silenced ? "Said with `say` while agents' voice was muted" : 'Said aloud with `say`'}>
                   <span aria-hidden>{silenced ? '🔇' : '🔊'}</span> {silenced ? 'said aloud — muted' : 'said aloud'}
@@ -219,7 +240,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           // Generated aside by the server's hidden worker — not the agent's reply.
           const t = seg.item.timestamp ? new Date(seg.item.timestamp) : null;
           return (
-            <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
+            <div key={segKey} data-ts={seg.item.timestamp} className={`${styles.transcriptEntry} ${styles.role_assistant}`}>
               <div className={`${styles.transcriptBubble} ${styles.summaryBubble}`}>
                 <div className={styles.speechHeader} title="Generated aside from the transcript — the agent was not prompted">
                   <span aria-hidden>📋</span> Summary — generated aside
@@ -232,7 +253,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
         }
         if (seg.type === 'recap') {
           return (
-            <div key={segIdx} className={styles.recapBlock} data-ts={seg.item.timestamp}>
+            <div key={segKey} className={styles.recapBlock} data-ts={seg.item.timestamp}>
               <span className={styles.recapLabel}>✳ recap</span>
               <span className={styles.recapText}>{seg.item.content}</span>
             </div>
@@ -242,7 +263,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           const isExpanded = !collapsedThinking.has(segIdx);
           if (seg.item.isRedacted) {
             return (
-              <div key={segIdx} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
+              <div key={segKey} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
                 <span className={styles.thinkingRedacted}>🔒 Thinking redacted</span>
               </div>
             );
@@ -251,7 +272,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             // Visible narration (Fable / Mythos): the TUI prints this inline as
             // dim text, so mirror that — no toggle, nothing hidden.
             return (
-              <div key={segIdx} className={`${styles.thinkingBlock} ${styles.thinkingNarration}`} data-ts={seg.item.timestamp}>
+              <div key={segKey} className={`${styles.thinkingBlock} ${styles.thinkingNarration}`} data-ts={seg.item.timestamp}>
                 <div
                   className={`${styles.markdownContent} ${styles.thinkingNarrationText}`}
                   dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trim()) }}
@@ -260,7 +281,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             );
           }
           return (
-            <div key={segIdx} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
+            <div key={segKey} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
               <button
                 className={styles.thinkingToggle}
                 onClick={() => setCollapsedThinking(prev => {
@@ -293,7 +314,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             const icon = kind === 'event' ? '◉' : kind === 'ended' ? '■' : '◷';
             const verb = kind === 'event' ? 'event' : kind === 'ended' ? 'stream ended' : 'expired';
             return (
-              <div key={segIdx} data-ts={seg.item.timestamp} className={`${styles.systemNotification} ${styles.monitorNotification} ${kind !== 'event' ? styles.monitorNotificationDone : ''}`}>
+              <div key={segKey} data-ts={seg.item.timestamp} className={`${styles.systemNotification} ${styles.monitorNotification} ${kind !== 'event' ? styles.monitorNotificationDone : ''}`}>
                 <div className={styles.monitorNotificationHead}>
                   <span className={`${styles.systemNotificationIcon} ${styles.monitorNotificationIcon}`}>{icon}</span>
                   <span className={styles.systemNotificationText}>
@@ -310,7 +331,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           if (notification) {
             const icon = notification.status === 'completed' ? '✓' : notification.status === 'error' ? '✗' : '●';
             return (
-              <div key={segIdx} className={styles.systemNotification}>
+              <div key={segKey} className={styles.systemNotification}>
                 <span className={styles.systemNotificationIcon}>{icon}</span>
                 <span className={styles.systemNotificationText}>{notification.summary}</span>
               </div>
@@ -325,7 +346,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             || seg.item.content?.trimStart().startsWith('This session is being continued from a previous conversation'));
           return (
             <div
-              key={segIdx}
+              key={segKey}
               data-ts={seg.item.timestamp}
               {...(markUserMessages ? userMsgAttrs(seg.item, segIdx, isSkillDef, starred) : undefined)}
               className={`${styles.transcriptEntry} ${styles[`role_${seg.item.role}`]} ${seg.item.pending ? styles.pendingMessage : ''}`}
@@ -446,9 +467,10 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
         // Single-tool group — show inline, no toggle
         if (seg.items.length === 1) {
           const tool = seg.items[0];
-          const diffKey = `${segIdx}-0`;
-          const argsKey = `${segIdx}-0-args`;
-          const resultKey = `${segIdx}-0-result`;
+          const toolKey = itemKeys.get(tool)!;
+          const diffKey = `${toolKey}-diff`;
+          const argsKey = `${toolKey}-args`;
+          const resultKey = `${toolKey}-result`;
           const isLastSegment = segIdx === segments.length - 1;
           // For Agent tool calls, resolve matching subagent by description
           let agentClickHandler: (() => void) | undefined;
@@ -468,14 +490,14 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
               }
             } catch { /* ignore parse errors */ }
           }
-          const isInlineExpanded = expandedInlineAgents.has(segIdx);
+          const isInlineExpanded = expandedInlineAgents.has(toolKey);
           const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
             const next = new Set(prev);
-            if (next.has(segIdx)) next.delete(segIdx); else next.add(segIdx);
+            if (next.has(toolKey)) next.delete(toolKey); else next.add(toolKey);
             return next;
           }) : undefined;
           return (
-            <div key={segIdx} data-ts={tool.timestamp} style={{ display: 'contents' }}>
+            <div key={segKey} data-ts={tool.timestamp} style={{ display: 'contents' }} onClickCapture={keepToolOpen(segKey)}>
               <ToolEntry
                 tool={tool}
                 diffKey={diffKey}
@@ -517,11 +539,11 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
         }
         // Multi-tool group — collapsible. The trailing group defaults open
         // (unless the user collapsed it) and folds once Claude replies with
-        // text; others open only if in the set.
+        // text unless the user interacted with it; others open only if in the set.
         const isLastSegment = segIdx === segments.length - 1;
         const isActiveGroup = isLastSegment;
-        const isExpanded = expandedToolGroups.has(segIdx) ||
-          (isActiveGroup && !collapsedToolGroups.has(segIdx));
+        const isExpanded = expandedToolGroups.has(segKey) ||
+          (isActiveGroup && !collapsedToolGroups.has(segKey));
         const toolNames = seg.items.map(t => t.toolName ?? '').filter(Boolean);
         const summary = toolNames.length <= 3
           ? toolNames.join(', ')
@@ -533,7 +555,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
         const hasGroupDuration = seg.items.some(t => t.durationMs !== undefined);
         return (
           <div
-            key={segIdx}
+            key={segKey}
             className={styles.toolGroup}
             data-ts={seg.items[0]?.timestamp}
             data-ts-list={seg.items.map(t => t.timestamp).filter(Boolean).join(' ')}
@@ -543,12 +565,12 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
               onClick={() => {
                 setExpandedToolGroups(prev => {
                   const next = new Set(prev);
-                  if (isExpanded) next.delete(segIdx); else next.add(segIdx);
+                  if (isExpanded) next.delete(segKey); else next.add(segKey);
                   return next;
                 });
                 setCollapsedToolGroups(prev => {
                   const next = new Set(prev);
-                  if (isExpanded) next.add(segIdx); else next.delete(segIdx);
+                  if (isExpanded) next.add(segKey); else next.delete(segKey);
                   return next;
                 });
               }}
@@ -572,10 +594,11 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
               <span className={styles.toolGroupCount}>{seg.items.length}</span>
               <span className={styles.toolGroupChevron}>{isExpanded ? '▾' : '▸'}</span>
             </button>
-            {isExpanded && seg.items.map((tool, ti) => {
-              const diffKey = `${segIdx}-${ti}`;
-              const argsKey = `${segIdx}-${ti}-args`;
-              const resultKey = `${segIdx}-${ti}-result`;
+            {isExpanded && seg.items.map(tool => {
+              const toolKey = itemKeys.get(tool)!;
+              const diffKey = `${toolKey}-diff`;
+              const argsKey = `${toolKey}-args`;
+              const resultKey = `${toolKey}-result`;
               // Resolve agent-specific props for Agent tool entries inside multi-tool groups
               let agentClickHandler: (() => void) | undefined;
               let matchedSubagentType: string | undefined;
@@ -594,7 +617,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                   }
                 } catch { /* ignore */ }
               }
-              const inlineKey = segIdx * 1000 + ti;
+              const inlineKey = toolKey;
               const isInlineExpanded = expandedInlineAgents.has(inlineKey);
               const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
                 const next = new Set(prev);
@@ -602,7 +625,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                 return next;
               }) : undefined;
               return (
-                <div key={ti} data-ts={tool.timestamp} style={{ display: 'contents' }}>
+                <div key={toolKey} data-ts={tool.timestamp} style={{ display: 'contents' }} onClickCapture={keepToolOpen(segKey)}>
                   <ToolEntry
                     tool={tool}
                     diffKey={diffKey}
