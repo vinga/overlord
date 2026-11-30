@@ -4510,6 +4510,7 @@ select.langChip option { color: #111; }
 
 /* Top of the context column: the branch block. */
 .contextTop {
+  zoom: 1.1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -4554,6 +4555,8 @@ select.langChip option { color: #111; }
 /* State / assistant / model chips at the very top of the context column. */
 .contextChips {
   margin-bottom: 14px;
+  /* A size up, like the context column's Pins view. */
+  zoom: 1.1;
 }
 
 .contextChips > * {

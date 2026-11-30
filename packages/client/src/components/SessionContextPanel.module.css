@@ -1,4 +1,7 @@
 .panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; flex: 1 0 auto; }
+/* Pins view (ticket, PRs, plan, pins, TODO) a size up; its parts are shared
+   with other screens, so the scale lives here, not in their styles. */
+.contextZoom { display: flex; flex-direction: column; gap: 18px; min-width: 0; zoom: 1.1; }
 .header { padding: 0 2px 4px; }
 .eyebrow { color: #8a8a96; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
 .header h2 { color: #e8e8e8; font-size: 18px; margin: 6px 0 0; overflow-wrap: anywhere; }

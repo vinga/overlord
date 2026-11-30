@@ -184,7 +184,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={{ notes: notesFilled.notes || notesFilled.room || notesFilled.global, questions: !!session.lastSummary }} />
       {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} lastSummary={session.lastSummary} summaryHistory={session.summaryHistory} sideTask={session.sideTask} />}
       {view === 'notes' && <NotesTabs sessionId={session.sessionId} cwd={room?.cwd} />}
-      {view === 'context' && <>
+      {view === 'context' && <div className={styles.contextZoom}>
       <section ref={setTicketSection} className={styles.card} aria-label="Ticket">
         <JiraHoverCard container={ticketSection} baseUrl={jiraBaseUrl} />
         <h3 className={styles.sectionHead}>Ticket<span className={styles.headAdder}><PinAdder overlordId={id} kind="ticket" jiraBaseUrl={jiraBaseUrl} /></span></h3>
@@ -285,7 +285,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       <section className={styles.card} aria-label="TODO">
         <TodoList pins={sessionPins} overlordId={id} headClassName={styles.sectionHead} roomCwd={room?.cwd} roomPins={roomPins} />
       </section>
-      </>}
+      </div>}
     </aside>
   );
 }
