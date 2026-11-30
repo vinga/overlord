@@ -317,6 +317,10 @@ export function registerApiRoutes(
     if (!stateManager.isKnownRoomCwd(cwd)) return res.status(404).json({ error: 'unknown cwd' });
     const status = await readGitStatus(cwd, stateManager.getPrCache());
     if (!status) return res.status(404).json({ error: 'not a git repo' });
+    stateManager.noteLiveGitStatus(cwd, {
+      ahead: status.ahead, behind: status.behind, upstream: status.upstream ?? null,
+      dirty: new Set([...status.staged, ...status.modified, ...status.conflicted]).size,
+    });
     res.json(status);
   });
 

@@ -2470,8 +2470,9 @@ const currentDisplayName =
                           <div className={styles.contextBranchRow}>
                             <span className={styles.contextLabel}>Branch</span>
                             {branchBadge}
+                            <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
                           </div>
-                          <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />                        </div>
+                        </div>
                       )}
                     </div>
                     {contextPanel}

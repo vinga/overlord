@@ -12,7 +12,8 @@
   color: rgba(255, 255, 255, 0.2);
 }
 
-.ok { color: rgba(78, 195, 138, 0.9); }
+/* Neutral: nothing to do here needs no color. */
+.ok { color: rgba(255, 255, 255, 0.5); }
 .ahead { color: #e2b93b; }
 .behind { color: #60a5fa; }
 .dirty { color: rgba(255, 255, 255, 0.65); }

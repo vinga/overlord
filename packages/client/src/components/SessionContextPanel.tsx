@@ -38,14 +38,15 @@ function PlanDialog({ title, status, body, onClose }: { title: string; status: s
   );
 }
 
-/** "Make own" under a mentioned PR: pins it to the session, which lists it as own. */
+/** Pin on a mentioned PR's card: makes it this session's PR (listed above, as its own). */
 function PromotePr({ url, overlordId, label }: { url: string; overlordId: string; label: string }) {
   const [failed, setFailed] = useState(false);
   return (
     <button
       type="button"
       className={styles.promote}
-      aria-label={`Make ${label} this session's PR`}
+      aria-label={`Pin ${label} as this session's PR`}
+      title={failed ? 'Could not pin — click to retry' : "Pin as this session's PR"}
       onClick={() => {
         setFailed(false);
         fetch('/api/pins', {
@@ -55,7 +56,10 @@ function PromotePr({ url, overlordId, label }: { url: string; overlordId: string
         }).then(r => { if (!r.ok) setFailed(true); }).catch(() => setFailed(true));
       }}
     >
-      {failed ? 'Failed — retry' : '↑ Make own'}
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M9.5 1.8l4.7 4.7-2.3.8-2.6 2.6.3 3-1.6 1.6-6.4-6.4 1.6-1.6 3 .3 2.6-2.6z" /><path d="M5.2 10.8L1.8 14.2" />
+      </svg>
+      {failed ? 'Retry' : 'Pin'}
     </button>
   );
 }

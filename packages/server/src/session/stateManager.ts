@@ -3066,6 +3066,16 @@ export class StateManager {
     return [...out];
   }
 
+  /** A live `git status` (the branch hover card) refreshes the room's cached
+   *  ahead/behind/dirty at once, so the line beside the branch agrees with the
+   *  card instead of lagging up to one 30 s sweep. */
+  noteLiveGitStatus(cwd: string, s: { ahead: number; behind: number; upstream: string | null; dirty: number }): void {
+    const prev = this.gitAheadCache.get(cwd);
+    if (prev && prev.ahead === s.ahead && prev.behind === s.behind && prev.upstream === s.upstream && prev.dirty === s.dirty) return;
+    this.gitAheadCache.set(cwd, { ...s, cachedAt: Date.now() });
+    this.onChange();
+  }
+
   isKnownRoomCwd(cwd: string): boolean {
     for (const s of this.sessions.values()) {
       if (this.isReplacedOvr(s)) continue;

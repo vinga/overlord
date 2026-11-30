@@ -827,16 +827,18 @@
   color: #93c5fd;
 }
 
+/* Assistant colors stay clear of the state colors: violet = working,
+   green = waiting, amber = seen, teal = background work. */
 .assistantPillClaude {
-  background: rgba(167, 139, 250, 0.12);
-  border: 1px solid rgba(167, 139, 250, 0.3);
-  color: #c4b5fd;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
 }
 
 .assistantPillOpencode {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  color: #86efac;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
 }
 
 .statusDot {
@@ -4531,8 +4533,9 @@ select.langChip option { color: #111; }
 
 .contextBranchRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 

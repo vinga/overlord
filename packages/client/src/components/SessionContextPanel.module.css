@@ -92,10 +92,15 @@
   border: none; background: none; color: #a0a0ac; font: inherit; font-size: 12.5px; cursor: pointer;
 }
 .mentionedToggle:hover, .mentionedToggle:focus-visible { color: #e8e8e8; }
-.mentionedItem { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 6px; }
-.mentionedItem > :first-child { align-self: stretch; }
+/* The Pin button sits in the card's bottom-right corner, not on a line of its
+   own; it shows on hover (or keyboard focus) so it never covers the title. */
+.mentionedItem { position: relative; margin-bottom: 6px; }
 .promote {
-  min-height: 28px; padding: 2px 8px; border: 1px solid rgba(255,255,255,.14); border-radius: 4px;
-  background: transparent; color: #c8c8d2; font: inherit; font-size: 12.5px; cursor: pointer;
+  position: absolute; right: 8px; bottom: 8px;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px;
+  background: rgba(20,20,28,.85); color: #c8c8d2; font: inherit; font-size: 12px; cursor: pointer;
 }
+.mentionedItem .promote { opacity: 0; transition: opacity .12s; }
+.mentionedItem:hover .promote, .mentionedItem:focus-within .promote, .promote:focus-visible { opacity: 1; }
 .promote:hover, .promote:focus-visible { border-color: rgba(167,139,250,.6); color: #fff; background: rgba(167,139,250,.12); }

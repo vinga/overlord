@@ -130,7 +130,7 @@ describe('own vs mentioned PRs', () => {
     expect(toggle()!.textContent).toContain('Mentioned · 1');
     act(() => toggle()!.click());
     expect(prHrefs()).toContain('https://github.com/org/repo/pull/2');
-    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Make org/repo#2 this session\'s PR"]')!.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Pin org/repo#2 as this session\'s PR"]')!.click(); });
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/pins', expect.objectContaining({
       method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url: 'https://github.com/org/repo/pull/2', kind: 'pr' }),
     }));

@@ -22,15 +22,15 @@ describe('GitSyncStatus', () => {
   });
 
   it('reports up to date against the upstream', () => {
-    expect(render({ gitUpstream: 'origin/main' })).toBe('up to date with origin/main');
+    expect(render({ gitUpstream: 'origin/main' })).toBe('✓');
   });
 
-  it('lists push, pull and uncommitted counts', () => {
+  it('lists push, pull and modified counts', () => {
     expect(render({ gitUpstream: 'origin/main', gitAhead: 2, gitBehind: 3, gitDirty: 4 }))
-      .toBe('↑2 to push·↓3 to pull·4 uncommitted');
+      .toBe('↑2 to push·↓3 to pull·4 modified');
   });
 
   it('flags a branch that tracks no remote', () => {
-    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('not on remote·1 uncommitted');
+    expect(render({ gitUpstream: null, gitDirty: 1 })).toBe('not on remote·1 modified');
   });
 });

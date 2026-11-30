@@ -218,7 +218,9 @@ export async function readGitStatus(cwd: string, prCache: PrCache): Promise<GitS
       stashCount,
       lastCommit,
       branchCommits,
-      modifiedCount: staged.length + modified.length,
+      // A file both staged and changed again is one file, not two — the same
+      // count as readGitAhead's `dirty`, shown beside the branch.
+      modifiedCount: new Set([...staged, ...modified]).size,
       addedCount: untracked.length,
     };
   } catch (err) {
