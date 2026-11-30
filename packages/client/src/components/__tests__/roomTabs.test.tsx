@@ -94,7 +94,7 @@ describe('session groups', () => {
     vi.stubGlobal('fetch', fetchMock);
     const r = { ...room, sessions: [s('a', 'Astra', 'Infra'), s('b', 'Bolt')] };
     act(() => root.render(<RoomTabs rooms={[r]} scrollRef={{ current: null }} onMove={vi.fn()} showSessions />));
-    const bolt = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.title.startsWith('Bolt'))!;
+    const bolt = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Bolt'))!;
     act(() => { bolt.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })); });
     const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Infra')!;
     act(() => item.click());
