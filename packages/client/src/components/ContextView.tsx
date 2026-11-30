@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SessionNotesEditor } from './SessionNotesEditor';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
 import styles from './ContextView.module.css';
@@ -100,12 +100,15 @@ export function useContextView(storageKey: string, id: string | undefined, allow
 
 export interface ContextTab { view: ContextView; label: string; title?: string }
 
-export function ContextViewSwitch({ tabs, view, onChange, filled: hasContent }: {
+export function ContextViewSwitch({ tabs, view, onChange, filled: hasContent, sub }: {
   tabs: readonly ContextTab[]; view: ContextView; onChange: (v: ContextView) => void;
   /** Notes views holding text — their tab gets a dot. */
   filled?: Partial<Record<ContextView, boolean>>;
+  /** Second row that opens under the active tab (Notes' Session / Room / Global). */
+  sub?: ReactNode;
 }) {
   return (
+    <div className={sub ? `${styles.viewSwitchBox} ${styles.viewSwitchOpen}` : styles.viewSwitchBox}>
     <div className={styles.viewSwitch} role="tablist" aria-label="Context view">
       {tabs.map(t => (
         <button
@@ -118,6 +121,8 @@ export function ContextViewSwitch({ tabs, view, onChange, filled: hasContent }: 
           onClick={() => onChange(t.view)}
         >{t.label}{hasContent?.[t.view] && <span className={styles.filledDot} aria-label="has notes" />}</button>
       ))}
+    </div>
+    {sub}
     </div>
   );
 }
@@ -133,35 +138,50 @@ function loadScope(allowed: readonly NotesScope[]): NotesScope {
   return allowed[0];
 }
 
-/** The Notes tab: Session / Room / Global notes as sub-tabs. Session is
- *  omitted in the room column. The chosen scope is remembered per viewer. */
-export function NotesTabs({ sessionId, cwd }: { sessionId?: string; cwd?: string }) {
+/** The Notes tab's scope: Session / Room / Global. Session is omitted in the
+ *  room column. The chosen scope is remembered per viewer. */
+export function useNotesScope({ sessionId, cwd }: { sessionId?: string; cwd?: string }) {
   const scopes: NotesScope[] = [...(sessionId ? ['session' as const] : []), ...(cwd ? ['room' as const] : []), 'global'];
   const scopeKey = scopes.join('|');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const allowed = useMemo(() => scopes, [scopeKey]);
   const [scope, setScope] = useState<NotesScope>(() => loadScope(allowed));
   useEffect(() => { setScope(s => (allowed.includes(s) ? s : loadScope(allowed))); }, [allowed]);
-  const filledNow = useNotesFilled({ sessionId, cwd });
-  const has: Record<NotesScope, boolean> = { session: filledNow.notes, room: filledNow.room, global: filledNow.global };
-  const label: Record<NotesScope, string> = { session: 'Session', room: 'Room', global: 'Global' };
-  const title: Record<NotesScope, string> = {
-    session: "This session's notes", room: "This room's notes", global: 'Shared by every room and session',
-  };
-  const pick = (s: NotesScope) => {
+  const pick = useCallback((s: NotesScope) => {
     setScope(s);
     try { localStorage.setItem(NOTES_SCOPE_KEY, s); } catch { /* ignore */ }
-  };
+  }, []);
+  const current = allowed.includes(scope) ? scope : allowed[0];
+  return { allowed, scope: current, pick };
+}
+
+const SCOPE_LABEL: Record<NotesScope, string> = { session: 'Session', room: 'Room', global: 'Global' };
+const SCOPE_TITLE: Record<NotesScope, string> = {
+  session: "This session's notes", room: "This room's notes", global: 'Shared by every room and session',
+};
+
+/** Session / Room / Global, shown as the second row of the tab bar under Notes. */
+export function NotesScopeRow({ allowed, scope, pick, filled }: {
+  allowed: readonly NotesScope[]; scope: NotesScope; pick: (s: NotesScope) => void;
+  filled: { notes: boolean; room: boolean; global: boolean };
+}) {
+  const has: Record<NotesScope, boolean> = { session: filled.notes, room: filled.room, global: filled.global };
+  return (
+    <div className={styles.scopeSwitch} role="tablist" aria-label="Notes scope">
+      {allowed.map(s => (
+        <button key={s} type="button" role="tab" aria-selected={scope === s} title={SCOPE_TITLE[s]}
+          className={scope === s ? styles.scopeActive : ''} onClick={() => pick(s)}>
+          {SCOPE_LABEL[s]}{has[s] && <span className={styles.filledDot} aria-label="has notes" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The notes editor for the picked scope. */
+export function NotesBody({ scope, sessionId, cwd }: { scope: NotesScope; sessionId?: string; cwd?: string }) {
   return (
     <div className={styles.notesTabs}>
-      <div className={styles.scopeSwitch} role="tablist" aria-label="Notes scope">
-        {allowed.map(s => (
-          <button key={s} type="button" role="tab" aria-selected={scope === s} title={title[s]}
-            className={scope === s ? styles.scopeActive : ''} onClick={() => pick(s)}>
-            {label[s]}{has[s] && <span className={styles.filledDot} aria-label="has notes" />}
-          </button>
-        ))}
-      </div>
       {scope === 'session' && sessionId && <SessionContextNotes sessionId={sessionId} />}
       {scope === 'room' && cwd && <RoomContextNotes cwd={cwd} />}
       {scope === 'global' && <GlobalContextNotes />}

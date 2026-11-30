@@ -13,7 +13,7 @@ import { ReadingDialog } from './ReadingDialog';
 import { JiraHoverCard } from './JiraHoverCard';
 import { QuestionList } from './QuestionList';
 import { useSessionQuestions } from '../lib/questions';
-import { ContextViewSwitch, NotesTabs, useContextView, useNotesFilled, type ContextTab } from './ContextView';
+import { ContextViewSwitch, NotesBody, NotesScopeRow, useContextView, useNotesFilled, useNotesScope, type ContextTab } from './ContextView';
 
 const SESSION_TABS: readonly ContextTab[] = [
   { view: 'context', label: 'Pins' },
@@ -73,6 +73,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
   // overlordId is stable across /clear and resume; sessionId is the fallback.
   const [view, switchView] = useContextView('overlord.sessionContextViews', session ? session.overlordId ?? session.sessionId : undefined, SESSION_VIEWS);
   const notesFilled = useNotesFilled({ sessionId: session?.sessionId, cwd: room?.cwd });
+  const notesScope = useNotesScope({ sessionId: session?.sessionId, cwd: room?.cwd });
   // Refetch when the last assistant message or the state moves (a turn ended).
   const questions = useSessionQuestions(session?.sessionId, `${session?.state}|${session?.lastMessage ?? ''}`);
   // State, not a ref: the hover card attaches listeners once the section mounts.
@@ -185,9 +186,10 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
 
   return (
     <aside className={styles.panel} aria-label="Session context">
-      <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={{ notes: notesFilled.notes || notesFilled.room || notesFilled.global, questions: !!session.lastSummary }} />
+      <ContextViewSwitch tabs={SESSION_TABS} view={view} onChange={switchView} filled={{ notes: notesFilled.notes || notesFilled.room || notesFilled.global, questions: !!session.lastSummary }}
+        sub={view === 'notes' && <NotesScopeRow {...notesScope} filled={notesFilled} />} />
       {view === 'questions' && <QuestionList sessionId={session.sessionId} {...questions} lastSummary={session.lastSummary} summaryHistory={session.summaryHistory} sideTask={session.sideTask} />}
-      {view === 'notes' && <NotesTabs sessionId={session.sessionId} cwd={room?.cwd} />}
+      {view === 'notes' && <NotesBody scope={notesScope.scope} sessionId={session.sessionId} cwd={room?.cwd} />}
       {view === 'context' && <div className={styles.contextZoom}>
       <section ref={setTicketSection} className={styles.card} aria-label="Ticket">
         <JiraHoverCard container={ticketSection} baseUrl={jiraBaseUrl} />

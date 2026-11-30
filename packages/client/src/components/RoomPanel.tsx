@@ -12,7 +12,7 @@ import { GitSyncStatus } from './GitSyncStatus';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
 import { PrHoverCard } from './PrHoverCard';
 import { RoomFilesPanel } from './RoomFilesPanel';
-import { ContextViewSwitch, NotesTabs, useContextView, useNotesFilled, type ContextTab } from './ContextView';
+import { ContextViewSwitch, NotesBody, NotesScopeRow, useContextView, useNotesFilled, useNotesScope, type ContextTab } from './ContextView';
 import { OPEN_ROOM_TAB_EVENT, takeRoomTab, type RoomPanelTab } from '../lib/roomPanelTab';
 import { ROOM_GRID_ENABLED } from '../config/featureFlags';
 
@@ -59,6 +59,7 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
   const [activeTab, setActiveTab] = useState<Tab>(() => takeRoomTab(room.id) ?? 'room');
   const [contextView, setContextView] = useContextView('overlord.roomContextViews', room.cwd, ROOM_VIEWS);
   const notesFilled = useNotesFilled({ cwd: room.cwd });
+  const notesScope = useNotesScope({ cwd: room.cwd });
   const [prSection, setPrSection] = useState<HTMLElement | null>(null);
   const horizontal = dock !== 'bottom';
 
@@ -203,8 +204,9 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
       {fillsOffice && (
         // Room context: branch and PR, then the room's pins.
         <aside className={styles.contextColumn} aria-label="Room context">
-          <ContextViewSwitch tabs={ROOM_TABS} view={contextView} onChange={setContextView} filled={{ notes: notesFilled.room || notesFilled.global }} />
-          {contextView === 'notes' && <NotesTabs cwd={room.cwd} />}
+          <ContextViewSwitch tabs={ROOM_TABS} view={contextView} onChange={setContextView} filled={{ notes: notesFilled.room || notesFilled.global }}
+            sub={contextView === 'notes' && <NotesScopeRow {...notesScope} filled={notesFilled} />} />
+          {contextView === 'notes' && <NotesBody scope={notesScope.scope} cwd={room.cwd} />}
           {contextView === 'context' && <div className={styles.contextCards}>
           <div className={styles.contextField}>
             <span className={styles.contextFieldLabel}>Sessions</span>
