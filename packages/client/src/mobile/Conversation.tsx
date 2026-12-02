@@ -87,6 +87,17 @@ const Steps = React.memo(function Steps({ block, live = false }: {
   );
 });
 
+/** A skill's instructions or a compaction summary: 3 lines, tap to unfold. */
+function HarnessText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className={`${styles.harnessText} ${open ? styles.harnessOpen : ''}`}
+      aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      {text}
+    </button>
+  );
+}
+
 const Block = React.memo(function Block({ block, assistantName, live = false }: { block: FeedBlock; assistantName: string; live?: boolean }) {
   if (block.kind === 'steps') return <Steps block={block} live={live} />;
   if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
@@ -105,7 +116,9 @@ const Block = React.memo(function Block({ block, assistantName, live = false }: 
               <span className={styles.speechTag}>{block.speech === 'muted' ? '🔇 said aloud — muted' : '🔊 said aloud'}</span>
             )}
           </div>}
-      {mine ? <div className={styles.userText}>{block.text}</div> : <Markdown text={block.text} />}
+      {mine
+        ? block.kind === 'user' && block.harness ? <HarnessText text={block.text} /> : <div className={styles.userText}>{block.text}</div>
+        : <Markdown text={block.text} />}
     </article>
   );
 });

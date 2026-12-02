@@ -7,8 +7,17 @@ export interface FeedStep {
   isError: boolean;
 }
 
+/** Long text the harness sends in your name: a skill's instructions, or the
+ *  summary that opens a continued session. */
+export function isHarnessText(text: string): boolean {
+  return text.startsWith('Base directory for this skill')
+    || text.trimStart().startsWith('This session is being continued from a previous conversation');
+}
+
 export type FeedBlock =
-  | { kind: 'user'; key: string; text: string; pending?: boolean; timestamp?: string }
+  /** `harness`: a skill's instructions or a compaction summary, sent as your
+   *  message by the harness, not typed by you; shown folded to 3 lines. */
+  | { kind: 'user'; key: string; text: string; pending?: boolean; timestamp?: string; harness?: boolean }
   | { kind: 'assistant'; key: string; text: string; timestamp?: string; speech?: 'heard' | 'muted' }
   | { kind: 'steps'; key: string; steps: FeedStep[] }
   | { kind: 'note'; key: string; text: string };
@@ -79,7 +88,7 @@ export function buildFeed(items: ActivityItem[]): FeedBlock[] {
         return;
       }
       flush();
-      blocks.push({ kind: 'user', key, text: item.content, pending: item.pending, timestamp: item.timestamp });
+      blocks.push({ kind: 'user', key, text: item.content, pending: item.pending, timestamp: item.timestamp, ...(isHarnessText(item.content) ? { harness: true } : {}) });
       return;
     }
     if ((item.kind === 'message' && item.role === 'assistant') || item.kind === 'speech' || item.kind === 'summary') {
