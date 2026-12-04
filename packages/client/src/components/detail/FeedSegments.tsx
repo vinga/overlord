@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useSyncExternalStore } from 'react';
 import type { WorkerState, ActivityItem, Subagent, PendingQuestionSet, BackgroundProgress } from '../../types';
 import { ProgressCard } from '../ProgressCard';
 import styles from '../DetailPanel.module.css';
@@ -27,6 +27,40 @@ export function formatFeedTimestamp(iso?: string): string | null {
   const dd = String(date.getDate()).padStart(2, '0');
   const mon = String(date.getMonth() + 1).padStart(2, '0');
   return `${dd}.${mon}.${date.getFullYear()} ${hh}:${mm}`;
+}
+
+/** "just now", "5 min ago", "2 h 5 min ago", "3 d ago". */
+export function formatAgo(iso: string, now: number = Date.now()): string | null {
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return null;
+  const min = Math.max(0, Math.floor((now - t) / 60_000));
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return min % 60 ? `${h} h ${min % 60} min ago` : `${h} h ago`;
+  return `${Math.floor(h / 24)} d ago`;
+}
+
+// One shared 30 s clock for every visible bubble time, so "N min ago"
+// stays current without re-rendering the feed.
+let agoNow = Date.now();
+const agoListeners = new Set<() => void>();
+let agoTimer: ReturnType<typeof setInterval> | null = null;
+function subscribeAgo(cb: () => void) {
+  agoListeners.add(cb);
+  if (!agoTimer) agoTimer = setInterval(() => { agoNow = Date.now(); agoListeners.forEach(l => l()); }, 30_000);
+  return () => {
+    agoListeners.delete(cb);
+    if (agoListeners.size === 0 && agoTimer) { clearInterval(agoTimer); agoTimer = null; }
+  };
+}
+
+/** Bubble time: "14:32, 5 min ago". */
+function FeedTime({ iso }: { iso: string }) {
+  useSyncExternalStore(subscribeAgo, () => agoNow); // re-render on the tick
+  const abs = formatFeedTimestamp(iso);
+  const ago = formatAgo(iso);
+  return <>{abs}{ago && `, ${ago}`}</>;
 }
 
 export interface FeedSegmentsProps {
@@ -364,7 +398,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                       <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 3, verticalAlign: -1 }}>
                         <path d="M8 0a8 8 0 110 16A8 8 0 018 0zm0 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 3a.75.75 0 01.75.75v3.69l2.28 2.28a.75.75 0 01-1.06 1.06l-2.5-2.5A.75.75 0 017.25 8V3.75A.75.75 0 018 3z"/>
                       </svg>
-                      {formatFeedTimestamp(seg.item.timestamp)}
+                      <FeedTime iso={seg.item.timestamp} />
                     </span>
                   )}
                 </FoldedHarnessText>
@@ -451,7 +485,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                         <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 3, verticalAlign: -1 }}>
                           <path d="M8 0a8 8 0 110 16A8 8 0 018 0zm0 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 3a.75.75 0 01.75.75v3.69l2.28 2.28a.75.75 0 01-1.06 1.06l-2.5-2.5A.75.75 0 017.25 8V3.75A.75.75 0 018 3z"/>
                         </svg>
-                        {formatFeedTimestamp(seg.item.timestamp)}
+                        <FeedTime iso={seg.item.timestamp} />
                       </span>
                     )}
                   </>
