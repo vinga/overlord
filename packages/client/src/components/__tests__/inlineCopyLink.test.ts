@@ -13,3 +13,16 @@ describe('inline copy-link icon', () => {
     expect(buttons).toEqual(['inlineCopyBtn', 'prAddBtn']);
   });
 });
+
+// Antigravity writes `[name](file:///abs/path#L19-L49)`; browsers block file://.
+describe('file:// markdown links', () => {
+  it('become file-path spans that open in the file viewer', () => {
+    const html = linkifyPaths('<p><a href="file:///Users/x/repo/docs/plan%20a.md#L19-L49">plan a.md</a></p>', false);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    expect(doc.querySelector('a')).toBeNull();
+    const span = doc.querySelector('span[data-file-path]')!;
+    expect(span.getAttribute('data-file-path')).toBe('/Users/x/repo/docs/plan a.md');
+    expect(span.getAttribute('data-file-line')).toBe('19');
+    expect(span.textContent).toBe('plan a.md');
+  });
+});

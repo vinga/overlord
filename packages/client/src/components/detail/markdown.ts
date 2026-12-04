@@ -101,6 +101,22 @@ export function linkifyPaths(html: string, wrapFences = true): string {
   root.querySelectorAll('a[href]').forEach((a) => {
     if (a.closest('pre, code')) return;
     const href = a.getAttribute('href') ?? '';
+    // `[name](file:///abs/path#L19-L49)` (Antigravity's style): the browser
+    // blocks file:// from an http page, so make it a file-path span instead,
+    // which opens in the file viewer like a bare path does.
+    const fileUrl = /^file:\/\/(\/[^#?]*)(?:#L(\d+))?/.exec(href);
+    if (fileUrl) {
+      let path = fileUrl[1];
+      try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+      const span = doc.createElement('span');
+      span.setAttribute('data-file-path', path);
+      if (fileUrl[2]) span.setAttribute('data-file-line', fileUrl[2]);
+      span.className = 'inlineFilePath';
+      span.setAttribute('title', path);
+      while (a.firstChild) span.appendChild(a.firstChild);
+      a.replaceWith(span);
+      return;
+    }
     // PRs first: a PR URL often carries a ticket key in its branch segment, but
     // it is a PR link — the `+` must pin the PR, not the ticket.
     const prRef = prUrlRef(href);
