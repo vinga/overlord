@@ -113,3 +113,20 @@ describe('antigravity questions', () => {
     expect(feed[2].resultJson).toContain('A1: green');
   });
 });
+
+describe('antigravity edits', () => {
+  it('shows each edit_file replacement as an Edit row with a diff', () => {
+    const call = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T15:00:00Z', tool_calls: [{ name: 'edit_file', args: { Path: '/repo/a.py', Edits: [
+      { Target: 'x = 1', Replacement: 'x = 2' },
+      { Target: 'y = 1', Replacement: 'y = 3' },
+    ] } }] });
+    const out = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-04T15:00:01Z', content: 'Created At: 2026-12-04T17:00:00+02:00\nCompleted At: 2026-12-04T17:00:01+02:00\nEdited file.' });
+    const feed = antigravityFeed(parseAntigravityLines([LINES[0], call, out]), 100).activityFeed.filter(i => i.kind === 'tool');
+    expect(feed.map(i => [i.toolName, i.content, i.oldString, i.newString])).toEqual([
+      ['Edit', '/repo/a.py', 'x = 1', 'x = 2'],
+      ['Edit', '/repo/a.py', 'y = 1', 'y = 3'],
+    ]);
+    expect(feed[1].resultJson).toBe('Edited file.');
+    expect(JSON.parse(feed[0].inputJson!)).toEqual({ file_path: '/repo/a.py', old_string: 'x = 1', new_string: 'x = 2' });
+  });
+});

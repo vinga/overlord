@@ -85,8 +85,11 @@ function toolItem(name: string, args: Record<string, unknown>, timestamp?: strin
       return { ...base, toolName: 'Bash', content: command, inputJson: JSON.stringify({ command, description: summary }).slice(0, MAX_CONTENT) };
     }
     case 'write_to_file':
-    case 'write_file':
-      return { ...base, toolName: 'Write', content: path ?? name, inputJson: JSON.stringify({ file_path: path, content: str(args.Content) ?? str(args.CodeContent) }).slice(0, MAX_CONTENT) };
+    case 'write_file': {
+      const content = str(args.Content) ?? str(args.CodeContent) ?? '';
+      // Empty old side: the feed shows a new file as an all-added diff.
+      return { ...base, toolName: 'Write', content: path ?? name, inputJson: JSON.stringify({ file_path: path, content }).slice(0, MAX_CONTENT), ...diffSides('', content) };
+    }
     case 'view_file':
     case 'read_file':
       return { ...base, toolName: 'Read', content: path ?? name, inputJson: JSON.stringify({ file_path: path }) };
@@ -100,11 +103,60 @@ function toolItem(name: string, args: Record<string, unknown>, timestamp?: strin
       const qs = agyQuestions(args);
       return { ...base, toolName: 'Question', content: qs.map(q => q.question).join(' · ') || name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
     }
+    case 'update_steps': {
+      // The plan checklist: show the step being worked on.
+      const steps = Array.isArray(args.steps) ? args.steps as Array<{ title?: string; status?: string }> : [];
+      const now = steps.find(x => x?.status === 'in_progress') ?? steps.find(x => x?.status === 'pending');
+      const done = steps.filter(x => x?.status === 'completed' || x?.status === 'done').length;
+      return { ...base, toolName: 'Steps', content: `${done}/${steps.length}${now?.title ? ` · ${now.title}` : ''}`, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    }
+    case 'exit_plan_mode':
+    case 'enter_plan_mode': {
+      const text = str(args.plan) ?? str(args.reason) ?? '';
+      const first = text.split('\n').find(l => l.trim())?.trim() ?? '';
+      return { ...base, toolName: name === 'exit_plan_mode' ? 'Plan ready' : 'Plan mode', content: first.slice(0, 200) || name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    }
+    case 'invoke_subagent':
+      return { ...base, toolName: 'Agent', content: str(args.Role) ?? str(args.TypeName) ?? summary ?? name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    case 'search_web':
+      return { ...base, toolName: 'WebSearch', content: str(args.query) ?? str(args.Query) ?? name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    case 'read_url_content':
+      return { ...base, toolName: 'WebFetch', content: str(args.Url) ?? str(args.url) ?? name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
     default: {
       const content = summary ?? path ?? (str(args.Url) ?? str(args.Query) ?? name);
       return { ...base, toolName: name, content, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
     }
   }
+}
+
+/** Edit/Write diff sides, capped like the Claude feed's. */
+function diffSides(oldText: string, newText: string): Pick<ActivityItem, 'oldString' | 'newString' | 'oldStringTruncated' | 'newStringTruncated'> {
+  return {
+    oldString: oldText.slice(0, MAX_CONTENT),
+    newString: newText.slice(0, MAX_CONTENT),
+    ...(oldText.length > MAX_CONTENT ? { oldStringTruncated: true } : {}),
+    ...(newText.length > MAX_CONTENT ? { newStringTruncated: true } : {}),
+  };
+}
+
+/** `edit_file` (and the replace_* tools): one Edit row with a diff per
+ *  replacement, like Claude's Edit. `Target` is the text replaced. */
+function editItems(name: string, args: Record<string, unknown>, timestamp?: string): ActivityItem[] | null {
+  if (!/^(edit_file|replace_file_content|multi_replace_file_content)$/.test(name)) return null;
+  const path = str(args.Path) ?? str(args.TargetFile) ?? str(args.AbsolutePath) ?? name;
+  const list = (Array.isArray(args.Edits) ? args.Edits : Array.isArray(args.ReplacementChunks) ? args.ReplacementChunks : [args]) as Record<string, unknown>[];
+  const items: ActivityItem[] = [];
+  for (const e of list) {
+    const oldText = str(e?.Target) ?? str(e?.TargetContent);
+    const newText = str(e?.Replacement) ?? str(e?.ReplacementContent);
+    if (oldText === undefined || newText === undefined) continue;
+    items.push({
+      kind: 'tool', timestamp, toolName: 'Edit', content: path,
+      inputJson: JSON.stringify({ file_path: path, old_string: oldText, new_string: newText }).slice(0, MAX_CONTENT),
+      ...diffSides(oldText, newText),
+    });
+  }
+  return items.length > 0 ? items : null;
 }
 
 function capText(t: string): { content: string; contentTruncated?: true } {
@@ -144,6 +196,12 @@ export function antigravityFeed(steps: readonly AgyStep[], maxMessages: number):
       pending = [];
       for (const call of step.tool_calls ?? []) {
         if (!call?.name) continue;
+        const edits = editItems(call.name, call.args ?? {}, ts);
+        if (edits) {
+          feed.push(...edits);
+          pending.push(edits[edits.length - 1]);   // one output for the whole call
+          continue;
+        }
         const item = toolItem(call.name, call.args ?? {}, ts);
         feed.push(item);
         pending.push(item);
