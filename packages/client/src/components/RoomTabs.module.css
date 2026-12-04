@@ -555,6 +555,21 @@
   gap: 6px;
   padding: 2px 0 8px;
 }
+/* Side list: the chips stay pinned while the rooms scroll under them.
+   top/margin/padding cancel the strip's 14px/12px padding so the opaque
+   band reaches its edges; same background as the strip. */
+.strip.side .quickFilters {
+  position: sticky;
+  top: -14px;
+  z-index: 3;
+  flex-shrink: 0;
+  margin: -14px -12px 6px;
+  padding: 16px 12px 8px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.12);
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.045), rgba(212, 175, 55, 0.045)),
+    #0c0b10;
+}
 .quickFilter {
   display: inline-flex;
   white-space: nowrap;
