@@ -95,7 +95,7 @@ export interface QuickSpawnChoice {
   provider: SessionProvider;
 }
 
-export type SpawnProvider = 'claude' | 'codex' | 'opencode';
+export type SpawnProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
 
 export interface SpawnDefault {
   provider: SpawnProvider;
@@ -105,7 +105,7 @@ export interface SpawnDefault {
 /** Normalizes the global default from settings: unknown provider → claude,
  *  unknown mode → embedded, and non-claude providers always run embedded. */
 export function normalizeSpawnDefault(provider: unknown, mode: unknown): SpawnDefault {
-  const p: SpawnProvider = provider === 'codex' || provider === 'opencode' ? provider : 'claude';
+  const p: SpawnProvider = provider === 'codex' || provider === 'opencode' || provider === 'antigravity' ? provider : 'claude';
   const m: TerminalSpawnMode = p === 'claude' && (mode === 'bridge' || mode === 'plain') ? mode : 'embedded';
   return { provider: p, mode: m };
 }

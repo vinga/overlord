@@ -46,7 +46,7 @@ const TREE: TreeNode[] = [
     keywords: 'general basics',
     children: [
       { id: 'general.startup', label: 'Startup & Resume', keywords: 'auto resume restart respawn terminal pty boot keep sessions running host persistent survive' },
-      { id: 'general.sessions', label: 'New sessions', keywords: 'default provider claude codex opencode mode quick spawn fast session bridge direct overlord new session' },
+      { id: 'general.sessions', label: 'New sessions', keywords: 'default provider claude codex opencode antigravity gemini argon mode quick spawn fast session bridge direct overlord new session' },
       { id: 'general.layout', label: 'Layout', keywords: 'layout dock panel bottom right side portrait landscape vertical monitor orientation split chat rooms tabs chips sessions dots' },
       { id: 'general.conversation', label: 'Conversation', keywords: 'sticky pinned user message feed prompt header detail panel' },
       { id: 'general.voice', label: 'Voice', keywords: 'voice mic microphone dictation speech stt start word stop word wake hands free language mute say agents speak' },
@@ -244,6 +244,7 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
           { value: 'claude', label: 'Claude' },
           { value: 'codex', label: 'Codex' },
           { value: 'opencode', label: 'OpenCode' },
+          { value: 'antigravity', label: 'Antigravity' },
         ];
         const modes: { value: 'embedded' | 'bridge' | 'plain'; label: string }[] = [
           { value: 'embedded', label: 'Overlord' },
@@ -281,7 +282,7 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
               <div className={styles.rowHint}>
                 {def.provider === 'claude'
                   ? 'Overlord runs the session in an embedded terminal. Bridge and Direct are for external terminals.'
-                  : 'Codex and OpenCode always run in Overlord.'}
+                  : 'Codex, OpenCode and Antigravity always run in Overlord.'}
               </div>
             </div>
             <div className={styles.segmented} role="radiogroup" aria-label="Default mode">

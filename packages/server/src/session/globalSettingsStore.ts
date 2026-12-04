@@ -163,7 +163,7 @@ function sanitizeOrderMap(input: unknown): Record<string, string[]> | undefined 
   return out;
 }
 
-export type DefaultProvider = 'claude' | 'codex' | 'opencode';
+export type DefaultProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
 export type DefaultMode = 'embedded' | 'bridge' | 'plain';
 
 const DEFAULTS: GlobalSettings = {
@@ -266,7 +266,7 @@ export function sanitize(input: Partial<GlobalSettings>): Partial<GlobalSettings
   }
   const lazyMcp = sanitizeLazyMcp(input.lazyMcp);
   if (lazyMcp) out.lazyMcp = lazyMcp;
-  if (input.defaultProvider === 'claude' || input.defaultProvider === 'codex' || input.defaultProvider === 'opencode') {
+  if (input.defaultProvider === 'claude' || input.defaultProvider === 'codex' || input.defaultProvider === 'opencode' || input.defaultProvider === 'antigravity') {
     out.defaultProvider = input.defaultProvider;
   }
   if (input.defaultMode === 'embedded' || input.defaultMode === 'bridge' || input.defaultMode === 'plain') {

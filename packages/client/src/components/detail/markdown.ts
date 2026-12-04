@@ -221,6 +221,7 @@ export function getContextWindow(model: string | undefined, inputTokens: number 
 export function assistantLabel(provider?: Session['provider']): string {
   if (provider === 'codex') return 'codex';
   if (provider === 'opencode') return 'opencode';
+  if (provider === 'antigravity') return 'antigravity';
   if (provider === 'aider') return 'aider';
   return 'claude';
 }
@@ -228,6 +229,7 @@ export function assistantLabel(provider?: Session['provider']): string {
 export function assistantDisplayName(provider?: Session['provider']): string {
   if (provider === 'codex') return 'Codex';
   if (provider === 'opencode') return 'OpenCode';
+  if (provider === 'antigravity') return 'Antigravity';
   if (provider === 'aider') return 'Aider';
   return 'Claude';
 }
@@ -235,5 +237,6 @@ export function assistantDisplayName(provider?: Session['provider']): string {
 export function assistantPillClass(provider: Session['provider'] | undefined, styles: Record<string, string>): string {
   if (provider === 'codex') return styles.assistantPillCodex;
   if (provider === 'opencode') return styles.assistantPillOpencode;
+  if (provider === 'antigravity') return styles.assistantPillAntigravity;
   return styles.assistantPillClaude;
 }

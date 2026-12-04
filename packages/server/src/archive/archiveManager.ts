@@ -4,6 +4,7 @@ import * as os from 'os';
 import { sessionStore } from '../session/sessionStore.js';
 import { noteStore } from '../session/noteStore.js';
 import type { OverlordSession, ArchivedTranscript, PullRequestSnapshot } from '../types.js';
+import { isManagedProvider } from '../types.js';
 
 /**
  * Archive view built from an archived OverlordSession. Shape is kept close to the
@@ -207,7 +208,7 @@ export class ArchiveManager {
     // Codex / OpenCode resume from their own rollout store by their own id: put
     // the bytes back where the rollout lived, untouched. ~/.claude/projects is
     // only for Claude, and rewriting `sessionId` into a rollout corrupts it.
-    if (rec.provider === 'codex' || rec.provider === 'opencode') {
+    if (isManagedProvider(rec.provider)) {
       const original = rec.lineage.history.find(h => h.sessionId === sessionId)?.transcriptPath;
       if (!original || original.replace(/\\/g, '/').includes('/.claude/projects/')) return null;
       if (fs.existsSync(original)) return original;

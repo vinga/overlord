@@ -140,6 +140,8 @@ import { artifactStore } from '../artifacts/artifactStore.js';
 // Safe edge: archiveManager imports only sessionStore + types, never stateManager.
 import { archiveManager } from '../archive/archiveManager.js';
 import type { ArtifactStatus } from '../artifacts/types.js';
+import { isManagedProvider, type ManagedProvider } from '../types.js';
+import { antigravityTranscriptPath } from './antigravitySession.js';
 import { COMPACT_STICKY_TTL_MS, isIdleCompaction } from '../pty/compactDetect.js';
 import { nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
 // Re-exported: these lived here before; callers import them from stateManager.
@@ -209,6 +211,10 @@ function managedProviderTranscript(
   if (provider === 'codex' && providerSessionId) {
     return findCodexRolloutBySessionId(providerSessionId)?.transcriptPath;
   }
+  if (provider === 'antigravity' && providerSessionId && /^[0-9a-f-]{36}$/i.test(providerSessionId)) {
+    const p = antigravityTranscriptPath(providerSessionId);
+    return fs.existsSync(p) ? p : undefined;
+  }
   return undefined;
 }
 
@@ -229,7 +235,7 @@ export function resolveTranscriptPath(session: {
   // `~/.claude/projects/<slug>/<sid>.jsonl` under their sid is a stray hard link
   // (shadow restore) to the same bytes, and the reader picks its parser by
   // path — read via the .claude path, a codex rollout parses as an empty feed.
-  if (session.provider === 'codex' || session.provider === 'opencode') {
+  if (isManagedProvider(session.provider)) {
     const managed = managedProviderTranscript(session.provider, session.transcriptPath, session.providerSessionId);
     if (managed) return managed;
   }
@@ -891,7 +897,7 @@ export class StateManager {
     // conversation. Reject unless the sid is already part of that lineage.
     const resolvedRecord = resolvedOverlordId ? sessionStore.getByOverlordId(resolvedOverlordId) : undefined;
     const hijacksManagedProvider = resolvedRecord
-      && (resolvedRecord.provider === 'codex' || resolvedRecord.provider === 'opencode')
+      && isManagedProvider(resolvedRecord.provider)
       && raw.provider !== resolvedRecord.provider
       && !resolvedRecord.lineage.history.some(h => h.sessionId === sessionId);
     if (hijacksManagedProvider) {
@@ -1442,7 +1448,7 @@ export class StateManager {
     sessionId: string,
     cwd: string,
     pid: number,
-    provider: 'opencode' | 'codex',
+    provider: ManagedProvider,
     proposedName?: string,
     providerSessionId?: string,
   ): Session {
@@ -2680,7 +2686,7 @@ export class StateManager {
       // exactly like opencode (PTY activity drives state, no transcript).
       if (session.pid <= 0) continue;
       if (session.sessionType === 'raw') continue;
-      if ((session.provider === 'opencode' || session.provider === 'codex') && !session.transcriptPath && session.state !== 'closed') {
+      if (isManagedProvider(session.provider) && !session.transcriptPath && session.state !== 'closed') {
         const lastPtyAt = this.lastPtyActivityAt.get(session.sessionId);
         const shouldBeWorking = lastPtyAt != null && Date.now() - lastPtyAt < 5000;
         const nextState: WorkerState = shouldBeWorking ? 'working' : 'waiting';
@@ -3712,7 +3718,7 @@ export class StateManager {
     // Managed providers: the stored rollout wins. A ~/.claude/projects file
     // under their sid is a stray link, and reading the rollout through that
     // path parses it as an (empty) Claude transcript.
-    const managed = rec.provider === 'codex' || rec.provider === 'opencode';
+    const managed = isManagedProvider(rec.provider);
     const transcriptPath = (managed ? managedProviderTranscript(rec.provider, stored, rec.providerSessionId) : undefined)
       ?? findTranscriptPath(rec.cwd, sessionId)
       ?? findTranscriptPathAnywhere(sessionId)

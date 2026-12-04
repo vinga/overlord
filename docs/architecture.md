@@ -487,3 +487,14 @@ The composer menu's "Generate a title" and "Summarize this conversation" do not 
 - Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (full history, oldest first). Q&A → Summary shows all saved summaries newest first with dates; generating a new one preserves earlier entries. The focused snapshot carries `summaryHistory`, while other sessions carry only `lastSummary`. `/clear` drops them.
 - `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
 - Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.
+
+## Antigravity provider
+
+`provider: 'antigravity'` runs Google's Antigravity CLI (`agy`) in a managed PTY, like Codex and OpenCode (`isManagedProvider()` in `server/src/types.ts`). Code: `server/src/session/antigravitySession.ts` (spawn, resume, capture) and `antigravityTranscript.ts` (feed, state).
+
+- **Spawn:** `agy --model gemini-pro-orchestrator-argon --dangerously-skip-permissions`. **Resume:** `agy --conversation <id> …`, falling back to `--continue`.
+- **Conversation id by PID, never by cwd:** the agy process keeps `~/.gemini/antigravity-cli/presence/<id>.lock` open; `lsof` over the PTY pid and its children finds it. Polled 1 s × 30, then every 10 s until linked or closed.
+- **Transcript:** `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`, one line per DONE step: `USER_INPUT` (text inside `<USER_REQUEST>`), `PLANNER_RESPONSE` (text and/or `tool_calls`), `GENERIC` (tool output, in call order). Tools map onto the feed's Bash / Read / Write / LS / Grep / Glob rows.
+- **State:** a step is written only when done, so a turn is open (working) after your message, a tool call or a tool output, and ends with a text reply without tool calls. An open turn idle for `OPEN_TURN_MAX_SEC` (600 s) reads as waiting.
+- **PTY host:** adopted antigravity PTYs are revived by PTY id and get the transcript capture again (`index.ts`).
+

@@ -10,6 +10,8 @@ import { parsePrUrl, prRefKey } from '../git/prRef.js';
 import { parseGitPushOutput } from '../git/pushRef.js';
 import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
 import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
+import { isAntigravityTranscriptPath } from './antigravitySession.js';
+import { antigravityFeed, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
 
 const JIRA_MAX_KEYS = 5;
 
@@ -736,6 +738,11 @@ function reEvalStateFromCache(cached: TranscriptCache): { state: WorkerState; ne
 const codexSniffCache = new Map<string, boolean>();
 const CODEX_SNIFF_CACHE_MAX = 500;
 
+/** Transcripts no Claude-format reader should touch (own parsers, other shapes). */
+function isForeignTranscript(filePath: string): boolean {
+  return isAntigravityTranscriptPath(filePath) || isCodexTranscript(filePath);
+}
+
 function isCodexTranscript(filePath: string): boolean {
   if (filePath.replace(/\\/g, '/').includes('/.codex/sessions/')) return true;
   const cached = codexSniffCache.get(filePath);
@@ -1441,6 +1448,9 @@ export function readTranscriptState(filePath: string): {
   // Not sticky: progressStore latches the end state itself.
   backgroundTaskStatuses?: Record<string, string>;
 } {
+  if (isAntigravityTranscriptPath(filePath)) {
+    return readAntigravityTranscriptState(filePath);
+  }
   if (isCodexTranscript(filePath)) {
     return readCodexTranscriptState(filePath);
   }
@@ -2281,6 +2291,47 @@ function codexFeed(lines: string[], maxMessages: number): {
   }
   return { activityFeed, lastMessage, model, inputTokens, activeMonitors };
 }
+/** Antigravity (`agy`) transcript → state + feed. Cached like the others; the
+ *  open-turn state is re-evaluated from time alone between file changes. */
+function readAntigravityTranscriptState(filePath: string): ReturnType<typeof readCodexTranscriptState> {
+  try {
+    const now = Date.now();
+    const cached = transcriptCache.get(filePath);
+    const stat = fs.statSync(filePath);
+    if (cached && !cached.dirty && cached.mtimeMs === stat.mtimeMs && cached.fileSize === stat.size) {
+      cached.lastCheckedAt = now;
+      const reEval = reEvalStateFromCache(cached);
+      if (reEval.state !== cached.result.state) cached.result = { ...cached.result, state: reEval.state };
+      return cached.result;
+    }
+    const lines = readFileTail(filePath, stat.size);
+    const steps = parseAntigravityLines(lines);
+    const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100);
+    const open = antigravityTurnOpen(steps);
+    const stateHint: TranscriptCache['stateHint'] = open ? 'turn_open' : steps.length > 0 ? 'turn_ended' : 'none';
+    const ageSec = (now - stat.mtimeMs) / 1000;
+    const userTexts = activityFeed.filter(i => i.kind === 'message' && i.role === 'user').map(i => i.content);
+    const allTexts = activityFeed.map(i => [i.content, i.resultJson ?? ''].join('\n'));
+    const jiraKeys = extractJiraKeys(userTexts, getJiraProjectRegex());
+    const prRefs = extractPrRefs(allTexts);
+    const result = {
+      state: (open && ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting') as WorkerState,
+      lastActivity: new Date(stat.mtimeMs).toISOString(),
+      lastMessage,
+      activityFeed: activityFeed.length > 0 ? activityFeed : undefined,
+      model,
+      inputTokens,
+      jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
+      prRefs: prRefs.length > 0 ? prRefs : undefined,
+    };
+    transcriptCache.set(filePath, { mtimeMs: stat.mtimeMs, fileSize: stat.size, fileModifiedMs: stat.mtimeMs, lastCheckedAt: now, stateHint, result, dirty: false });
+    evictTranscriptCache(now);
+    return result;
+  } catch {
+    return { state: 'waiting', lastActivity: new Date().toISOString() };
+  }
+}
+
 function readCodexTranscriptState(filePath: string): {
   state: WorkerState;
   lastActivity: string;
@@ -2423,7 +2474,7 @@ const SLUG_MISS_TTL_MS = 60_000;
  *  4% of server CPU — synchronous, on the thread that also carries PTY bytes.
  *  Cached, the scan runs at most once per file. */
 export function readSlug(filePath: string): string | undefined {
-  if (isCodexTranscript(filePath)) return undefined;
+  if (isForeignTranscript(filePath)) return undefined;
 
   let size = 0;
   try {
@@ -2478,6 +2529,7 @@ export function readProposedName(sessionId: string, transcriptPath: string): str
   // Strategy 0: authoritative customTitle header in transcript (set at spawn
   // via --name). Strip ___OVR:/___BRG: markers. This is the most reliable
   // source — survives PID file deletion on session close.
+  if (isAntigravityTranscriptPath(transcriptPath)) return undefined;
   if (!isCodexTranscript(transcriptPath)) {
     try {
       const fd = fs.openSync(transcriptPath, 'r');
@@ -2661,7 +2713,7 @@ export function readTeammateId(sessionId: string, transcriptPath: string): strin
 export function readTeammate(sessionId: string, transcriptPath: string): TeammateInfo | undefined {
   const cached = teammateIdCache.get(sessionId);
   if (cached !== undefined) return cached ?? undefined;
-  if (isCodexTranscript(transcriptPath)) {
+  if (isForeignTranscript(transcriptPath)) {
     teammateIdCache.set(sessionId, null);
     return undefined;
   }
@@ -2814,6 +2866,17 @@ export function readSubagents(cwd: string, sessionId: string, transcriptPath?: s
  * Used by the search tab to load earlier conversation context when the feed is trimmed.
  */
 export function readActivityBefore(filePath: string, beforeTimestamp: string, limit = 50): { items: ActivityItem[]; hasMore: boolean } {
+  if (isAntigravityTranscriptPath(filePath)) {
+    // Small files: parse it all, keep what precedes the timestamp.
+    try {
+      const steps = parseAntigravityLines(fs.readFileSync(filePath, 'utf-8').split('\n'));
+      const before = Date.parse(beforeTimestamp);
+      const older = steps.filter(st => !st.created_at || Date.parse(st.created_at) < before);
+      const all = antigravityFeed(older, Number.MAX_SAFE_INTEGER).activityFeed;
+      const items = antigravityFeed(older, limit).activityFeed;
+      return { items, hasMore: items.length < all.length };
+    } catch { return { items: [], hasMore: false }; }
+  }
   // Parse the tail of the lines before the timestamp (reverse scan, same
   // logic as readTranscriptState). Streamed: no size cap on the transcript.
   const windowSize = limit * 20;

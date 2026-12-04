@@ -3,6 +3,7 @@ import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { harnessLabel } from '../lib/harnessText';
+import { assistantDisplayName } from '../components/detail/markdown';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
@@ -410,7 +411,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
     );
   }
 
-  const assistantName = session.provider === 'codex' ? 'Codex' : session.provider === 'opencode' ? 'OpenCode' : 'Claude';
+  const assistantName = assistantDisplayName(session.provider);
   const question = session.pendingQuestion && !session.questionStale ? session.pendingQuestion : null;
   const busy = isBusy(session);
 

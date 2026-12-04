@@ -33,7 +33,13 @@ export function isDeskSpan(v: unknown): v is DeskSpan {
 
 export type WorkerState = 'working' | 'thinking' | 'waiting' | 'closed';
 // Include 'aider' to support Aider provider sessions (MVP: detection/tracking only, no Overlord spawn).
-export type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
+export type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode' | 'antigravity';
+/** Providers Overlord spawns as a plain PTY of their own binary (no Claude
+ *  name marker); their transcript, when they have one, is linked after spawn. */
+export type ManagedProvider = 'opencode' | 'codex' | 'antigravity';
+export function isManagedProvider(p: string | undefined): p is ManagedProvider {
+  return p === 'opencode' || p === 'codex' || p === 'antigravity';
+}
 
 /** 'speech': a `say` call swallowed while agents' voice is muted — shown as text.
  *  'summary': a conversation summary generated aside (see ai/sideTasks.ts). */
@@ -255,7 +261,7 @@ export interface Session {
   sessionId: string;
   overlordId: string;   // stable identifier across /clear and compaction; assigned once per lineage
   sessionHistory?: Array<{ sessionId: string; attachedAt: number }>;  // all Claude UUIDs ever attached to this ovrId
-  provider?: SessionProvider;   // 'claude' | 'codex' | 'aider' | 'opencode'
+  provider?: SessionProvider;
   claudeAuthMode?: 'subscription' | 'api';
   providerSessionId?: string;   // provider-native session ID (eg. OpenCode ses_...)
   slug?: string;
@@ -492,7 +498,7 @@ export interface OverlordSession {
     history: LineageEntry[];
   };
 
-  provider?: SessionProvider; // 'claude' | 'codex' | 'aider' | 'opencode'
+  provider?: SessionProvider;
   sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw' | 'note';
   providerSessionId?: string;
   model?: string;

@@ -6,7 +6,7 @@ import type { Pin } from '../types.js';
 import { sanitizePins } from './pins.js';
 
 export type RoomLastMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
-export type RoomLastProvider = 'claude' | 'opencode' | 'codex';
+export type RoomLastProvider = 'claude' | 'opencode' | 'codex' | 'antigravity';
 
 export interface RoomConfig {
   prefix: string;
@@ -91,7 +91,7 @@ function loadFromDisk(cwd: string): RoomConfig {
       lastMode: typeof parsed.lastMode === 'string' && VALID_MODES.has(parsed.lastMode as RoomLastMode)
         ? (parsed.lastMode as RoomLastMode)
         : undefined,
-      lastProvider: parsed.lastProvider === 'opencode' || parsed.lastProvider === 'codex' || parsed.lastProvider === 'claude'
+      lastProvider: parsed.lastProvider === 'opencode' || parsed.lastProvider === 'codex' || parsed.lastProvider === 'antigravity' || parsed.lastProvider === 'claude'
         ? parsed.lastProvider
         : undefined,
       hidden: parsed.hidden === true ? true : undefined,

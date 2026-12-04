@@ -1207,7 +1207,7 @@ export function registerApiRoutes(
     if (description !== undefined && typeof description !== 'string') { res.status(400).json({ error: 'description must be a string' }); return; }
     if (hidden !== undefined && typeof hidden !== 'boolean') { res.status(400).json({ error: 'hidden must be a boolean' }); return; }
     const validModes = ['embedded', 'bridge', 'plain', 'raw', 'note'] as const;
-    const validProviders = ['claude', 'opencode', 'codex'] as const;
+    const validProviders = ['claude', 'opencode', 'codex', 'antigravity'] as const;
     if (lastMode !== undefined && !validModes.includes(lastMode as typeof validModes[number])) {
       res.status(400).json({ error: 'lastMode must be embedded|bridge|plain|raw|note' });
       return;

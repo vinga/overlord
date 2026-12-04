@@ -1,0 +1,81 @@
+import { describe, it, expect } from 'vitest';
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  buildAntigravityResumeArgs,
+  buildAntigravityResumeCommand,
+  buildAntigravitySpawnArgs,
+  isAntigravityTranscriptPath,
+  parsePresenceLockIds,
+} from '../session/antigravitySession.js';
+import { antigravityFeed, antigravityState, antigravityUserText, parseAntigravityLines } from '../session/antigravityTranscript.js';
+
+const ID = '1e7ccf24-e2ba-46aa-a728-3f23858573b0';
+
+// Shape copied from a real agy 1.5.24 transcript_full.jsonl (paths shortened).
+const LINES = [
+  { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-04T12:40:40Z', content: '<USER_REQUEST>\nCreate b.txt, then run false\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: x\n</ADDITIONAL_METADATA>' },
+  { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:40:41Z', model: 'gemini-pro-orchestrator-argon', input_tokens: 100, cache_read_tokens: 20, output_tokens: 5, tool_calls: [{ name: 'write_file', args: { Content: 'hello', Path: '/tmp/b.txt' } }] },
+  { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-04T12:40:42Z', content: 'Created At: 2026-12-04T14:40:41+02:00\nCompleted At: 2026-12-04T14:40:42+02:00\nCreated file.' },
+  { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:40:55Z', model: 'gemini-pro-orchestrator-argon', tool_calls: [{ name: 'run_command', args: { CommandLine: 'false', toolSummary: 'Run false' } }] },
+  { step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-04T12:40:57Z', content: 'Created At: 2026-12-04T14:40:56+02:00\nCompleted At: 2026-12-04T14:40:57+02:00\nCommand exited with code 1.\n\nNo output from the command.' },
+  { step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:41:00Z', model: 'gemini-pro-orchestrator-argon', input_tokens: 300, cache_read_tokens: 50, content: 'finished' },
+].map(o => JSON.stringify(o));
+
+describe('antigravity launch args', () => {
+  it('spawns Argon without approval prompts', () => {
+    expect(buildAntigravitySpawnArgs()).toEqual(['--model', ANTIGRAVITY_DEFAULT_MODEL, '--dangerously-skip-permissions']);
+  });
+  it('resumes a known conversation by id, else the newest', () => {
+    expect(buildAntigravityResumeArgs(ID).slice(0, 2)).toEqual(['--conversation', ID]);
+    expect(buildAntigravityResumeArgs(undefined)[0]).toBe('--continue');
+    expect(buildAntigravityResumeArgs('not-an-id; rm -rf')[0]).toBe('--continue');
+    expect(buildAntigravityResumeCommand(ID)).toBe(`agy --conversation ${ID} --model ${ANTIGRAVITY_DEFAULT_MODEL} --dangerously-skip-permissions`);
+  });
+  it('reads the conversation id from the open presence lock', () => {
+    const out = ['p123', 'f91', `n/Users/x/.gemini/antigravity-cli/presence/${ID}.lock`, 'f85', `n/Users/x/.gemini/antigravity-cli/conversations/${ID}.db`].join('\n');
+    expect(parsePresenceLockIds(out)).toEqual([ID]);
+    expect(parsePresenceLockIds('n/tmp/other.lock')).toEqual([]);
+  });
+  it('recognizes its transcript path', () => {
+    expect(isAntigravityTranscriptPath(`/Users/x/.gemini/antigravity-cli/brain/${ID}/.system_generated/logs/transcript_full.jsonl`)).toBe(true);
+    expect(isAntigravityTranscriptPath('/Users/x/.claude/projects/a/b.jsonl')).toBe(false);
+  });
+});
+
+describe('antigravity transcript', () => {
+  const steps = parseAntigravityLines([...LINES, '{"half-written']);
+
+  it('strips agy\'s wrapper from your message', () => {
+    expect(antigravityUserText('<USER_REQUEST>\nhi there\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>')).toBe('hi there');
+  });
+
+  it('builds the feed: your message, tools with results, the reply', () => {
+    const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100);
+    expect(activityFeed.map(i => [i.kind, i.role ?? i.toolName, i.content])).toEqual([
+      ['message', 'user', 'Create b.txt, then run false'],
+      ['tool', 'Write', '/tmp/b.txt'],
+      ['tool', 'Bash', 'false'],
+      ['message', 'assistant', 'finished'],
+    ]);
+    expect(activityFeed[1].resultJson).toBe('Created file.');
+    expect(activityFeed[1].durationMs).toBe(1000);
+    expect(activityFeed[2].isError).toBe(true);
+    expect(JSON.parse(activityFeed[2].inputJson!)).toEqual({ command: 'false', description: 'Run false' });
+    expect(lastMessage).toBe('finished');
+    expect(model).toBe('gemini-pro-orchestrator-argon');
+    expect(inputTokens).toBe(350);
+  });
+
+  it('keeps only the newest messages when capped', () => {
+    const { activityFeed } = antigravityFeed(steps, 1);
+    expect(activityFeed.map(i => i.content)).toEqual(['finished']);
+  });
+
+  it('is working while a turn is open, waiting once the reply has no tool calls', () => {
+    expect(antigravityState(steps, 1, 600)).toBe('waiting');
+    expect(antigravityState(steps.slice(0, 1), 30, 600)).toBe('working');   // your message, agent thinking
+    expect(antigravityState(steps.slice(0, 2), 30, 600)).toBe('working');   // tool call, no output yet
+    expect(antigravityState(steps.slice(0, 3), 30, 600)).toBe('working');   // tool output, agent continues
+    expect(antigravityState(steps.slice(0, 1), 900, 600)).toBe('waiting');  // dead turn
+  });
+});

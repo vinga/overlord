@@ -5,6 +5,8 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as net from 'net';
 import { execSync, spawn } from 'child_process';
+import { isManagedProvider } from './types.js';
+import { scheduleAntigravityTranscriptCapture } from './session/antigravitySession.js';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { StateManager } from './session/stateManager.js';
@@ -942,16 +944,20 @@ try {
 // they are live from the spawn path (reviveManagedProviderSession), which an
 // adopted PTY never went through — without this they show as closed.
 for (const p of remotePty?.adopted ?? []) {
-  const s = p.ovrId ? stateManager.getSession(p.ovrId) : undefined;
-  if (s && (s.provider === 'codex' || s.provider === 'opencode') && s.state === 'closed') {
+  // Managed PTYs are keyed by their session id, so the PTY id is the fallback.
+  const s = stateManager.getSession(p.ovrId ?? p.id);
+  if (s && isManagedProvider(s.provider) && s.state === 'closed') {
     stateManager.reviveManagedProviderSession(s.sessionId, p.pid);
+  }
+  if (s?.provider === 'antigravity' && !s.transcriptPath) {
+    scheduleAntigravityTranscriptCapture(stateManager, s.sessionId);
   }
 }
 // With the PTY host a fresh spawn's pid arrives a moment later; the spawn path
 // recorded 0 for Codex / OpenCode, so fill it in.
 remotePty?.on('pid-ready', (ptyId: string, pid: number) => {
   const s = stateManager.getSession(ptyToOvr.get(ptyId) ?? ptyId);
-  if (s && (s.provider === 'codex' || s.provider === 'opencode') && !s.pid && pid) {
+  if (s && isManagedProvider(s.provider) && !s.pid && pid) {
     stateManager.reviveManagedProviderSession(s.sessionId, pid);
   }
 });

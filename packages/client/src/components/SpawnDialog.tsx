@@ -6,7 +6,7 @@ import { saveSpawnDefault, useSpawnDefault } from './quickSpawn';
 import styles from './SpawnDialog.module.css';
 
 /** Session providers only. Notes and shells have separate creation actions. */
-type UiProvider = 'claude' | 'opencode' | 'codex';
+type UiProvider = 'claude' | 'opencode' | 'codex' | 'antigravity';
 
 interface Props {
   open: boolean;
@@ -84,6 +84,7 @@ const PROVIDER_OPTIONS: { key: UiProvider; label: string; hint: string }[] = [
   { key: 'claude', label: 'Claude', hint: '' },
   { key: 'opencode', label: 'OpenCode', hint: '' },
   { key: 'codex', label: 'Codex', hint: 'Embedded PTY running the `codex` CLI. Conversation appears once codex writes its first turn.' },
+  { key: 'antigravity', label: 'Antigravity', hint: 'Gemini 4 Argon in the `agy` CLI, inside Overlord. Conversation appears after its first turn.' },
 ];
 
 const MODE_TOOLTIPS: Record<string, string> = {
@@ -271,7 +272,7 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
   const effectiveMode = kind === 'session' ? (availableModes.includes(mode) ? mode : 'embedded') : kind;
 
   const selectedProvider: SessionProvider =
-    uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : 'claude';
+    uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : uiProvider === 'antigravity' ? 'antigravity' : 'claude';
 
   const handleSpawn = () => {
     if (!currentPath || !sessionName.trim()) return;

@@ -37,7 +37,7 @@ interface Details {
   roomPins: Pin[];
 }
 
-const PROVIDERS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', opencode: 'OpenCode' };
+const PROVIDERS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', opencode: 'OpenCode', antigravity: 'Antigravity' };
 const TYPES: Record<string, string> = {
   embedded: 'Started here', bridge: 'Terminal bridge', plain: 'Own terminal', ide: 'IDE', raw: 'Raw terminal', note: 'Note',
 };

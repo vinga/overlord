@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { isManagedProvider } from '../types.js';
 import type { PtyManager } from './ptyManager.js';
 import type { StateManager } from '../session/stateManager.js';
 import { feedCompactDetector, clearCompactDetector, screenShowsCompacting } from './compactDetect.js';
@@ -380,7 +381,7 @@ export function wirePtyEvents(ctx: PtyEventsContext): void {
     if (exitedSession?.sessionType === 'raw') {
       ctx.stateManager.markClosed(ovrId);
       ctx.stateManager.setHistoryOnly?.(ovrId, true);
-    } else if (exitedSession?.provider === 'opencode' || exitedSession?.provider === 'codex') {
+    } else if (isManagedProvider(exitedSession?.provider)) {
       ctx.stateManager.markClosed(ovrId);
     }
   });

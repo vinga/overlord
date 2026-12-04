@@ -1,7 +1,7 @@
 import type { VoiceInputConfig } from './lib/voiceConfig';
 
 type WorkerState = 'working' | 'waiting' | 'thinking' | 'closed';
-type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
+type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode' | 'antigravity';
 
 /** How a new terminal session should be spawned */
 type TerminalSpawnMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
@@ -401,7 +401,7 @@ interface GlobalSettings {
   /** Lazy MCP stand-in for spawned sessions; partial, see LazyMcpSettings. */
   lazyMcp?: LazyMcpStored;
   /** Default provider for new sessions (quick spawn, spawn dialog). Absent ⇒ claude. */
-  defaultProvider?: 'claude' | 'codex' | 'opencode';
+  defaultProvider?: 'claude' | 'codex' | 'opencode' | 'antigravity';
   /** Default mode for new claude sessions. Absent ⇒ embedded; non-claude is always embedded. */
   defaultMode?: 'embedded' | 'bridge' | 'plain';
 }
@@ -620,8 +620,8 @@ interface ArtifactChangedEvent {
   op: 'create' | 'update' | 'delete';
 }
 
-const SESSION_PROVIDERS: SessionProvider[] = ['claude', 'codex', 'aider', 'opencode'];
-const SPAWNABLE_SESSION_PROVIDERS: SessionProvider[] = ['claude', 'opencode', 'codex'];
+const SESSION_PROVIDERS: SessionProvider[] = ['claude', 'codex', 'aider', 'opencode', 'antigravity'];
+const SPAWNABLE_SESSION_PROVIDERS: SessionProvider[] = ['claude', 'opencode', 'codex', 'antigravity'];
 
 /** Desk card size in room grid cells. */
 interface DeskSpan { w: number; h: number }

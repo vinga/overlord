@@ -841,6 +841,13 @@
   color: #cbd5e1;
 }
 
+/* Gemini's rose, clear of the state colors and of Codex blue. */
+.assistantPillAntigravity {
+  background: rgba(236, 72, 153, 0.12);
+  border: 1px solid rgba(244, 114, 182, 0.32);
+  color: #f9a8d4;
+}
+
 .statusDot {
   display: inline-block;
   width: 6px;

@@ -13,7 +13,8 @@ import { focusBridgeWindow } from '../pty/windowFocus.js';
 import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { serializeGrid } from '../pty/screenGrid.js';
-import { isWorkerIcon, type WorkerIcon } from '../types.js';
+import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
+import { AGY_BIN, antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
 import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog as hasShellHistory } from '../pty/shellHistoryLog.js';
 import { renderShellHistory } from '../pty/shellHistoryRender.js';
 import { archiveManager } from '../archive/archiveManager.js';
@@ -83,20 +84,36 @@ function stripInternalMarkers(name: string): string {
   return name.replace(/___(?:BRG|OVR):[A-Za-z0-9_-]*/g, '').replace(/[-_\s]+$/, '').trim();
 }
 
-function resolveCliProvider(provider?: string): 'claude' | 'opencode' | 'codex' {
-  if (provider === 'opencode') return 'opencode';
-  if (provider === 'codex') return 'codex';
-  return 'claude';
+function resolveCliProvider(provider?: string): 'claude' | ManagedProvider {
+  return isManagedProvider(provider) ? provider : 'claude';
 }
 
-/** Providers spawned as a plain managed PTY (own binary, no `--name` marker,
- *  no transcript link). Claude keeps its own marker-based spawn path. */
-function isManagedProvider(p: string | undefined): p is 'opencode' | 'codex' {
-  return p === 'opencode' || p === 'codex';
+function managedProviderLabel(p: ManagedProvider): string {
+  return p === 'opencode' ? 'OpenCode' : p === 'antigravity' ? 'Antigravity' : 'Codex';
 }
 
-function managedProviderLabel(p: 'opencode' | 'codex'): string {
-  return p === 'opencode' ? 'OpenCode' : 'Codex';
+/** The executable a managed provider's PTY runs. */
+function managedProviderBinary(p: ManagedProvider): string {
+  return p === 'antigravity' ? AGY_BIN : p;
+}
+
+function managedSpawnArgs(p: ManagedProvider, ptyId: string): string[] {
+  if (p === 'codex') return buildCodexSpawnArgs(ptyId);
+  if (p === 'antigravity') return buildAntigravitySpawnArgs();
+  return [];
+}
+
+function managedResumeArgs(p: ManagedProvider, providerSessionId: string | undefined, ptyId: string): string[] {
+  if (p === 'opencode') return buildOpencodeResumeArgs(providerSessionId);
+  if (p === 'antigravity') return buildAntigravityResumeArgs(providerSessionId);
+  return buildCodexResumeArgs(providerSessionId, ptyId);
+}
+
+/** Shell command that resumes a managed session in an external terminal. */
+function managedResumeCommand(p: ManagedProvider, providerSessionId: string | undefined): string {
+  if (p === 'opencode') return `opencode ${providerSessionId ? `--session ${providerSessionId}` : '--continue'}`;
+  if (p === 'antigravity') return buildAntigravityResumeCommand(providerSessionId);
+  return buildCodexResumeCommand(providerSessionId);
 }
 
 // Returns { pid, killable } for an existing `claude --resume <sessionId>` process.
@@ -179,6 +196,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
   // whichever codex worker starts next in the same directory.
   for (const sessionId of stateManager.getAllSessionIds()) {
     const session = stateManager.getSession(sessionId);
+    if (session?.provider === 'antigravity' && !session.transcriptPath && session.providerSessionId) {
+      const p = antigravityTranscriptPath(session.providerSessionId);
+      if (fs.existsSync(p)) stateManager.attachProviderTranscript(sessionId, p, session.providerSessionId);
+      continue;
+    }
     if (!session || session.provider !== 'codex') continue;
     if (session.transcriptPath && (session.activityFeed?.length ?? 0) > 0) continue;
     // The path recorded on the lineage entry is authoritative; the id scan is
@@ -404,13 +426,15 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
 
           broadcastRaw({ type: 'terminal:spawned', sessionId, pid: 0 });
           try {
-            ptyManager.spawn(sessionId, cwd, cols, rows, provider === 'codex' ? buildCodexSpawnArgs(sessionId) : [], provider);
+            ptyManager.spawn(sessionId, cwd, cols, rows, managedSpawnArgs(provider, sessionId), managedProviderBinary(provider));
             const pid = ptyManager.getPid(sessionId) ?? 0;
             if (pid) stateManager.setPid(sessionId, pid);
             log('pty:started', `${managedProviderLabel(provider)} PTY session started`, { sessionId, sessionName: name ?? sessionId.slice(0, 8) });
             broadcastRaw({ type: 'terminal:linked', ovrId: sessionId, ptySessionId: sessionId, claudeSessionId: sessionId });
             if (provider === 'opencode') {
               scheduleOpencodeSessionIdCapture(stateManager, sessionId, cwd, startedAfterMs);
+            } else if (provider === 'antigravity') {
+              scheduleAntigravityTranscriptCapture(stateManager, sessionId);
             } else {
               scheduleCodexTranscriptCapture(stateManager, sessionId, cwd, startedAfterMs);
             }
@@ -496,10 +520,8 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
 
           sendToClient(ws, { type: 'terminal:spawned', sessionId: ptySessionId, pid: 0 });
           try {
-            const resumeArgs = provider === 'opencode'
-              ? buildOpencodeResumeArgs(targetSession.providerSessionId)
-              : buildCodexResumeArgs(targetSession.providerSessionId, ptySessionId);
-            ptyManager.spawn(ptySessionId, cwd, cols, rows, resumeArgs, provider);
+            const resumeArgs = managedResumeArgs(provider, targetSession.providerSessionId, ptySessionId);
+            ptyManager.spawn(ptySessionId, cwd, cols, rows, resumeArgs, managedProviderBinary(provider));
             const pid = ptyManager.getPid(ptySessionId) ?? 0;
             stateManager.reviveManagedProviderSession(resumeSessionId, pid);
             log('pty:started', `${managedProviderLabel(provider)} PTY session resumed`, {
@@ -514,6 +536,8 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
             });
             if (provider === 'opencode' && !targetSession.providerSessionId) {
               scheduleOpencodeSessionIdCapture(stateManager, resumeSessionId, cwd, startedAfterMs);
+            } else if (provider === 'antigravity') {
+              scheduleAntigravityTranscriptCapture(stateManager, resumeSessionId, { replaceExisting: true });
             } else if (provider === 'codex') {
               // `codex resume` continues into a fresh rollout file — re-link.
               scheduleCodexTranscriptCapture(stateManager, resumeSessionId, cwd, startedAfterMs, { replaceExisting: true });
@@ -665,11 +689,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         if (resolvedExternal && externalResumeId !== sessionId) {
           console.log(`[open-external] ${sessionId.slice(0, 8)} jsonl missing — falling back to ancestor ${externalResumeId.slice(0, 8)}`);
         }
-        const command = provider === 'opencode'
-          ? `opencode ${session?.providerSessionId ? `--session ${session.providerSessionId}` : '--continue'}`
-          : provider === 'codex'
-            ? buildCodexResumeCommand(session?.providerSessionId)
-            : `claude --resume ${externalResumeId} --name "${sessionName.replace(/"/g, '')}"`;
+        const command = isManagedProvider(provider)
+          ? managedResumeCommand(provider, session?.providerSessionId)
+          : `claude --resume ${externalResumeId} --name "${sessionName.replace(/"/g, '')}"`;
         console.log(`[open-external] sessionId=${sessionId} cwd=${cwd}`);
         stateManager.setSessionType(sessionId, 'plain');
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${sessionName}`, sessionId)
@@ -696,11 +718,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         if (resolvedBridge && bridgeResumeId !== sessionId) {
           console.log(`[open-bridged] ${sessionId.slice(0, 8)} jsonl missing — falling back to ancestor ${bridgeResumeId.slice(0, 8)}`);
         }
-        const resumeCmd = provider === 'opencode'
-          ? `opencode ${session?.providerSessionId ? `--session ${session.providerSessionId}` : '--continue'}`
-          : provider === 'codex'
-            ? buildCodexResumeCommand(session?.providerSessionId)
-            : `claude --resume ${bridgeResumeId} --name "${safeName}___BRG:${marker}"`;
+        const resumeCmd = isManagedProvider(provider)
+          ? managedResumeCommand(provider, session?.providerSessionId)
+          : `claude --resume ${bridgeResumeId} --name "${safeName}___BRG:${marker}"`;
         const command = `"${bridgePath}" --pipe overlord-${marker} -- ${resumeCmd}`;
         console.log(`[open-bridged] sessionId=${sessionId} marker=${marker}`);
         openTerminalWindow(cwd, command, `Bridge: ${sessionName}`, undefined, false)
@@ -724,7 +744,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const cwdName = name || cwd.split(/[\\/]/).pop() || 'New';
         const safeCwdName = cwdName.replace(/"/g, '');
         console.log(`[open-new] cwd=${cwd} name=${cwdName} mode=${mode ?? 'default'}`);
-        const command = isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
+        const command = provider === 'antigravity'
+          ? [AGY_BIN, ...buildAntigravitySpawnArgs()].join(' ')
+          : isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${cwdName}`, undefined, mode !== 'plain')
           .then(() => sendToClient(ws, { type: 'terminal:new-opened' }))
           .catch((err) => sendToClient(ws, { type: 'terminal:error', message: `Failed to open terminal: ${(err as Error).message}` }));
@@ -1164,7 +1186,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           sendToClient(ws, {
             type: 'terminal:error',
             sessionId,
-            message: `${managedProviderLabel(targetSession!.provider as 'opencode' | 'codex')} clone is not supported yet.`,
+            message: `${managedProviderLabel(targetSession!.provider as ManagedProvider)} clone is not supported yet.`,
           });
           return;
         }

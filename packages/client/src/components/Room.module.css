@@ -616,6 +616,12 @@
   color: rgba(148, 163, 184, 0.85);
 }
 
+.deskLaunchBadge[data-category="antigravity"] {
+  background: rgba(236, 72, 153, 0.1);
+  border-color: rgba(244, 114, 182, 0.3);
+  color: rgba(249, 168, 212, 0.92);
+}
+
 .deskLaunchBadge[data-category="opencode"] {
   background: rgba(16, 185, 129, 0.1);
   border-color: rgba(52, 211, 153, 0.28);

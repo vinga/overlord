@@ -744,7 +744,7 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
                   const launch = getLaunchInfo(session, isPtySession?.(session.overlordId ?? session.sessionId));
                   // Overlord-spawned is the default — no chip for it, only for other launch types.
                   const showLaunchBadge = launch.category !== 'pty';
-                  if (!showLaunchBadge && session.provider !== 'codex' && session.provider !== 'opencode') return null;
+                  if (!showLaunchBadge && session.provider !== 'codex' && session.provider !== 'opencode' && session.provider !== 'antigravity') return null;
                   return (
                     <div className={styles.deskLaunchRow}>
                       {showLaunchBadge && (
@@ -755,6 +755,9 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
                       )}
                       {session.provider === 'opencode' && (
                         <span className={styles.deskLaunchBadge} data-category="opencode">OpenCode</span>
+                      )}
+                      {session.provider === 'antigravity' && (
+                        <span className={styles.deskLaunchBadge} data-category="antigravity">Antigravity</span>
                       )}
                     </div>
                   );

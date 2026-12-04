@@ -1,10 +1,12 @@
 import type { StateManager } from './stateManager.js';
+import { isManagedProvider } from '../types.js';
 import type { PtyManager } from '../pty/ptyManager.js';
 import type { PtyLinkageTracker } from './ptyLinkageTracker.js';
 import { resolveResumableSessionId } from './transcriptReader.js';
 import { restoreCanonicalFromShadow, SHADOW_ROOT_DIR } from './transcriptShadow.js';
 import { buildOpencodeResumeArgs } from './opencodeSession.js';
 import { buildCodexResumeArgs, scheduleCodexTranscriptCapture } from './codexSession.js';
+import { AGY_BIN, buildAntigravityResumeArgs, scheduleAntigravityTranscriptCapture } from './antigravitySession.js';
 import { sessionStore } from './sessionStore.js';
 import type { LiveAtShutdownEntry } from './liveAtShutdownStore.js';
 import * as fs from 'fs';
@@ -200,7 +202,7 @@ export function lastTypedMessageAt(transcriptPath: string): number {
 export function orderByRecency<T extends ResumeItem>(items: T[], deps: Pick<AutoResumeDeps, 'stateManager'>): T[] {
   const times = (item: T): { typed: number; mtime: number } => {
     try {
-      const claude = !(item.provider === 'codex' || item.provider === 'opencode');
+      const claude = !isManagedProvider(item.provider);
       const path = claude
         ? resolveResumableSessionId(item.sessionId, item.cwd)?.transcriptPath
         : (deps.stateManager as { getSession?: (sid: string) => { transcriptPath?: string } | undefined }).getSession?.(item.sessionId)?.transcriptPath;
@@ -292,6 +294,22 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
         return sessionId;
       } catch (err) {
         console.warn(`[auto-resume] failed to resume OpenCode PTY for ${sessionId.slice(0, 8)}:`, err);
+      }
+      return null;
+    }
+    if (provider === 'antigravity') {
+      try {
+        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId), AGY_BIN);
+        const pid = ptyManager.getPid(sessionId) ?? 0;
+        stateManager.reviveManagedProviderSession(sessionId, pid);
+        ovrToPty.set(sessionId, sessionId);
+        ptyToOvr.set(sessionId, sessionId);
+        scheduleAntigravityTranscriptCapture(stateManager, sessionId, { replaceExisting: true });
+        announceManagedPty(deps, sessionId);
+        console.log(`[auto-resume] resumed Antigravity PTY ${sessionId.slice(0, 18)}`);
+        return sessionId;
+      } catch (err) {
+        console.warn(`[auto-resume] failed to resume Antigravity PTY for ${sessionId.slice(0, 18)}:`, err);
       }
       return null;
     }
