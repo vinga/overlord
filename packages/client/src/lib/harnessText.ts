@@ -9,9 +9,9 @@ export function isHarnessText(text: string | undefined): boolean {
   return text.startsWith(SKILL_PREFIX) || text.trimStart().startsWith(SUMMARY_PREFIX);
 }
 
-/** The folded line: "Skill · hy-feature-release", or "Earlier conversation summary". */
+/** The folded line: "Skill · hy-feature-release", or "New session". */
 export function harnessLabel(text: string): string {
-  if (!text.startsWith(SKILL_PREFIX)) return 'Earlier conversation summary';
+  if (!text.startsWith(SKILL_PREFIX)) return 'New session';
   const firstLine = text.split('\n', 1)[0];
   const dir = firstLine.slice(firstLine.indexOf(':') + 1).trim().replace(/\/+$/, '');
   const name = dir.split('/').pop();

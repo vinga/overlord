@@ -11,7 +11,7 @@ describe('harnessLabel', () => {
   it('labels a compaction summary', () => {
     const text = 'This session is being continued from a previous conversation that ran out of context.';
     expect(isHarnessText(text)).toBe(true);
-    expect(harnessLabel(text)).toBe('Earlier conversation summary');
+    expect(harnessLabel(text)).toBe('New session');
   });
 
   it('leaves ordinary messages alone', () => {
