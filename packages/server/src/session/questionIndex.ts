@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { antigravityUserText } from './antigravityTranscript.js';
 
 /** One user question and the start of the agent's answer. `id` is the user
  *  message's transcript timestamp — the same value the feed puts in
@@ -138,6 +139,10 @@ interface RawLine {
     phase?: string;
     content?: string | Array<{ type?: string; text?: string }>;
   };
+  // Antigravity (agy) transcript_full.jsonl steps.
+  source?: string;
+  created_at?: string;
+  content?: string;
 }
 
 function firstText(content: string | Array<{ type?: string; text?: string }> | undefined): string | undefined {
@@ -151,6 +156,17 @@ function firstText(content: string | Array<{ type?: string; text?: string }> | u
 export function parseEntry(line: string): ConversationEntry | null {
   let p: RawLine;
   try { p = JSON.parse(line) as RawLine; } catch { return null; }
+  // Antigravity: your message is a USER_INPUT step (wrapped in <USER_REQUEST>),
+  // the reply a PLANNER_RESPONSE with text.
+  if ((p.type === 'USER_INPUT' || p.type === 'PLANNER_RESPONSE') && p.created_at) {
+    if (p.type === 'USER_INPUT') {
+      if (p.source && !p.source.startsWith('USER')) return null;
+      const text = antigravityUserText(p.content ?? '');
+      return text ? { role: 'user', text, timestamp: p.created_at } : null;
+    }
+    const text = (p.content ?? '').trim();
+    return text ? { role: 'assistant', text, timestamp: p.created_at } : null;
+  }
   if (p.type === 'response_item' && p.payload?.type === 'message' && p.timestamp) {
     const { role, phase, content } = p.payload;
     if ((role !== 'user' && role !== 'assistant') || phase === 'analysis') return null;
@@ -196,7 +212,8 @@ export function readConversation(filePath: string): ConversationEntry[] {
       if (end === -1) break;   // one line longer than CHUNK, or no newline yet
       c.offset += end + 1;
       for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
-        if (!line.includes('"user"') && !line.includes('"assistant"') && !line.includes('queued_command')) continue;
+        if (!line.includes('"user"') && !line.includes('"assistant"') && !line.includes('queued_command')
+          && !line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
         const e = parseEntry(line);
         if (e) c.entries.push(e);
       }

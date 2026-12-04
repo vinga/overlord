@@ -219,3 +219,16 @@ describe('answerText', () => {
     expect(answerText(deps, 'other', 't2')).toBeNull();
   });
 });
+
+describe('parseEntry (Antigravity)', () => {
+  it('reads your message and the text reply from agy steps', () => {
+    const user = JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-04T12:00:00Z', content: '<USER_REQUEST>\nCzy to działa?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>' });
+    const reply = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:00:05Z', content: 'Tak.' });
+    const toolOnly = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:00:06Z', tool_calls: [{ name: 'list_dir', args: {} }] });
+    expect(parseEntry(user)).toEqual({ role: 'user', text: 'Czy to działa?', timestamp: '2026-12-04T12:00:00Z' });
+    expect(parseEntry(reply)).toEqual({ role: 'assistant', text: 'Tak.', timestamp: '2026-12-04T12:00:05Z' });
+    expect(parseEntry(toolOnly)).toBeNull();
+    const qs = extractQuestions([parseEntry(user)!, parseEntry(reply)!]);
+    expect(qs.map(q => [q.question, q.answer])).toEqual([['Czy to działa?', 'Tak.']]);
+  });
+});
