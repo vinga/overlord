@@ -1323,9 +1323,35 @@
 }
 
 .transcriptBubbleSkillDef {
-  max-height: 96px;
+  max-height: 360px;
   overflow-y: auto;
+  margin-top: 6px;
   opacity: 0.8;
+}
+/* Skill instructions / compaction summary: one line, click to unfold. */
+.harnessBubble {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.harnessToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.85;
+  cursor: pointer;
+}
+.harnessToggle:hover {
+  opacity: 1;
+}
+.harnessChevron {
+  width: 10px;
 }
 .transcriptBubbleSkillDef .markdownContent {
   font-size: 12px;

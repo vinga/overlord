@@ -8,7 +8,8 @@ import { speechWasMuted } from '../../lib/sessionSpeechMute';
 import { ToolEntry } from './ToolEntry';
 import { buildSegments } from './feedModel';
 import { renderMarkdown } from './markdown';
-import { ScrollOnClick, UserMessageContent } from './messageParts';
+import { FoldedHarnessText, UserMessageContent } from './messageParts';
+import { isHarnessText } from '../../lib/harnessText';
 import { QuestionEntry, parseTaskNotification, questionInputToSet } from './questions';
 import { trimPath } from './statusParts';
 
@@ -340,10 +341,8 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           const isRaw = rawSegments.has(segIdx);
           const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
           const isAfterTools = seg.item.role === 'user' && prevSeg?.type === 'toolGroup';
-          // Skill preambles and compaction summaries: long harness text, shown as a small scroll box.
-          const isSkillDef = seg.item.role === 'user' && (
-            seg.item.content?.startsWith('Base directory for this skill')
-            || seg.item.content?.trimStart().startsWith('This session is being continued from a previous conversation'));
+          // Skill preambles and compaction summaries: long harness text, folded to one line.
+          const isSkillDef = seg.item.role === 'user' && isHarnessText(seg.item.content);
           return (
             <div
               key={segKey}
@@ -353,7 +352,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
             >
               {seg.item.pending && <span className={styles.pendingBadge}>queued</span>}
               {isSkillDef ? (
-                <ScrollOnClick className={`${styles.transcriptBubble} ${styles.transcriptBubbleSkillDef}`}>
+                <FoldedHarnessText content={seg.item.content ?? ''}>
                   <UserMessageContent
                     content={seg.item.content}
                     styles={styles}
@@ -368,7 +367,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                       {formatFeedTimestamp(seg.item.timestamp)}
                     </span>
                   )}
-                </ScrollOnClick>
+                </FoldedHarnessText>
               ) : (
               <div className={`${styles.transcriptBubble} ${isAfterTools ? styles.transcriptBubbleCompact : ''} ${seg.item.teammateId ? styles.transcriptBubbleTeammate : ''}`}>
                 {seg.item.role === 'assistant' || seg.item.role === 'user' ? (

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import styles from '../DetailPanel.module.css';
 import { renderMarkdown } from './markdown';
+import { harnessLabel } from '../../lib/harnessText';
 
 /** Renders user message content, replacing @<path> image references with clickable thumbnails */
 export function UserMessageContent({ content, styles, expandedImages, onToggleImage }: {
@@ -98,6 +99,21 @@ export function ScrollOnClick({ className, children }: { className: string; chil
       style={active ? { outline: '1px solid rgba(212,175,55,0.35)', outlineOffset: '-1px' } : { cursor: 'text' }}
     >
       {children}
+    </div>
+  );
+}
+
+/** A skill's instructions or a compaction summary: one line naming it, click
+ *  to unfold the full text in a small scroll box. */
+export function FoldedHarnessText({ content, children }: { content: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`${styles.transcriptBubble} ${styles.harnessBubble}`}>
+      <button type="button" className={styles.harnessToggle} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className={styles.harnessChevron} aria-hidden>{open ? '▾' : '▸'}</span>
+        {harnessLabel(content)}
+      </button>
+      {open && <ScrollOnClick className={styles.transcriptBubbleSkillDef}>{children}</ScrollOnClick>}
     </div>
   );
 }

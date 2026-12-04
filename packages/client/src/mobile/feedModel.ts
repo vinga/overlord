@@ -7,12 +7,9 @@ export interface FeedStep {
   isError: boolean;
 }
 
-/** Long text the harness sends in your name: a skill's instructions, or the
- *  summary that opens a continued session. */
-export function isHarnessText(text: string): boolean {
-  return text.startsWith('Base directory for this skill')
-    || text.trimStart().startsWith('This session is being continued from a previous conversation');
-}
+import { isHarnessText } from '../lib/harnessText';
+
+export { isHarnessText };
 
 export type FeedBlock =
   /** `harness`: a skill's instructions or a compaction summary, sent as your

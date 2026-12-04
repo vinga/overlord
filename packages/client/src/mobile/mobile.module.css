@@ -537,14 +537,17 @@
   color: var(--m-accent);
 }
 
-/* Skill instructions / compaction summary in your bubble: folded to 3 lines. */
-.harnessText {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
-  overflow: hidden; width: 100%; padding: 0; margin: 0; border: 0; background: none;
-  text-align: left; font: inherit; font-size: 14px; line-height: 1.4;
-  white-space: pre-wrap; overflow-wrap: anywhere; color: rgba(244, 232, 196, 0.7); cursor: pointer;
+/* Skill instructions / compaction summary in your bubble: one line, tap to unfold. */
+.harnessToggle {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+  padding: 0; margin: 0; border: 0; background: none; text-align: left;
+  font: inherit; font-size: 15px; font-weight: 600; color: rgba(244, 232, 196, 0.85); cursor: pointer;
 }
-.harnessOpen { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.harnessChevron { width: 14px; flex: none; }
+.harnessText {
+  margin-top: 6px; font-size: 14px; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: rgba(244, 232, 196, 0.7);
+}
 
 .userText {
   white-space: pre-wrap;

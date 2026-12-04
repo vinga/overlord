@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { renderMarkdown } from '../lib/renderMarkdown';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
+import { harnessLabel } from '../lib/harnessText';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
 import type { MobileSessionRow } from './groupSessions';
@@ -87,14 +88,17 @@ const Steps = React.memo(function Steps({ block, live = false }: {
   );
 });
 
-/** A skill's instructions or a compaction summary: 3 lines, tap to unfold. */
+/** A skill's instructions or a compaction summary: one line naming it, tap to unfold. */
 function HarnessText({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <button type="button" className={`${styles.harnessText} ${open ? styles.harnessOpen : ''}`}
-      aria-expanded={open} onClick={() => setOpen(o => !o)}>
-      {text}
-    </button>
+    <>
+      <button type="button" className={styles.harnessToggle} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className={styles.harnessChevron} aria-hidden>{open ? '▾' : '▸'}</span>
+        {harnessLabel(text)}
+      </button>
+      {open && <div className={styles.harnessText}>{text}</div>}
+    </>
   );
 }
 
