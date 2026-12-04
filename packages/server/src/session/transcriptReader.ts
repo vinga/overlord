@@ -11,7 +11,7 @@ import { parseGitPushOutput } from '../git/pushRef.js';
 import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
 import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
 import { isAntigravityTranscriptPath } from './antigravitySession.js';
-import { antigravityFeed, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
+import { antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
 
 const JIRA_MAX_KEYS = 5;
 
@@ -2308,6 +2308,7 @@ function readAntigravityTranscriptState(filePath: string): ReturnType<typeof rea
     const steps = parseAntigravityLines(lines);
     const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100);
     const open = antigravityTurnOpen(steps);
+    const pendingQuestion = antigravityPendingQuestion(steps);
     const stateHint: TranscriptCache['stateHint'] = open ? 'turn_open' : steps.length > 0 ? 'turn_ended' : 'none';
     const ageSec = (now - stat.mtimeMs) / 1000;
     const userTexts = activityFeed.filter(i => i.kind === 'message' && i.role === 'user').map(i => i.content);
@@ -2323,6 +2324,7 @@ function readAntigravityTranscriptState(filePath: string): ReturnType<typeof rea
       inputTokens,
       jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
       prRefs: prRefs.length > 0 ? prRefs : undefined,
+      pendingQuestion,
     };
     transcriptCache.set(filePath, { mtimeMs: stat.mtimeMs, fileSize: stat.size, fileModifiedMs: stat.mtimeMs, lastCheckedAt: now, stateHint, result, dirty: false });
     evictTranscriptCache(now);

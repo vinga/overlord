@@ -12,6 +12,7 @@ const BUILTIN_OPTIONS: PendingQuestionOption[] = [
 
 const DOWN = '\x1b[B';
 const UP = '\x1b[A';
+const RIGHT = '\x1b[C';
 const BACKSPACE = '\x7f';
 const KEY_GAP_MS = 80;
 
@@ -52,6 +53,9 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
   // shows — no built-ins to synthesize. Adding them would send arrows past the last
   // row, which wraps the selection back to the top and picks the wrong option.
   const isSystem = questionSet.kind === 'system';
+  // Antigravity: Enter picks (and advances), Space ticks, Enter submits a
+  // multi-select from any row, → moves on, "Write-in..." opens a field on Enter.
+  const isAgy = questionSet.kind === 'agy';
   const options = React.useMemo(() => {
     if (!question) return [];
     return isSystem || question.options.some(o => o.builtin) ? question.options : [...question.options, ...BUILTIN_OPTIONS];
@@ -70,7 +74,7 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
   const isLast = stepIndex >= stepCount - 1;
   // The TUI asks "Review your answers" after the last tab — except for a lone
   // single-select, which commits on its Enter.
-  const needsReview = !isSystem && (stepCount > 1 || questions.some(q => q.multiSelect));
+  const needsReview = !isSystem && !isAgy && (stepCount > 1 || questions.some(q => q.multiSelect));
 
   // Fresh question (next tab, next stage, or a new set): reseed from what the screen
   // shows. Keyed on the text, not the object — every snapshot tick rebuilds it.
@@ -105,6 +109,10 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
     if (!r.ok) throw new Error(`inject failed: ${r.status}`);
   };
 
+  // Enter. Raw for agy: a scheduled (non-raw) inject can land after the raw
+  // keys that follow it, so the Write-in text would arrive before its field opens.
+  const enter = () => doInject('\r', isAgy);
+
   // Arrow keys one at a time (raw, so no Enter is appended), paced so Ink
   // processes each before the next.
   const moveTo = async (row: number) => {
@@ -121,6 +129,15 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
   // multi-select).
   const typeInto = async (row: number, value: string) => {
     await moveTo(row);
+    if (isAgy) {
+      // Enter opens agy's "Your answer" field; the caller's Enter submits it.
+      await enter();
+      // agy opens the field on the next frame; text sent sooner is dropped.
+      await sleep(900);
+      if (value) await doInject(value, true);
+      await sleep(150);
+      return;
+    }
     const prev = options[textIdx]?.value ?? '';
     for (let i = 0; i < prev.length; i++) await doInject(BACKSPACE, true);
     if (value) await doInject(value, true);
@@ -168,7 +185,7 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
 
   const answerSingle = (i: number) => run(options[i]?.label ?? 'Continue', async () => {
     await moveTo(rowOf(i));
-    await doInject('\r');
+    await enter();
   }, 'advance');
 
   const answerText = () => {
@@ -176,7 +193,7 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
     if (!value) return;
     void run(value, async () => {
       await typeInto(rowOf(textIdx), value);
-      await doInject('\r');
+      await enter();
     }, 'advance');
   };
 
@@ -194,6 +211,18 @@ export function QuestionPrompt({ sessionId, questionSet, initialStage, onStageCh
       await moveTo(rowOf(i));
       await doInject(' ', true);
       await sleep(KEY_GAP_MS);
+    }
+    if (isAgy) {
+      if (textIdx >= 0 && text.trim()) {
+        await typeInto(rowOf(textIdx), text.trim());
+        await enter();
+        await sleep(250);
+      }
+      // Off the Write-in row (Enter there opens its field), then Enter submits
+      // everything on the last question; → moves on from an earlier one.
+      await moveTo(0);
+      await doInject(isLast ? '\r' : RIGHT, true);
+      return;
     }
     if (textIdx >= 0 && text.trim() !== (options[textIdx].value ?? '')) {
       await typeInto(rowOf(textIdx), text.trim());

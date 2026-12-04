@@ -124,7 +124,10 @@ export interface PendingQuestionSet {
    *  when reattaching to a long session). Same arrow-key mechanics, but a system
    *  modal has no built-in "Type something" rows and no review/submit step, so the
    *  client must neither synthesize the former nor auto-send the latter. */
-  kind?: 'ask' | 'system';
+  /** 'agy' = Antigravity's ask_question menu: arrows + Enter pick (Enter on the
+   *  last question submits), Space ticks a multi-select and Enter submits all from
+   *  any row, "Write-in..." opens a text field on Enter. No review step. */
+  kind?: 'ask' | 'system' | 'agy';
   /** The assistant text rendered directly above the menu in the TUI. Claude flushes
    *  nothing of an AskUserQuestion turn to the transcript until the question is
    *  answered — text block included — so while the menu is up this is the only

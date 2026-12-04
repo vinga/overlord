@@ -49,7 +49,7 @@ import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus, wsLogSubs, wsLite, is
 import { toLiteSnapshot } from './session/liteSnapshot.js';
 import { prepareLiteUpdate } from './session/liteUpdates.js';
 import { startTranscriptWatcher } from './session/transcriptWatcher.js';
-import { syncCodexAgentsMd } from './session/agentInstructions.js';
+import { syncAntigravityRules, syncCodexAgentsMd } from './session/agentInstructions.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
 import { readGridText, feedGrid } from './pty/screenGrid.js';
 import { feedCompactDetector, clearCompactDetector } from './pty/compactDetect.js';
@@ -1168,6 +1168,7 @@ httpServer.listen(PORT, BIND_HOST, () => {
   console.log(`Overlord server listening on http://${BIND_HOST}:${PORT} (${scope})`);
   // Codex reads ~/.codex/AGENTS.md in every session; keep Overlord's rules block current.
   try { syncCodexAgentsMd(); } catch (err) { console.warn('[agent-instructions] codex sync failed:', (err as Error).message); }
+  try { syncAntigravityRules(); } catch (err) { console.warn('[agent-instructions] antigravity sync failed:', (err as Error).message); }
 });
 
 httpServer.on('error', (err: NodeJS.ErrnoException) => {

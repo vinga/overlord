@@ -347,7 +347,7 @@ function detectPermissionMode(text: string): string | undefined {
 
 export interface PermissionCheckable {
   getAllSessionIds(): string[];
-  getSession(id: string): { pid: number; state: string; permissionMode?: string; permissionModeLockedUntil?: number } | undefined;
+  getSession(id: string): { pid: number; state: string; provider?: string; permissionMode?: string; permissionModeLockedUntil?: number } | undefined;
   setNeedsPermission(sessionId: string, value: boolean, promptText?: string, isLimitPrompt?: boolean): void;
   setPermissionMode(sessionId: string, mode: string | undefined): void;
   setScreenQuestion(sessionId: string, question: PendingQuestionSet | null, screenReadable?: boolean): void;
@@ -402,6 +402,10 @@ export function startPermissionChecker(
       if (!session) continue;
       // Only check sessions that might be stuck
       if (session.state === 'closed') continue;
+      // The screen parsers read Claude Code's TUI. Antigravity runs without
+      // approval prompts, and its questions come from its transcript — parsing
+      // its menu as Claude's would answer with the wrong keys.
+      if (session.provider === 'antigravity') continue;
       // In bypassPermissions mode, Claude never actually prompts — any screen text
       // matching the prompt pattern is stale buffer content. Skip the setNeedsPermission
       // path to avoid oscillation with stateManager clearing it on every transcript tick.

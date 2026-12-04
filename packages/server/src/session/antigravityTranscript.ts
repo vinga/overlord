@@ -1,4 +1,4 @@
-import type { ActivityItem, WorkerState } from '../types.js';
+import type { ActivityItem, PendingQuestionSet, WorkerState } from '../types.js';
 
 /**
  * Antigravity CLI (`agy`) transcript → Overlord feed and state.
@@ -23,7 +23,14 @@ interface AgyStep {
   model?: string;
   input_tokens?: number;
   cache_read_tokens?: number;
+  thinking?: string;
   tool_calls?: Array<{ name?: string; args?: Record<string, unknown> }>;
+}
+
+interface AgyQuestion { question?: string; options?: unknown[]; is_multi_select?: boolean }
+
+function agyQuestions(args: Record<string, unknown>): AgyQuestion[] {
+  return Array.isArray(args.questions) ? (args.questions as AgyQuestion[]).filter(q => q && typeof q.question === 'string') : [];
 }
 
 const MAX_CONTENT = 10_000;
@@ -89,6 +96,10 @@ function toolItem(name: string, args: Record<string, unknown>, timestamp?: strin
       return { ...base, toolName: 'Grep', content: str(args.Query) ?? str(args.Pattern) ?? name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
     case 'find_by_name':
       return { ...base, toolName: 'Glob', content: str(args.Pattern) ?? name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    case 'ask_question': {
+      const qs = agyQuestions(args);
+      return { ...base, toolName: 'Question', content: qs.map(q => q.question).join(' · ') || name, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
+    }
     default: {
       const content = summary ?? path ?? (str(args.Url) ?? str(args.Query) ?? name);
       return { ...base, toolName: name, content, inputJson: JSON.stringify(args).slice(0, MAX_CONTENT) };
@@ -123,6 +134,8 @@ export function antigravityFeed(steps: readonly AgyStep[], maxMessages: number):
     } else if (step.type === 'PLANNER_RESPONSE') {
       if (step.model) model = step.model;
       if (typeof step.input_tokens === 'number') inputTokens = step.input_tokens + (step.cache_read_tokens ?? 0);
+      const thought = (step.thinking ?? '').trim();
+      if (thought) feed.push({ kind: 'thinking', ...capText(thought), timestamp: ts });
       const text = (step.content ?? '').trim();
       if (text) {
         feed.push({ kind: 'message', role: 'assistant', ...capText(text), timestamp: ts });
@@ -153,6 +166,23 @@ export function antigravityFeed(steps: readonly AgyStep[], maxMessages: number):
   return { activityFeed: start > 0 ? feed.slice(start) : feed, lastMessage, model, inputTokens };
 }
 
+/** An ask_question call still waiting for your answer (no output after it). */
+export function antigravityPendingQuestion(steps: readonly AgyStep[]): PendingQuestionSet | undefined {
+  const last = steps[steps.length - 1];
+  if (last?.type !== 'PLANNER_RESPONSE') return undefined;
+  const call = last.tool_calls?.find(c => c?.name === 'ask_question');
+  if (!call) return undefined;
+  const questions = agyQuestions(call.args ?? {}).map(q => ({
+    question: q.question as string,
+    multiSelect: q.is_multi_select === true,
+    options: [
+      ...(q.options ?? []).filter((o): o is string => typeof o === 'string').map(label => ({ label })),
+      { label: 'Write-in...', builtin: true, freeText: true },
+    ],
+  }));
+  return questions.length > 0 ? { kind: 'agy', questions } : undefined;
+}
+
 /** Is the agent still on its turn? agy writes a step only when it is DONE, so
  *  a turn with nothing new for minutes (a long think, a slow command) is still
  *  open. Only a text reply without tool calls ends it. */
@@ -160,7 +190,8 @@ export function antigravityTurnOpen(steps: readonly AgyStep[]): boolean {
   const last = steps[steps.length - 1];
   if (!last) return false;
   if (last.status && last.status !== 'DONE') return true;
-  if (last.type === 'PLANNER_RESPONSE') return (last.tool_calls?.length ?? 0) > 0;
+  // A question waits for you: the turn is paused, not running.
+  if (last.type === 'PLANNER_RESPONSE') return (last.tool_calls?.length ?? 0) > 0 && !antigravityPendingQuestion(steps);
   return last.type === 'USER_INPUT' || last.type === 'GENERIC';
 }
 

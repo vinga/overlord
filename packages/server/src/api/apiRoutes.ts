@@ -54,7 +54,7 @@ import { killProcessTree } from '../pty/processTree.js';
 import { resolveAllowedPath } from './pathGuard.js';
 import { resolvePathCandidates } from './pathCandidates.js';
 import { getProgressCards, getProgressHistory, ingestPushed } from '../session/progressStore.js';
-import { instructionsFor, writeInstructions, syncCodexAgentsMd } from '../session/agentInstructions.js';
+import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityRules } from '../session/agentInstructions.js';
 import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
 
 const BTW_MAX_CHARS = 4000;
@@ -566,7 +566,7 @@ export function registerApiRoutes(
     const text = typeof req.body === 'string' ? req.body.trim() : '';
     if (!text) { res.status(400).json({ error: 'text body required' }); return; }
     writeInstructions(text);
-    res.json({ ok: true, codex: syncCodexAgentsMd() });
+    res.json({ ok: true, codex: syncCodexAgentsMd(), antigravity: syncAntigravityRules() });
   });
 
   // Debug endpoint: clone a session

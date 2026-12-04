@@ -10,9 +10,11 @@ import * as path from 'path';
  *    (installed by bin/install-agent-defaults).
  *  - Codex: has no SessionStart hook, but reads ~/.codex/AGENTS.md in every
  *    session — Overlord keeps a marked block there in sync.
+ *  - Antigravity (agy): reads the global rules file ~/.gemini/config/GEMINI.md;
+ *    same marked block.
  */
 
-export type InstructionProvider = 'claude' | 'codex';
+export type InstructionProvider = 'claude' | 'codex' | 'antigravity';
 
 const BEGIN = '<!-- overlord:begin (managed by Overlord — edit via PUT /api/agent-instructions) -->';
 const END = '<!-- overlord:end -->';
@@ -21,7 +23,7 @@ export const DEFAULT_INSTRUCTIONS = `## Long waits: never block, never poll in a
 
 For anything that takes minutes (deploy, CI, rollout, waiting for a slot):
 - Claude Code: run the poll with Bash \`run_in_background: true\`, using \`ovr-watch\` (on PATH) or a script. You are notified once when it exits.
-- Codex: run \`ovr-watch --detach --label "<what>" --every 60 --until '<regex>' -- <check command>\`. It returns at once; you get one \`[ovr-watch] …\` message when it ends. Do not poll it.
+- Codex and Antigravity: run \`ovr-watch --detach --label "<what>" --every 60 --until '<regex>' -- <check command>\`. It returns at once; you get one \`[ovr-watch] …\` message when it ends. Do not poll it.
 - Scripts may print \`::progress id=<row> label="<text>" step=N/M state=<word>:: <message>\` lines. Overlord shows them live, pinned above the composer, at no token cost. \`ovr-watch --help\` has the details.
 - No foreground \`sleep\`, and no wakeups or follow-up polls just to report progress.
 
@@ -86,6 +88,22 @@ export function withManagedBlock(existing: string, body: string): string {
   }
   if (existing.trim() === '') return `${block}\n`;
   return `${existing.replace(/\s*$/, '')}\n\n${block}\n`;
+}
+
+export function antigravityRulesPath(): string {
+  return path.join(home(), '.gemini', 'config', 'GEMINI.md');
+}
+
+/** Keep ~/.gemini/config/GEMINI.md's managed block in sync. Skipped when agy is not installed. */
+export function syncAntigravityRules(): 'written' | 'unchanged' | 'no-antigravity' {
+  if (!fs.existsSync(path.join(home(), '.gemini', 'config'))) return 'no-antigravity';
+  const file = antigravityRulesPath();
+  let existing = '';
+  try { existing = fs.readFileSync(file, 'utf-8'); } catch { /* new file */ }
+  const next = withManagedBlock(existing, instructionsFor('antigravity'));
+  if (next === existing) return 'unchanged';
+  atomicWrite(file, next);
+  return 'written';
 }
 
 /** Keep ~/.codex/AGENTS.md's managed block in sync. Skipped when Codex is not installed. */

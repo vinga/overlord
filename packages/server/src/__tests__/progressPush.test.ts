@@ -10,7 +10,7 @@ import {
   _resetProgressStoreForTest,
 } from '../session/progressStore.js';
 import { flushProgressNotifications, completionText, notifyEnabledFor, _resetProgressNotifyForTest } from '../session/progressNotify.js';
-import { withManagedBlock, syncCodexAgentsMd, writeInstructions, codexAgentsPath, DEFAULT_INSTRUCTIONS } from '../session/agentInstructions.js';
+import { withManagedBlock, syncCodexAgentsMd, syncAntigravityRules, antigravityRulesPath, writeInstructions, codexAgentsPath, DEFAULT_INSTRUCTIONS } from '../session/agentInstructions.js';
 import type { Session } from '../types.js';
 
 let home: string;
@@ -76,6 +76,7 @@ describe('completion ping', () => {
     expect(notifyEnabledFor(session({ provider: 'claude' }), undefined)).toBe(false);
     expect(notifyEnabledFor(session({ provider: 'claude' }), '1')).toBe(true);
     expect(notifyEnabledFor(session(), '0')).toBe(false);
+    expect(notifyEnabledFor(session({ provider: 'antigravity' }), undefined)).toBe(true);
   });
 
   it('waits for an idle session, then injects once', () => {
@@ -128,5 +129,13 @@ describe('agent instructions', () => {
     const text = fs.readFileSync(codexAgentsPath(), 'utf-8');
     expect(text.startsWith('user text')).toBe(true);
     expect(text).toContain('custom rule');
+  });
+
+  it('syncs ~/.gemini/config/GEMINI.md only when agy is installed', () => {
+    expect(syncAntigravityRules()).toBe('no-antigravity');
+    fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
+    expect(syncAntigravityRules()).toBe('written');
+    expect(fs.readFileSync(antigravityRulesPath(), 'utf-8')).toContain(DEFAULT_INSTRUCTIONS.split('\n')[0]);
+    expect(syncAntigravityRules()).toBe('unchanged');
   });
 });

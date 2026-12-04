@@ -52,9 +52,10 @@ export function questionInputToSet(inputJson?: string): PendingQuestionSet | nul
         })).filter(o => o.label),
       }));
     // `kind` and `step` ride through the same JSON so a CLI modal keeps its answering
-    // rules after the round-trip; anything but 'system' is the ordinary tool menu.
+    // rules after the round-trip; anything but 'system' / 'agy' is the ordinary tool menu.
+    const kind = parsed.kind === 'system' || parsed.kind === 'agy' ? parsed.kind : undefined;
     return questions.length > 0
-      ? { questions, ...(parsed.kind === 'system' ? { kind: 'system' as const } : {}), ...(parsed.step ? { step: parsed.step } : {}) }
+      ? { questions, ...(kind ? { kind } : {}), ...(parsed.step ? { step: parsed.step } : {}) }
       : null;
   } catch {
     return null;

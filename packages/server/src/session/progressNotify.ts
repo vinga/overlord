@@ -8,7 +8,7 @@ import { takeEndedPushCards, type EndedPushCard } from './progressStore.js';
  * types one line into the session instead — once, when it is idle.
  *
  * OVERLORD_PROGRESS_NOTIFY: '1'/'true' all providers, '0'/'false' none,
- * unset → Codex only (Claude already gets its own notification).
+ * unset → Codex and Antigravity (Claude already gets its own notification).
  */
 
 const MAX_PENDING_MS = 60 * 60 * 1000;
@@ -17,7 +17,7 @@ const pending: Array<EndedPushCard & { queuedAt: number }> = [];
 export function notifyEnabledFor(session: Session, env = process.env.OVERLORD_PROGRESS_NOTIFY): boolean {
   if (env === '1' || env === 'true') return true;
   if (env === '0' || env === 'false') return false;
-  return session.provider === 'codex';
+  return session.provider === 'codex' || session.provider === 'antigravity';
 }
 
 export function completionText(card: BackgroundProgress): string {

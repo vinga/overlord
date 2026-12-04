@@ -3236,7 +3236,9 @@ export class StateManager {
     // Not gated on out.pendingQuestion: the interactive prompt is also rendered from a
     // trailing unanswered AskUserQuestion in the activity feed, which outlives
     // pendingQuestion. The flag means "screen shows no menu", full stop.
-    if (!session.screenQuestion && session.screenQuestionAbsent === true) {
+    // Not for Antigravity: the screen reader knows only Claude's menu, and agy's
+    // question comes from its transcript, which clears it once answered.
+    if (!session.screenQuestion && session.screenQuestionAbsent === true && session.provider !== 'antigravity') {
       out.questionStale = true;
     }
     // Newest user-message timestamp from the UNTRIMMED feed. The client confirms

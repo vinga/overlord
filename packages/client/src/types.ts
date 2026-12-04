@@ -78,7 +78,8 @@ interface PendingQuestionSet {
   /** Absent/'ask' = the AskUserQuestion tool menu. 'system' = a CLI-owned modal (the
    *  resume-from-summary / compaction choice). A system modal has no built-in
    *  "Type something" rows and no review/submit step — don't add either. */
-  kind?: 'ask' | 'system';
+  /** 'agy' = Antigravity's ask_question menu (see server types). */
+  kind?: 'ask' | 'system' | 'agy';
   /** Assistant text rendered above the menu in the TUI. Only present on screen-derived
    *  sets — the transcript holds nothing of an unanswered AskUserQuestion turn, so this
    *  is the only copy of that message while the menu is up. */

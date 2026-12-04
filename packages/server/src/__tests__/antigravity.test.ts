@@ -7,7 +7,7 @@ import {
   isAntigravityTranscriptPath,
   parsePresenceLockIds,
 } from '../session/antigravitySession.js';
-import { antigravityFeed, antigravityState, antigravityUserText, parseAntigravityLines } from '../session/antigravityTranscript.js';
+import { antigravityFeed, antigravityPendingQuestion, antigravityState, antigravityUserText, parseAntigravityLines } from '../session/antigravityTranscript.js';
 
 const ID = '1e7ccf24-e2ba-46aa-a728-3f23858573b0';
 
@@ -77,5 +77,39 @@ describe('antigravity transcript', () => {
     expect(antigravityState(steps.slice(0, 2), 30, 600)).toBe('working');   // tool call, no output yet
     expect(antigravityState(steps.slice(0, 3), 30, 600)).toBe('working');   // tool output, agent continues
     expect(antigravityState(steps.slice(0, 1), 900, 600)).toBe('waiting');  // dead turn
+  });
+});
+
+describe('antigravity questions', () => {
+  const ask = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T14:00:15Z', thinking: 'Asking.', tool_calls: [{ name: 'ask_question', args: { questions: [
+    { question: 'Which color?', options: ['red', 'green'], is_multi_select: false },
+    { question: 'Which animals?', options: ['cat', 'dog'], is_multi_select: true },
+  ] } }] });
+  const answer = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-04T14:00:23Z', content: 'Created At: 2026-12-04T16:00:23+02:00\nCompleted At: 2026-12-04T16:01:11+02:00\nDuration: 47s\nA1: green\nA2: dog' });
+  const user = LINES[0];
+
+  it('surfaces an unanswered ask_question as a pending agy question, waiting', () => {
+    const steps = parseAntigravityLines([user, ask]);
+    const set = antigravityPendingQuestion(steps);
+    expect(set?.kind).toBe('agy');
+    expect(set?.questions.map(q => [q.question, q.multiSelect, q.options.map(o => o.label)])).toEqual([
+      ['Which color?', false, ['red', 'green', 'Write-in...']],
+      ['Which animals?', true, ['cat', 'dog', 'Write-in...']],
+    ]);
+    expect(set?.questions[0].options[2]).toMatchObject({ builtin: true, freeText: true });
+    expect(antigravityState(steps, 5, 600)).toBe('waiting');
+  });
+
+  it('clears once answered, and shows the question, thinking and answer in the feed', () => {
+    const steps = parseAntigravityLines([user, ask, answer]);
+    expect(antigravityPendingQuestion(steps)).toBeUndefined();
+    expect(antigravityState(steps, 5, 600)).toBe('working');
+    const feed = antigravityFeed(steps, 100).activityFeed;
+    expect(feed.map(i => [i.kind, i.toolName ?? i.role, i.content])).toEqual([
+      ['message', 'user', 'Create b.txt, then run false'],
+      ['thinking', undefined, 'Asking.'],
+      ['tool', 'Question', 'Which color? · Which animals?'],
+    ]);
+    expect(feed[2].resultJson).toContain('A1: green');
   });
 });
