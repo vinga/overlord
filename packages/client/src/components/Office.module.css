@@ -288,6 +288,7 @@
   font-size: 12px;
   color: rgba(253, 230, 138, 0.85);
   min-width: 0;
+  flex-wrap: wrap;
 }
 /* In the narrow chip column the count and Clear wrap under the query. */
 .sideTabs .filterBar {
@@ -336,6 +337,29 @@
   background: rgba(250, 204, 21, 0.15);
   border-color: rgba(250, 204, 21, 0.6);
 }
+/* Where the query must match: one chip per place it was found; several picked is any of them. */
+.filterSources {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.filterSourcesLabel { color: rgba(253, 230, 138, 0.6); margin-right: 2px; }
+.filterSource {
+  padding: 1px 6px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.7);
+  font: 500 11px/16px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.filterSource b { font-weight: 600; color: rgba(255, 255, 255, 0.5); }
+.filterSource:hover { border-color: rgba(250, 204, 21, 0.5); }
+.filterSourceOn { background: rgba(250, 204, 21, 0.18); border-color: rgba(250, 204, 21, 0.7); color: #fef3c7; }
+.filterSourceOn b { color: #fde68a; }
 
 .searchInputBtw,
 .searchInputBtw:focus {

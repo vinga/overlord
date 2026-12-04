@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Room, Session } from '../../types';
-import { mergeSources, metadataSources } from '../searchSources';
+import { mergeSources, metadataSources, passesSourceFilter } from '../searchSources';
 
 const session = (over: Partial<Session> = {}) => ({ sessionId: 's1', ...over }) as Session;
 const room = (over: Partial<Room> = {}) => ({ id: 'r', name: 'r', cwd: '/r', sessions: [], ...over }) as unknown as Room;
@@ -25,6 +25,23 @@ describe('metadataSources', () => {
     expect(metadataSources(session(), r, 'wiki', {})).toEqual(['pin']);
     expect(metadataSources(s, null, 'second line', { noteText: () => 'first\nsecond line' })).toEqual(['notes']);
     expect(metadataSources(s, null, 'callers', {})).toEqual(['subagent']);
+  });
+});
+
+describe('title source', () => {
+  it('matches the shown name', () => {
+    const s = session({ jiraKeys: ['BACKEND-1'] });
+    expect(metadataSources(s, null, 'flags', { title: () => 'Flags page chips' })).toEqual(['title']);
+    expect(metadataSources(s, null, 'backend-1', { title: () => 'BACKEND-1 fix' })).toEqual(['title', 'ticket']);
+  });
+});
+
+describe('passesSourceFilter', () => {
+  it('nothing picked keeps every session; else any picked source', () => {
+    expect(passesSourceFilter(['agent'], [])).toBe(true);
+    expect(passesSourceFilter(['agent', 'you'], ['you', 'title'])).toBe(true);
+    expect(passesSourceFilter(['agent'], ['you', 'title'])).toBe(false);
+    expect(passesSourceFilter([], ['title'])).toBe(false);
   });
 });
 

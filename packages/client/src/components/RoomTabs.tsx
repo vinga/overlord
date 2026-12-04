@@ -214,8 +214,9 @@ export const RoomTabs = React.memo(function RoomTabs({
   // The virtual "Starred" room: starred sessions of every room, the listed
   // rooms first. Same string-key memo as the tabs, so a snapshot tick that
   // changes nothing here re-renders nothing.
+  // While a search is on (includeClosed), only the matching sessions: `rooms` is already filtered.
   const starredKey = showSessions
-    ? JSON.stringify(roomsForStarred(rooms, allRooms).flatMap(r =>
+    ? JSON.stringify(roomsForStarred(rooms, includeClosed ? undefined : allRooms).flatMap(r =>
       sessionDots(sortRoomSessions(r.sessions, getOrder(r.id)), customNames, includeClosed)
         .filter(d => d.starred)
         .map(d => ({ ...d, roomId: r.id, roomName: r.name }))))

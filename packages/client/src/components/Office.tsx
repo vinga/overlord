@@ -20,7 +20,7 @@ import { BtwToastStack, type BtwEntry } from './BtwToast';
 import { parseBtwCommand, isBtwDraft } from '../lib/btwCommand';
 import { useNotesSummaries, getNoteText } from '../hooks/useNotesSummaries';
 import { useConversationMatches } from '../hooks/useConversationMatches';
-import { metadataSources, mergeSources, type SearchSource } from '../lib/searchSources';
+import { SOURCE_LABEL, SOURCE_ORDER, metadataSources, mergeSources, passesSourceFilter, type SearchSource } from '../lib/searchSources';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { useSharedValue } from '../hooks/useSharedValue';
 import { AgentVoiceToggle } from './AgentVoiceToggle';
@@ -283,6 +283,9 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   const [searchQuery, setSearchQuery] = useState('');
   // A `/btw …` draft must not filter the grid — the box doubles as a command line.
   const filterQuery = isBtwDraft(searchQuery) ? '' : searchQuery;
+  // Where the query must match (title, ticket, your text, ...); none picked is anywhere.
+  const [pickedSources, setPickedSources] = useState<SearchSource[]>([]);
+  useEffect(() => { if (!filterQuery.trim()) setPickedSources([]); }, [filterQuery]);
   const [btwEntries, setBtwEntries] = useState<BtwEntry[]>([]);
   const btwSeq = useRef(0);
   const dismissBtw = useCallback((id: number) => {
@@ -312,8 +315,12 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   /** Where the query matched in this session, in display order. Empty for a
    *  match on the name or last message only. */
   const sourcesOf = useCallback((s: Session, room: RoomType, q: string): SearchSource[] =>
-    mergeSources(conversation.sources[s.sessionId] ?? [], metadataSources(s, room, q, { jiraMeta, noteText: getNoteText })),
-  [conversation.sources, jiraMeta]);
+    mergeSources(conversation.sources[s.sessionId] ?? [], metadataSources(s, room, q, {
+      jiraMeta,
+      noteText: getNoteText,
+      title: x => customNames[x.sessionId] ?? x.proposedName ?? x.slug,
+    })),
+  [conversation.sources, jiraMeta, customNames]);
   const sessionMatches = useCallback((s: Session, q: string): boolean => {
     const displayName = customNames[s.sessionId] ?? s.proposedName ?? s.slug ?? '';
     const fields: (string | undefined)[] = [
@@ -353,7 +360,7 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   }, [rooms]);
 
   // Shared: the active-only / search filters copy rooms, which would defeat Room's memo.
-  const visibleRooms = useSharedValue(useMemo(() => {
+  const matchedRooms = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     let filtered = rooms.filter(room => room.sessions.length > 0);
     // Hidden rooms leave the grid — except while a search is active, where a
@@ -377,8 +384,31 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
         })
         .filter((r): r is NonNullable<typeof r> => r !== null);
     }
-    return sortRooms(filtered);
-  }, [rooms, sortRooms, filterQuery, sessionMatches, sourcesOf, hiddenMap]));
+    return filtered;
+  }, [rooms, filterQuery, sessionMatches, sourcesOf, hiddenMap]);
+
+  // How many matched sessions each source has, for its chip; null when no search is active.
+  const sourceCounts = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!q) return null;
+    const out: Partial<Record<SearchSource, number>> = {};
+    for (const room of matchedRooms)
+      for (const s of room.sessions) for (const src of sourcesOf(s, room, q)) out[src] = (out[src] ?? 0) + 1;
+    return out;
+  }, [matchedRooms, filterQuery, sourcesOf]);
+
+  // Shared: the active-only / search filters copy rooms, which would defeat Room's memo.
+  const visibleRooms = useSharedValue(useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!q || pickedSources.length === 0) return sortRooms(matchedRooms);
+    const picked = matchedRooms
+      .map(room => {
+        const sessions = room.sessions.filter(s => passesSourceFilter(sourcesOf(s, room, q), pickedSources));
+        return sessions.length > 0 ? { ...room, sessions } : null;
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    return sortRooms(picked);
+  }, [matchedRooms, sortRooms, filterQuery, pickedSources, sourcesOf]));
 
   // Source labels for the room list; null when no search is active.
   const matchSources = useMemo(() => {
@@ -548,6 +578,27 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
       <button type="button" className={styles.filterBarClear} onClick={() => setSearchQuery('')}>
         Clear
       </button>
+      {sourceCounts && (
+        <div className={styles.filterSources} role="group" aria-label="Match in">
+          <span className={styles.filterSourcesLabel}>in</span>
+          {SOURCE_ORDER.filter(src => sourceCounts[src] || pickedSources.includes(src)).map(src => {
+            const on = pickedSources.includes(src);
+            return (
+              <button
+                key={src}
+                type="button"
+                aria-pressed={on}
+                data-source={src}
+                className={`${styles.filterSource} ${on ? styles.filterSourceOn : ''}`}
+                title={on ? 'Click to drop this filter' : `Only sessions where the query is in: ${SOURCE_LABEL[src]}`}
+                onClick={() => setPickedSources(p => (on ? p.filter(x => x !== src) : [...p, src]))}
+              >
+                {SOURCE_LABEL[src]} <b>{sourceCounts[src] ?? 0}</b>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 
