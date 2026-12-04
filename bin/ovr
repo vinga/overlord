@@ -11,9 +11,9 @@ Usage: $PROG <command> [args]
 
 Commands:
   whoami                         This session: overlordId, sessionId, cwd
-  pin add <url> [options]        Pin a link to this session (or its room)
+  pin add <url|path> [options]   Pin a link or a local file to this session (or its room)
       --title TEXT               Chip title (default: derived from the URL)
-      --kind ticket|pr|branch|link   (default: derived from the URL)
+      --kind ticket|pr|branch|link|file   (default: derived from the URL)
       --room                     Pin to this session's room instead
   pin ls [--room]                List pins (id, kind, title, url)
   pin rm <pinId> [--room]        Remove a pin
@@ -140,7 +140,15 @@ cmd_pin() {
       [ -n "$pos" ] || die "usage: $PROG pin add <url> [--title T] [--kind K] [--room]"
       local body; body=$(python3 -c '
 import json,sys
-d={"url": sys.argv[1]}
+import os
+u=sys.argv[1]
+# A local path (or ./relative) pins as a file:// link that opens in the file viewer.
+if not u.startswith(("http://","https://","file://")):
+    path, frag = (u.split("#",1)+[""])[:2]
+    path=os.path.abspath(os.path.expanduser(path))
+    from urllib.parse import quote
+    u="file://"+quote(path)+("#"+frag if frag else "")
+d={"url": u}
 if sys.argv[2]: d["title"]=sys.argv[2]
 if sys.argv[3]: d["kind"]=sys.argv[3]
 print(json.dumps(d))' "$pos" "$title" "$kind")

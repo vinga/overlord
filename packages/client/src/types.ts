@@ -178,7 +178,7 @@ export type WorkerIcon = typeof WORKER_ICONS[number];
 /** User-set review marker. There is deliberately no 'done'. */
 export type SessionReview = 'read';
 
-export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'text' | 'todo';
+export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'file' | 'text' | 'todo';
 /** A link pinned to a session or a room. */
 export interface Pin {
   id: string;

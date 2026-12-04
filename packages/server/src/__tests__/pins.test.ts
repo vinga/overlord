@@ -178,3 +178,17 @@ describe('text pins', () => {
     expect(sanitizePins([ok, bad])).toEqual([ok]);
   });
 });
+
+describe('file pins', () => {
+  it('accepts file:///abs paths as kind file, titled by name and line', () => {
+    expect(validatePinInput({ url: 'file:///Users/x/docs/plan%20a.md#L19-L49' })).toEqual({
+      url: 'file:///Users/x/docs/plan%20a.md#L19-L49', title: 'plan a.md:19', kind: 'file',
+    });
+  });
+  it('turns a bare absolute path into a file url', () => {
+    expect(validatePinInput({ url: '/Users/x/a b.md' })).toMatchObject({ url: 'file:///Users/x/a%20b.md', kind: 'file', title: 'a b.md' });
+  });
+  it('rejects a file url with a host', () => {
+    expect(validatePinInput({ url: 'file://evil.com/x' })).toHaveProperty('error');
+  });
+});

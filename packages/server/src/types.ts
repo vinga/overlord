@@ -4,7 +4,7 @@ import type { VoiceInputConfig } from './session/globalSettingsStore.js';
 
 export interface DeskSpan { w: number; h: number }
 
-export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'text' | 'todo';
+export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'file' | 'text' | 'todo';
 /** A link pinned to a session or a room. */
 export interface Pin {
   id: string;

@@ -7,7 +7,7 @@ interface Pin {
   id: string;
   url: string;
   title: string;
-  kind: 'ticket' | 'pr' | 'branch' | 'link' | 'text' | 'todo';
+  kind: 'ticket' | 'pr' | 'branch' | 'link' | 'file' | 'text' | 'todo';
   text?: string;
   done?: boolean;
   owner?: 'user' | 'agent';
@@ -61,6 +61,8 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 
 function PinLink({ pin }: { pin: Pin }) {
   if (pin.kind === 'text') return <div className={styles.detailPinText}>{pin.text ?? pin.title}</div>;
+  // A phone cannot open a file:// path on the computer: show the name only.
+  if (pin.kind === 'file') return <div className={styles.detailPinText}>{pin.title}</div>;
   return (
     <a className={styles.detailPin} href={pin.url} target="_blank" rel="noreferrer">
       {pin.title || pin.url}

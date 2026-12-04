@@ -1,6 +1,6 @@
 import type { Pin, PinKind } from '../types.js';
 
-export const PIN_KINDS: readonly PinKind[] = ['ticket', 'pr', 'branch', 'link', 'text', 'todo'];
+export const PIN_KINDS: readonly PinKind[] = ['ticket', 'pr', 'branch', 'link', 'file', 'text', 'todo'];
 export const MAX_PINS = 30;
 /** TODO pins have their own cap, apart from links. */
 export const MAX_TODOS = 50;
@@ -17,6 +17,12 @@ export function isPinKind(v: unknown): v is PinKind {
 export function classifyPinUrl(raw: string): { kind: PinKind; title: string } {
   let u: URL;
   try { u = new URL(raw); } catch { return { kind: 'link', title: raw.slice(0, MAX_TITLE) }; }
+  if (u.protocol === 'file:') {
+    let name = u.pathname.split('/').filter(Boolean).pop() ?? '/';
+    try { name = decodeURIComponent(name); } catch { /* keep raw */ }
+    const line = /^#L(\d+)/.exec(u.hash)?.[1];
+    return { kind: 'file', title: `${name}${line ? `:${line}` : ''}`.slice(0, MAX_TITLE) };
+  }
   const parts = u.pathname.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
 
   const jira = u.pathname.match(/\/browse\/([A-Z][A-Z0-9_]*-\d+)/);
@@ -125,16 +131,20 @@ export function validatePinInput(input: PinInput): ValidPin | { error: string } 
     return { url: '', title: firstLine.slice(0, MAX_TITLE), kind: 'text', text: t };
   }
   if (typeof url !== 'string' || !url.trim()) return { error: 'url required' };
-  const trimmed = url.trim();
+  // A bare absolute path pins as a file:// link.
+  const trimmed = url.trim().startsWith('/') ? `file://${encodeURI(url.trim())}` : url.trim();
   if (trimmed.length > MAX_URL) return { error: `url longer than ${MAX_URL}` };
   let parsed: URL;
   try { parsed = new URL(trimmed); } catch { return { error: 'url is not valid' }; }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { error: 'url must be http(s)' };
+  if (parsed.protocol === 'file:') {
+    if (parsed.host || !parsed.pathname.startsWith('/')) return { error: 'file url must be file:///absolute/path' };
+  } else if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { error: 'url must be http(s) or file:///path' };
   if (title !== undefined && title !== null && typeof title !== 'string') return { error: 'title must be a string' };
   if (kind !== undefined && kind !== null && !isPinKind(kind)) return { error: `kind must be one of: ${PIN_KINDS.join(', ')}` };
   const derived = classifyPinUrl(trimmed);
   const t = typeof title === 'string' && title.trim() ? title.trim().slice(0, MAX_TITLE) : derived.title;
-  return { url: trimmed, title: t, kind: isPinKind(kind) ? kind : derived.kind };
+  const k = parsed.protocol === 'file:' ? 'file' : isPinKind(kind) ? kind : derived.kind;
+  return { url: trimmed, title: t, kind: k };
 }
 
 function newPinId(now: number): string {

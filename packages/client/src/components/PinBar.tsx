@@ -76,6 +76,12 @@ export function KindIcon({ kind }: { kind: PinKind }) {
           <path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z" />
         </svg>
       );
+    case 'file':
+      return (
+        <svg {...common}>
+          <path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z" />
+        </svg>
+      );
     case 'branch':
       return (
         <svg {...common}>
@@ -203,15 +209,33 @@ export function PinChip(props: ChipProps) {
   return <LinkPinChip {...props} />;
 }
 
+/** Path and line of a `file:///abs/path#L19` pin. */
+export function fileUrlTarget(href: string): { path: string; line?: string } | undefined {
+  const m = /^file:\/\/(\/[^#?]*)(?:#L(\d+))?/.exec(href);
+  if (!m) return undefined;
+  let path = m[1];
+  try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+  return { path, line: m[2] };
+}
+
 function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemove, removeLabel, onAdopt, hoverCard, onCopyToRoom, inRoom }: ChipProps) {
   const summary = jiraKey && label && label !== jiraKey ? label : m?.title;
   // A PR pin under a PrHoverCard gets the same peek icon as PR cards.
   const prMatch = hoverCard && kind === 'pr' ? href.match(/\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/) : null;
   const prRef = prMatch ? `${prMatch[1]}#${prMatch[2]}` : undefined;
-  const tip = [jiraKey && [m?.type, m?.status].filter(Boolean).join(' · '), jiraKey ? summary : label, href]
+  const file = kind === 'file' ? fileUrlTarget(href) : undefined;
+  const tip = [jiraKey && [m?.type, m?.status].filter(Boolean).join(' · '), jiraKey ? summary : label, file?.path ?? href]
     .filter(Boolean).join('\n');
   return (
     <span className={`${styles.chip} ${jiraKey ? styles.chipJira : ''} ${onCopyToRoom ? styles.hasRoom : ''}`} data-kind={jiraKey ? 'ticket' : kind} data-jira-key={jiraKey} data-pr-ref={prRef}>
+      {file ? (
+        // Browsers block file:// from an http page: a file-path span opens it
+        // in the file viewer (FilePathPopover's delegated click).
+        <span className={styles.link} data-file-path={file.path} data-file-line={file.line} title={tip}>
+          <KindIcon kind="file" />
+          <span className={styles.label}>{label || file.path}</span>
+        </span>
+      ) : (
       <a className={styles.link} href={href} target="_blank" rel="noopener noreferrer"
         title={(jiraKey || prRef) && hoverCard ? undefined : tip}>
         {jiraKey ? (
@@ -235,6 +259,7 @@ function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemov
           </>
         )}
       </a>
+      )}
       {onCopyToRoom && <ToRoomButton onCopy={onCopyToRoom} inRoom={inRoom} />}
       <button
         type="button"
