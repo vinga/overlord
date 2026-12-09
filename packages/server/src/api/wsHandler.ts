@@ -88,6 +88,13 @@ function resolveCliProvider(provider?: string): 'claude' | ManagedProvider {
   return isManagedProvider(provider) ? provider : 'claude';
 }
 
+/** Group to file a new session under (the room list's group "+"); same limits as PUT /group. */
+function spawnGroup(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const g = raw.trim();
+  return g && g.length <= 40 ? g : undefined;
+}
+
 function managedProviderLabel(p: ManagedProvider): string {
   return p === 'opencode' ? 'OpenCode' : p === 'antigravity' ? 'Antigravity' : 'Codex';
 }
@@ -407,6 +414,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const rows = Number(msg.rows ?? 24);
         const name = msg.name ? String(msg.name) : undefined;
         const provider = resolveCliProvider(typeof msg.provider === 'string' ? msg.provider : undefined);
+        const group = spawnGroup(msg.group);
 
         // Auto-create directory if it doesn't exist
         if (!fs.existsSync(cwd)) {
@@ -418,6 +426,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           const sessionId = `${provider}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const startedAfterMs = Date.now() - 2_000;
           stateManager.addManagedProviderSession(sessionId, cwd, 0, provider, name);
+          if (group) stateManager.setSessionGroup(sessionId, group);
           ovrToPty.set(sessionId, sessionId);
           ptyToOvr.set(sessionId, sessionId);
 
@@ -467,7 +476,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           // initial prompt + icon, broadcasts terminal:spawned, spawns the PTY).
           spawnClaudeSession(
             { ptyManager, stateManager, ovrToPty, ptyToOvr, broadcastRaw },
-            { cwd, name, cols, rows, prompt: initialPrompt, icon, sessions: wsSessionMap.get(ws) },
+            { cwd, name, cols, rows, prompt: initialPrompt, icon, sessions: wsSessionMap.get(ws), ...(group ? { metadata: { group } } : {}) },
           );
           // pid-ready event handler populates pendingPtyByPid asynchronously
         } catch (err) {
@@ -770,6 +779,8 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           : (process.env.SHELL || '/bin/bash');
 
         stateManager.addRawSession(rawId, cwd, 0, name);
+        const rawGroup = spawnGroup(msg.group);
+        if (rawGroup) stateManager.setSessionGroup(rawId, rawGroup);
         writeShellHistoryMeta(rawId, { cwd, name });
         ovrToPty.set(rawId, rawId);
         ptyToOvr.set(rawId, rawId);

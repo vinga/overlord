@@ -61,7 +61,7 @@ interface OfficeProps {
   isPtySession?: (sessionId: string) => boolean;
   pendingSpawns?: Array<{ id: string; cwd: string; fullName: string; startedAt: number }>;
   /** `cwd` set: the dialog opens fixed to that room's folder. */
-  onOpenDirectoryPicker?: (kind?: 'session' | 'note' | 'raw', cwd?: string) => void;
+  onOpenDirectoryPicker?: (kind?: 'session' | 'note' | 'raw', cwd?: string, group?: string) => void;
   archiveCounts?: Record<string, number>;
   onLogsClick?: () => void;
   onSettingsClick?: () => void;
@@ -256,7 +256,7 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   const roomOnRoomClick = useStableCallback(onRoomClick);
   const tabsOnOpenRoom = useStableCallback(onOpenRoom);
   const tabsOnNewSession = useStableCallback(
-    onOpenDirectoryPicker ? (cwd: string) => onOpenDirectoryPicker('session', cwd) : undefined,
+    onOpenDirectoryPicker ? (cwd: string, group?: string) => onOpenDirectoryPicker('session', cwd, group) : undefined,
   );
   const roomOnSpawnNameChange = useStableCallback(onSpawnNameChange);
   const roomOnSpawnCommit = useStableCallback(onSpawnCommit);
