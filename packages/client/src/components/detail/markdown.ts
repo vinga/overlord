@@ -4,6 +4,7 @@ import styles from '../DetailPanel.module.css';
 import { setJiraProjectAllowlist, hasJiraAllowlist, urlTicketKey, prUrlRef, collectInlineMatches, splitPathLine } from '../../lib/jiraInline';
 import { marked } from 'marked';
 import { localImageSrc } from '../../lib/localImage';
+import { replaceAskLinks } from '../../lib/askLink';
 
 marked.setOptions({ breaks: true });
 
@@ -95,6 +96,7 @@ export function linkifyPaths(html: string, wrapFences = true): string {
       wrapper.appendChild(pre);
     });
   }
+  replaceAskLinks(doc, root);
   // Ticket URLs are already anchors by the time we get here (marked autolinks
   // them), and the walker below skips anchor text — so pin them in place: keep
   // the link, hang a `+` off it. Anchors inside code fences are left alone.

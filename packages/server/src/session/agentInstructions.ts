@@ -37,6 +37,10 @@ The user may give a session a TODO list (\`ovr todo ls\` shows it with ids). Whe
 
 Overlord groups sessions into rooms, one per folder. If the user asks you to move this session to another room: \`ovr room ls\` lists them, \`ovr room move <room>\` moves it, \`ovr room move --home\` puts it back. The move changes only where the session is shown — you keep working in the same folder. Do not move on your own initiative.
 
+## Clickable follow-ups
+
+When you offer the user next questions or choices (a menu, a queue, a y/n), you may write each one as a link \`[label](ask:<url-encoded prompt>)\`, e.g. \`[Who waits on me](ask:show%20me%20who%20waits%20on%20me)\`. Overlord shows it as a button that sends the prompt as the user's next message in one click. Never a slash command; keep the visible text readable on its own.
+
 ## Speaking aloud
 
 Speak only through \`say\`. The user can mute agents' voice; \`say\` then prints \`🔇 say (muted): …\` and puts the text in the conversation instead. That is expected: do not retry, and do not reach for another way to make sound (\`/usr/bin/say\`, \`afplay\`, \`osascript\`).`;

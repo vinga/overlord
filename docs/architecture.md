@@ -488,6 +488,10 @@ The composer menu's "Generate a title" and "Summarize this conversation" do not 
 - `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
 - Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.
 
+## Clickable prompt links
+
+An agent may write `[label](ask:<url-encoded prompt>)`. The feed (`detail/markdown.ts`) and the phone (`lib/renderMarkdown.ts`, before DOMPurify, which drops unknown schemes) turn it into a `button.askLink[data-ask-prompt]` (`lib/askLink.ts`). A click inside `[data-ask-scope]` — assistant messages only — sends the prompt through the composer's normal send (`sendText` / phone `send`); elsewhere the chip is inert text. Refused prompts (empty, > 2000 chars, leading `/` or `!`) and links in code stay plain text. Agents learn the format from the default agent instructions ("Clickable follow-ups").
+
 ## Antigravity provider
 
 `provider: 'antigravity'` runs Google's Antigravity CLI (`agy`) in a managed PTY, like Codex and OpenCode (`isManagedProvider()` in `server/src/types.ts`). Code: `server/src/session/antigravitySession.ts` (spawn, resume, capture) and `antigravityTranscript.ts` (feed, state).

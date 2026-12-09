@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/renderMarkdown';
+import { clickedAskPrompt } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { harnessLabel } from '../lib/harnessText';
@@ -111,7 +112,7 @@ const Block = React.memo(function Block({ block, assistantName, live = false }: 
     // `live`: the agent is working and this is the last thing on screen (no
     // tool row to show it). A dot in the corner, drawn over the padding, so it
     // comes and goes without moving anything.
-    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant} ${live ? styles.messageLive : ''}`} data-msg={mine ? 'user' : 'assistant'}>
+    <article className={`${styles.message} ${mine ? styles.messageUser : styles.messageAssistant} ${live ? styles.messageLive : ''}`} data-msg={mine ? 'user' : 'assistant'} {...(mine ? {} : { 'data-ask-scope': '' })}>
       {/* The yellow bar already says whose message it is; no "You" line. */}
       {mine
         ? block.pending && <div className={styles.messageAuthor}><span className={styles.messagePending}>sending…</span></div>
@@ -374,6 +375,14 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
     return sent;
   }, [session, routeId, sendMessage]);
 
+  // `ask:` chips in agent messages send their prompt at once.
+  const onAskClick = useCallback((e: React.MouseEvent) => {
+    const prompt = clickedAskPrompt(e.target);
+    if (!prompt) return;
+    e.preventDefault();
+    send(prompt);
+  }, [send]);
+
   const stop = useCallback(() => {
     if (session) void inject(session.sessionId, '\x1b', true);
   }, [session]);
@@ -431,7 +440,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
       </header>
       <div className={styles.conversationViewport}>
 
-      <div className={styles.scroll} data-conversation-scroll ref={scrollRef} onScroll={onScroll}>
+      <div className={styles.scroll} data-conversation-scroll ref={scrollRef} onScroll={onScroll} onClick={onAskClick}>
         {(hiddenCount > 0 || (!olderDone && oldestTimestamp !== undefined)) && (
           <button className={styles.olderBtn} onClick={showOlder} disabled={olderLoading}>
             {olderLoading ? 'Loading…' : 'Show earlier'}

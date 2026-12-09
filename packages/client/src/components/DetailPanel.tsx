@@ -56,6 +56,7 @@ import { MetaRefreshButton, PermissionPrompt, STATE_COLORS, StateBadge, VoiceLan
 import { SubagentsTab } from './detail/SubagentsTab';
 import { DetailsTab } from './detail/DetailsTab';
 import { useOlderFeed } from './detail/useOlderFeed';
+import { clickedAskPrompt } from '../lib/askLink';
 export { linkifyPaths } from './detail/markdown';
 export { setJiraProjects } from './detail/markdown';
 interface PtyHandlers {
@@ -195,12 +196,21 @@ export function DetailPanel({
   const jiraBaseUrl = useJiraBaseUrl();
 
   const [fileEditorTarget, setFileEditorTarget] = useState<{ path: string; line?: number } | null>(null);
+  // `ask:` chips in assistant messages send through the composer's path.
+  const sendTextRef = useRef<(text: string) => boolean>(() => false);
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ path: string; line?: number }>).detail;
       if (detail?.path) setFileEditorTarget({ path: detail.path, line: detail.line });
     };
     const clickHandler = (e: MouseEvent) => {
+      const askPrompt = clickedAskPrompt(e.target);
+      if (askPrompt) {
+        e.preventDefault();
+        e.stopPropagation();
+        sendTextRef.current(askPrompt);
+        return;
+      }
       const copyBtn = (e.target as HTMLElement | null)?.closest('.codeCopyBtn') as HTMLElement | null;
       if (copyBtn) {
         e.preventDefault();
@@ -555,6 +565,7 @@ export function DetailPanel({
   // the user pressing Enter. A ref keeps the subscription off the render path.
   const handleSendRef = useRef<(text?: string) => void>(() => {});
   handleSendRef.current = handleSend;
+  sendTextRef.current = sendText;
   useEffect(() => subscribeDictationSubmit((ovrId, text) => {
     if (ovrId !== effectiveOvrId) return;
     // Send what the composer shows, edits included — not the raw transcript.

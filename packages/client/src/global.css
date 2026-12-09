@@ -105,6 +105,41 @@
   border-bottom-color: transparent;
 }
 
+/* `ask:` prompt chip (lib/askLink.ts). Outside an assistant message it is inert
+   and reads as plain text; inside one it is a button that sends the prompt. */
+.askLink {
+  all: unset;
+  font: inherit;
+  color: inherit;
+}
+[data-ask-scope] .askLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 1px 9px;
+  border-radius: 13px;
+  border: 1px solid rgba(242, 201, 76, 0.45);
+  background: rgba(242, 201, 76, 0.1);
+  color: #f5d76e;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+[data-ask-scope] .askLink::after {
+  content: '↩';
+  font-weight: 400;
+  opacity: 0.75;
+}
+[data-ask-scope] .askLink:hover,
+[data-ask-scope] .askLink:focus-visible {
+  background: rgba(242, 201, 76, 0.2);
+  border-color: rgba(242, 201, 76, 0.75);
+  color: #ffe58f;
+  outline: none;
+}
+
 /* Inline JIRA key / pull request in the conversation feed. Quiet by default;
    hovering reveals a `+` that adds it to the session's context. Entries already
    attached get .jiraPinned / .prPinned (applied by DetailPanel after render)

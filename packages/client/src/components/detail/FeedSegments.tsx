@@ -429,6 +429,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                     ) : (
                       <div
                         className={styles.markdownContent}
+                        data-ask-scope=""
                         dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trimEnd()) }}
                       />
                     )}

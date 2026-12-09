@@ -57,6 +57,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Starred sessions:** `OverlordSession.starred` via `PUT /api/sessions/:id/star`; listed in a virtual "Starred" room above the chips (desktop + phone) and still in their own room. See `docs/architecture.md#starred-sessions`.
 
+**Prompt links:** agent markdown `[label](ask:<prompt>)` → chip in assistant messages; click sends the prompt at once (`client/src/lib/askLink.ts`). See `docs/architecture.md#clickable-prompt-links`.
+
 **Antigravity provider:** `agy` (Gemini 4 Argon) as a managed PTY provider; conversation id from the process's open `presence/<id>.lock`, feed from its `transcript_full.jsonl`. See `docs/architecture.md#antigravity-provider`.
 
 **Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
