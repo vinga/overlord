@@ -515,11 +515,11 @@
   color: #f2c94c;
 }
 
-/* Every row here is starred: show the stars only while hovering the room. */
+/* Every row here is starred: show the star only on the hovered row. */
 .starredTab .starToggle {
   opacity: 0;
 }
-.starredTab:hover .starToggle,
+.starredTab .session:hover .starToggle,
 .starredTab .session:focus-visible .starToggle {
   opacity: 1;
 }
