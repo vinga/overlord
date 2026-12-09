@@ -113,22 +113,23 @@
   color: inherit;
 }
 [data-ask-scope] .askLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
+  /* Plain inline box: sits on the text baseline like a word, so it lines up
+     with the surrounding text and table cells. */
+  display: inline;
+  padding: 1px 8px;
   border-radius: 10px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   border: 1px solid rgba(242, 201, 76, 0.45);
   background: rgba(242, 201, 76, 0.1);
   color: #f5d76e;
   font-weight: 600;
-  line-height: 1.35;
-  vertical-align: baseline;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 [data-ask-scope] .askLink::after {
   content: '↩';
+  margin-left: 5px;
   font-weight: 400;
   opacity: 0.75;
 }
