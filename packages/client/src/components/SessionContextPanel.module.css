@@ -1,0 +1,106 @@
+.panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; flex: 1 0 auto; }
+/* Pins view (ticket, PRs, plan, pins, TODO) a size up; its parts are shared
+   with other screens, so the scale lives here, not in their styles. */
+.contextZoom { display: flex; flex-direction: column; gap: 18px; min-width: 0; zoom: 1.1; }
+.header { padding: 0 2px 4px; }
+.eyebrow { color: #8a8a96; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
+.header h2 { color: #e8e8e8; font-size: 18px; margin: 6px 0 0; overflow-wrap: anywhere; }
+.card { min-width: 0; }
+.card h3 { margin: 0 0 6px; color: #8a8a96; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.muted, .empty { color: #858590; font-size: 13px; }
+.muted { margin: 8px 0 0; }
+.empty { margin: auto; text-align: center; }
+.reserved { flex: 1; min-height: 120px; }
+.prLink { display: flex; flex-direction: column; gap: 5px; color: #d8d8e0; text-decoration: none; font-size: 13px; padding: 8px 0; }
+.prLink span { color: #a78bfa; font-size: 11px; }
+.prLink:hover strong { text-decoration: underline; }
+.markdown { color: #d8d8e0; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; margin-top: 12px; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown a { color: #d4af37; }
+.markdown pre { padding: 12px; background: #07070d; border-radius: 6px; overflow: auto; }
+.markdown img { max-width: 100%; }
+.markdown table { display: block; overflow-x: auto; }
+
+/* Plan: a compact card like the ticket cards; the full body opens in a dialog. */
+.planCard {
+  display: flex; flex-direction: column; gap: 4px;
+  width: 100%; box-sizing: border-box; padding: 6px 8px;
+  border: 1px solid rgba(255,255,255,.1); border-radius: 4px;
+  background: rgba(255,255,255,.04); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.planCard:hover { border-color: rgba(96,165,250,.45); background: rgba(96,165,250,.12); }
+.planCardTop { display: flex; align-items: flex-start; gap: 8px; }
+.planTitle { flex: 1; min-width: 0; color: rgba(255,255,255,.92); font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.planExcerpt {
+  color: rgba(255,255,255,.55); font-size: 12px; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.planStatus {
+  flex-shrink: 0; font-size: 9.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  line-height: 1.5; padding: 0 5px; border-radius: 3px; color: rgba(255,255,255,.55); background: rgba(255,255,255,.08);
+}
+.planStatus[data-status='active'] { color: #6ba8f5; background: rgba(107,168,245,.16); }
+.planStatus[data-status='done'] { color: #4ec38a; background: rgba(78,195,138,.16); }
+.planStatus[data-status='draft'] { color: #e2b93b; background: rgba(226,185,59,.14); }
+.retry { margin-top: 6px; background: none; border: none; color: #d4af37; cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+
+.planIcon { flex-shrink: 0; margin-top: 2px; color: #a78bfa; }
+
+/* Section heading with its own + (add a pin), shown on hover of the section. */
+.sectionHead { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.headAdder { display: inline-flex; flex: 1; flex-wrap: wrap; min-width: 0; opacity: 0; transition: opacity .12s; text-transform: none; letter-spacing: normal; font-weight: 400; }
+.card:hover .headAdder,
+.headAdder:focus-within { opacity: 1; }
+
+/* Plan card with an archive × in the top-right corner (fixed slot, hover). */
+.planWrap { position: relative; }
+.planWrap .planCard { padding-right: 24px; }
+.planRemove {
+  position: absolute; top: 5px; right: 4px; width: 16px; height: 16px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 3px; background: transparent; color: rgba(255,255,255,.45);
+  font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s, color .12s, background .12s;
+}
+.planWrap:hover .planRemove,
+.planRemove:focus-visible { opacity: 1; }
+.planRemove:hover { color: rgba(248,113,113,.95); background: rgba(248,113,113,.14); }
+
+/* Ticket rows: ↑ / ↓ on hover sit over the status lozenge (which hides while
+ * hovered), so nothing reflows. */
+.ticketRow { position: relative; }
+.ticketRow + .ticketRow { margin-top: 4px; }
+.ticketMove {
+  position: absolute; top: 4px; right: 22px; display: none; gap: 2px;
+}
+.ticketRow:hover .ticketMove,
+.ticketMove:focus-within { display: inline-flex; }
+.ticketRow:hover [data-cat] { visibility: hidden; }
+.ticketMove button {
+  width: 18px; height: 16px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(255,255,255,.12); border-radius: 3px; background: #1a1a26; color: rgba(255,255,255,.7);
+  font-size: 11px; line-height: 1; cursor: pointer;
+}
+.ticketMove button:hover:not(:disabled) { color: #fff; border-color: rgba(96,165,250,.5); background: rgba(96,165,250,.16); }
+.ticketMove button:disabled { opacity: .3; cursor: default; }
+
+
+/* "Mentioned · n": PRs the session only printed or looked up, collapsed. */
+.mentionedToggle {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 0; padding: 4px 2px; min-height: 28px;
+  border: none; background: none; color: #a0a0ac; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.mentionedToggle:hover, .mentionedToggle:focus-visible { color: #e8e8e8; }
+/* The Pin button sits in the card's bottom-right corner, not on a line of its
+   own; it shows on hover (or keyboard focus) so it never covers the title. */
+.mentionedItem { position: relative; margin-bottom: 6px; }
+.promote {
+  position: absolute; right: 8px; bottom: 8px;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px;
+  background: rgba(20,20,28,.85); color: #c8c8d2; font: inherit; font-size: 12px; cursor: pointer;
+}
+.mentionedItem .promote { opacity: 0; transition: opacity .12s; }
+.mentionedItem:hover .promote, .mentionedItem:focus-within .promote, .promote:focus-visible { opacity: 1; }
+.promote:hover, .promote:focus-visible { border-color: rgba(167,139,250,.6); color: #fff; background: rgba(167,139,250,.12); }

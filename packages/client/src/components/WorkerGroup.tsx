@@ -4,6 +4,7 @@ import { Worker } from './Worker';
 import { useNotesSummaries } from '../hooks/useNotesSummaries';
 import { useRoomPrefix } from '../hooks/useRoomPrefix';
 import { useJiraBaseUrl } from '../hooks/useJiraBaseUrl';
+import { useTick } from '../hooks/useTick';
 import styles from './WorkerGroup.module.css';
 
 function lightenHsl(color: string, amount: number): string {
@@ -56,10 +57,16 @@ interface WorkerGroupProps {
   session: Session;
   onSelectSession: (session: Session, subagentId?: string) => void;
   customName?: string;
+  /** Display name of the team lead driving this session, when it is a teammate. */
+  teamLeadName?: string;
   onDeleteSession?: (sessionId: string) => void;
   onRename?: (sessionId: string, newName: string) => void;
+  /** Desk card size in grid cells — larger cards show more. */
+  spanW?: number;
+  spanH?: number;
 }
 
+/** Subagent rows shown per grid row of card height. */
 const MAX_VISIBLE_SUBAGENTS = 4;
 const STORAGE_KEY = 'overlord:subagentExpanded';
 
@@ -72,7 +79,8 @@ function readExpanded(sessionId: string): boolean {
   } catch { return true; }
 }
 
-export const WorkerGroup = memo(function WorkerGroup({ session, onSelectSession, customName, onDeleteSession, onRename }: WorkerGroupProps) {
+export const WorkerGroup = memo(function WorkerGroup({ session, onSelectSession, customName, teamLeadName, onDeleteSession, onRename, spanW = 1, spanH = 1 }: WorkerGroupProps) {
+  const maxVisibleSubagents = MAX_VISIBLE_SUBAGENTS * spanH;
   const [expanded] = useState(() => readExpanded(session.sessionId));
   const [overflowExpanded, setOverflowExpanded] = useState(false);
   const notesMap = useNotesSummaries();
@@ -83,13 +91,16 @@ export const WorkerGroup = memo(function WorkerGroup({ session, onSelectSession,
     s.state === 'working' || s.state === 'thinking' ||
     ((s.state === 'waiting' || s.state === 'closed') && Date.now() - new Date(s.lastActivity).getTime() < 7 * 60 * 1000)
   );
+  // Idle subagents age out after 7 min; memo'd + shared snapshots no longer
+  // re-render this on every tick, so re-check once a minute while any are shown.
+  useTick(allRecentSubagents.some(s => s.state === 'waiting' || s.state === 'closed') ? 60_000 : null);
 
-  const visibleSubagents = overflowExpanded ? allRecentSubagents : allRecentSubagents.slice(0, MAX_VISIBLE_SUBAGENTS);
+  const visibleSubagents = overflowExpanded ? allRecentSubagents : allRecentSubagents.slice(0, maxVisibleSubagents);
   const displayName = customName ?? session.proposedName ?? session.slug ?? session.sessionId.slice(0, 8);
-  const extraCount = allRecentSubagents.length - MAX_VISIBLE_SUBAGENTS;
+  const extraCount = allRecentSubagents.length - maxVisibleSubagents;
 
   return (
-    <div className={styles.group}>
+    <div className={`${styles.group} ${spanW > 1 ? styles.groupWide : ''}`}>
       {/* Main worker */}
       <div className={styles.mainWorker}>
         <Worker
@@ -99,20 +110,29 @@ export const WorkerGroup = memo(function WorkerGroup({ session, onSelectSession,
           color={session.color}
           provider={session.provider}
           review={session.review}
-          parkReason={session.parkReason}
           needsPermission={session.needsPermission}
           unknownCommand={session.unknownCommand}
           isCompacting={session.isCompacting}
           bridgeDead={session.bridgeDead}
-          latestPlan={session.latestPlan}
           isWorker={session.isWorker}
           isRaw={session.sessionType === 'raw'}
+          isNote={session.sessionType === 'note'}
+          notePreview={session.sessionType === 'note' ? session.lastMessage : undefined}
+          noteTitle={session.sessionType === 'note' ? (customName ?? session.proposedName) : undefined}
+          noteVersion={session.sessionType === 'note' ? session.lastActivity : undefined}
+          notePreviewLines={5 * spanH}
+          wide={spanW > 1}
           icon={session.icon}
           ptyInputPendingSince={session.ptyInputPendingSince}
           scheduledWakeupAt={session.scheduledWakeupAt}
+          scheduledWakeupSetAt={session.scheduledWakeupSetAt}
           backgroundTasks={session.backgroundTasks}
+          backgroundProgress={session.backgroundProgress}
           notesSummary={notesMap.get(session.sessionId)}
           intent={session.intent}
+          teammateId={session.teammateId}
+          teammateName={session.teammateName}
+          teamLeadName={teamLeadName}
           activeMonitors={session.activeMonitors}
           jiraKeys={session.jiraKeys}
           jiraBaseUrl={jiraBaseUrl}

@@ -2,7 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { sessionStore } from '../session/sessionStore.js';
+import { noteStore } from '../session/noteStore.js';
 import type { OverlordSession, ArchivedTranscript, PullRequestSnapshot } from '../types.js';
+import { isManagedProvider } from '../types.js';
 
 /**
  * Archive view built from an archived OverlordSession. Shape is kept close to the
@@ -19,7 +21,8 @@ export interface ArchiveEntry {
   cwd: string;
   name: string;
   archivedAt: string;
-  transcriptPath: string;  // path of the current-session transcript (for back-compat)
+  lastOpenedAt?: string;   // last view/clone of the archived transcript
+  transcriptPath: string; // path of the current-session transcript (for back-compat)
   transcripts: ArchivedTranscript[];  // full lineage of archived transcripts
   pid: number;
   provider?: string;
@@ -36,6 +39,8 @@ export interface ArchiveEntry {
 }
 
 const ARCHIVE_BASE = path.join(os.homedir(), '.claude', 'overlord', 'archive');
+
+const OPEN_STAMP_MIN_GAP_MS = 60 * 60 * 1000;
 
 export function cwdToSlug(cwd: string): string {
   return cwd.replace(/[\\:/]/g, '-').replace(/^-+/, '');
@@ -57,6 +62,7 @@ function toEntry(rec: OverlordSession): ArchiveEntry | null {
     cwd: rec.cwd,
     name: rec.proposedName ?? rec.archive.name,
     archivedAt: rec.archive.archivedAt,
+    lastOpenedAt: rec.archive.lastOpenedAt,
     transcriptPath,
     transcripts: rec.archive.transcripts,
     pid: 0,
@@ -99,20 +105,29 @@ export class ArchiveManager {
     if (!rec) return null;                               // unknown overlord
     if (rec.archive) return toEntry(rec);                // already archived — idempotent
 
-    if (!params.sourceTranscriptPath || !fs.existsSync(params.sourceTranscriptPath)) {
+    // A note has no transcript — its content stays in noteStore, so the
+    // archive block carries no transcript copies.
+    const isNote = rec.sessionType === 'note';
+    // No path from the caller: fall back to the one on the lineage entry — the
+    // only place a Codex/OpenCode rollout is recorded.
+    const sourceTranscriptPath = params.sourceTranscriptPath
+      ?? rec.lineage.history.find(h => h.sessionId === params.sessionId)?.transcriptPath
+      ?? null;
+    if (!isNote && (!sourceTranscriptPath || !fs.existsSync(sourceTranscriptPath))) {
       return null;
     }
 
-    const slug = cwdToSlug(params.cwd);
+    // A session moved to another room is archived under that room.
+    const slug = cwdToSlug(rec.roomCwd || params.cwd);
     const destDir = path.join(ARCHIVE_BASE, slug, rec.overlordId);
-    ensureDir(destDir);
 
     // Copy each lineage entry's transcript if it exists on disk.
     // Current session: use the resolved sourceTranscriptPath the caller passed
     // (which may have walked the --resume chain).
     const transcripts: ArchivedTranscript[] = [];
-    for (const h of rec.lineage.history) {
-      const src = h.sessionId === params.sessionId ? params.sourceTranscriptPath : h.transcriptPath;
+    if (!isNote) ensureDir(destDir);
+    for (const h of isNote ? [] : rec.lineage.history) {
+      const src = h.sessionId === params.sessionId ? sourceTranscriptPath : h.transcriptPath;
       if (!src || !fs.existsSync(src)) continue;
       const dest = path.join(destDir, `${h.sessionId}.jsonl`);
       try {
@@ -120,7 +135,7 @@ export class ArchiveManager {
         transcripts.push({ sessionId: h.sessionId, path: dest });
       } catch { /* skip this transcript */ }
     }
-    if (transcripts.length === 0) return null;
+    if (transcripts.length === 0 && !isNote) return null;
 
     // Also update durable fields from the caller (latest message/activity/model).
     sessionStore.patch(rec.overlordId, {
@@ -157,6 +172,21 @@ export class ArchiveManager {
     return rec ? toEntry(rec) : null;
   }
 
+  /**
+   * Record that an archived session was opened (transcript viewed, or cloned).
+   * "Delete old archives" spares anything opened within its window. Re-stamps
+   * at most once per `OPEN_STAMP_MIN_GAP_MS`, so browsing does not churn the disk.
+   * Returns true when a new stamp was written.
+   */
+  markOpened(sessionId: string, now: number = Date.now()): boolean {
+    const rec = sessionStore.getArchivedBySessionId(sessionId);
+    if (!rec?.archive) return false;
+    const prev = rec.archive.lastOpenedAt ? Date.parse(rec.archive.lastOpenedAt) : NaN;
+    if (!isNaN(prev) && now - prev < OPEN_STAMP_MIN_GAP_MS) return false;
+    sessionStore.patch(rec.overlordId, { archive: { ...rec.archive, lastOpenedAt: new Date(now).toISOString() } });
+    return true;
+  }
+
   getArchivedSessionIds(): Set<string> {
     const out = new Set<string>();
     for (const rec of sessionStore.listArchived()) {
@@ -175,6 +205,21 @@ export class ArchiveManager {
     const archived = rec?.archive?.transcripts.find(t => t.sessionId === sessionId);
     if (!rec || !archived) return null;
     if (!fs.existsSync(archived.path)) return null;
+    // Codex / OpenCode resume from their own rollout store by their own id: put
+    // the bytes back where the rollout lived, untouched. ~/.claude/projects is
+    // only for Claude, and rewriting `sessionId` into a rollout corrupts it.
+    if (isManagedProvider(rec.provider)) {
+      const original = rec.lineage.history.find(h => h.sessionId === sessionId)?.transcriptPath;
+      if (!original || original.replace(/\\/g, '/').includes('/.claude/projects/')) return null;
+      if (fs.existsSync(original)) return original;
+      try {
+        ensureDir(path.dirname(original));
+        fs.copyFileSync(archived.path, original);
+      } catch {
+        return null;
+      }
+      return original;
+    }
     // Match Claude CLI's project-dir slug exactly: convert `/`, `\`, `:`, `.` to `-`
     // and keep any leading dash. Do NOT strip leading dashes — `claude --resume`
     // looks in `~/.claude/projects/-Users-.../` and won't find files written to
@@ -236,7 +281,7 @@ export class ArchiveManager {
   unarchiveForAdoption(sessionId: string): OverlordSession | undefined {
     const rec = sessionStore.getArchivedBySessionId(sessionId);
     if (!rec?.archive) return undefined;
-    if (!this.restoreTranscript(sessionId)) return undefined;
+    if (rec.sessionType !== 'note' && !this.restoreTranscript(sessionId)) return undefined;
     if (!this.remove(sessionId)) return undefined;
     return sessionStore.getByOverlordId(rec.overlordId);
   }
@@ -257,6 +302,7 @@ export class ArchiveManager {
     const slug = rec.archive.roomId;
     const overlordArchiveDir = path.join(ARCHIVE_BASE, slug, rec.overlordId);
     try { fs.rmdirSync(overlordArchiveDir); } catch { /* not empty or missing — ignore */ }
+    if (rec.sessionType === 'note') noteStore.remove(rec.overlordId);
     sessionStore.remove(rec.overlordId);
     return true;
   }

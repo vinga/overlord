@@ -1,0 +1,225 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import type { BackgroundProgress, ProgressHistoryEntry, ProgressRow } from '../types';
+import { formatElapsed } from '../lib/formatElapsed';
+import { useTick } from '../hooks/useTick';
+import styles from './ProgressCard.module.css';
+
+interface Props {
+  card: BackgroundProgress;
+  sessionId: string;
+  /** 'inline': full card in the feed. 'docked': pinned above the composer while
+   *  running. 'line': one-line summary (feed spot of a docked card, collapsed dock). */
+  variant?: 'inline' | 'docked' | 'line';
+}
+
+const STATUS_LABEL: Record<BackgroundProgress['status'], string> = {
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  stopped: 'Stopped',
+};
+
+function clock(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function rowPct(row: ProgressRow): number | undefined {
+  if (row.pct !== undefined) return row.pct;
+  if (row.step !== undefined && row.max) return Math.min(100, (row.step / row.max) * 100);
+  return undefined;
+}
+
+function rowTone(row: ProgressRow, cardStatus: BackgroundProgress['status']): string {
+  if (row.final === 'fail') return styles.toneFail;
+  if (row.final === 'done') return styles.toneDone;
+  if (row.final === 'stopped' || cardStatus === 'stopped') return styles.toneStopped;
+  return styles.toneRunning;
+}
+
+/** Live card for a `Bash(run_in_background)` command, rendered in the chat feed
+ *  under the tool call that launched it. Data comes from the server reading the
+ *  command's output file — the agent spends no tokens on it. */
+export function ProgressCard({ card, sessionId, variant = 'inline' }: Props) {
+  const running = card.status === 'running';
+  // Elapsed drifts between output lines.
+  useTick(running ? 1000 : null);
+  const [history, setHistory] = useState<ProgressHistoryEntry[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const toggle = useCallback(() => setOpen(o => !o), []);
+
+  // Refetch while open whenever a new line lands, so the history stays live.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    fetch(`/api/sessions/${encodeURIComponent(sessionId)}/progress/${encodeURIComponent(card.toolUseId)}`)
+      .then(r => (r.ok ? r.json() : { entries: [] }))
+      .then((d: { entries: ProgressHistoryEntry[] }) => { if (!cancelled) setHistory(d.entries); })
+      .catch(() => { if (!cancelled) setHistory([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [open, sessionId, card.toolUseId, card.lineCount]);
+
+  const elapsed = card.startedAt
+    ? formatElapsed(card.startedAt, card.endedAt ?? Date.now())
+    : '';
+  // Spelled out, with the start/end clock in the tooltip: a bare "11m" read
+  // as time left as easily as time spent.
+  const elapsedText = elapsed ? (running ? `${elapsed} elapsed` : `took ${elapsed}`) : '';
+  const elapsedTip = card.startedAt
+    ? `${running ? 'Running for' : 'Ran for'} ${elapsed} · started ${clock(Date.parse(card.startedAt))}${card.endedAt ? ` · ended ${clock(card.endedAt)}` : ''}`
+    : undefined;
+  const title = card.rows.length === 1 && card.rows[0].label ? card.rows[0].label : (card.description ?? 'Background command');
+  if (variant === 'line') {
+    const row = card.rows.find(r => !r.final) ?? card.rows[0];
+    const summary = row
+      ? [card.rows.length > 1 ? (row.label ?? row.id) : '', row.step !== undefined ? `${row.step}${row.max ? `/${row.max}` : ''}` : '', row.state ?? row.message].filter(Boolean).join(' ')
+      : card.lastLine;
+    return (
+      <div className={`${styles.line} ${styles[card.status]}`} data-progress-card={card.toolUseId}>
+        <span className={styles.statusDot} />
+        <span className={styles.title} title={card.command ?? card.description}>{title}</span>
+        {!running && <span className={styles.statusChip}>{STATUS_LABEL[card.status]}</span>}
+        {summary && <span className={styles.lineSummary}>{summary}</span>}
+        {elapsedText && <span className={styles.meta} title={elapsedTip}>{elapsedText}</span>}
+      </div>
+    );
+  }
+
+  const lines = history?.filter((e): e is Extract<ProgressHistoryEntry, { t: 'line' }> => e.t === 'line') ?? [];
+
+  return (
+    <div className={`${styles.card} ${styles[card.status]} ${variant === 'docked' ? styles.docked : ''}`} data-progress-card={card.toolUseId}>
+      <div className={styles.header}>
+        <span className={styles.statusDot} />
+        <span className={styles.title} title={card.command ?? card.description}>{title}</span>
+        <span className={styles.statusChip}>{STATUS_LABEL[card.status]}</span>
+        {elapsedText && <span className={styles.meta} title={elapsedTip}>{elapsedText}</span>}
+      </div>
+
+      {card.rows.length > 0 && (
+        <div className={styles.rows}>
+          {card.rows.map(row => {
+            const pct = rowPct(row);
+            return (
+              <div key={row.id} className={`${styles.row} ${rowTone(row, card.status)}`}>
+                {(card.rows.length > 1 || !row.label) && (
+                  <span className={styles.rowLabel}>{row.label ?? row.id}</span>
+                )}
+                {row.step !== undefined && (
+                  <span className={styles.step}>{row.step}{row.max ? `/${row.max}` : ''}</span>
+                )}
+                {pct !== undefined && (
+                  <span className={styles.bar}><span className={styles.barFill} style={{ width: `${pct}%` }} /></span>
+                )}
+                {row.state && <span className={styles.state}>{row.state}</span>}
+                <span className={styles.message} title={row.message}>{row.message}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {card.lastLine && (
+        <div className={styles.lastLine} title={`Latest output line: ${card.lastLine}`}>{card.lastLine}</div>
+      )}
+      {card.rows.length === 0 && !card.lastLine && (
+        card.command
+          // Nothing printed yet: the command itself is the best description.
+          ? <div className={styles.lastLine} title={card.command}>$ {card.command.split('\n')[0]}</div>
+          : <div className={styles.empty}>{running ? 'No output yet' : 'No output'}</div>
+      )}
+
+      {card.lineCount > 0 && (
+        <button type="button" className={styles.historyToggle} onClick={toggle}
+          title={`${card.lineCount} output ${card.lineCount === 1 ? 'line' : 'lines'} so far${card.lastAt ? `; the newest arrived at ${clock(card.lastAt)}` : ''}`}>
+          {open ? 'Hide' : 'Show'} history · {card.lineCount} output {card.lineCount === 1 ? 'line' : 'lines'}
+          {card.lastAt ? ` · updated ${clock(card.lastAt)}` : ''}
+        </button>
+      )}
+      {open && (
+        <div className={styles.history}>
+          {loading && lines.length === 0 && <div className={styles.empty}>Loading…</div>}
+          {!loading && lines.length === 0 && <div className={styles.empty}>No saved history</div>}
+          {lines.map((e, i) => (
+            <div key={i} className={styles.historyLine}>
+              <span className={styles.historyTime} title="When this line arrived">{clock(e.at)}</span>
+              {e.row ? (
+                <span className={styles.historyText}>
+                  <span className={styles.historyId}>{e.row.label ?? e.row.id}</span>
+                  {e.row.step !== undefined && ` ${e.row.step}${e.row.max ? `/${e.row.max}` : ''}`}
+                  {e.row.state && <span className={styles.historyState}> {e.row.state}</span>}
+                  {e.row.message && ` — ${e.row.message}`}
+                </span>
+              ) : (
+                <span className={styles.historyText}>{e.text}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface DockProps {
+  cards: BackgroundProgress[];
+  sessionId: string;
+}
+
+/** A finished card's inline spot is wherever it was launched — often far up
+ *  the feed, and pushed cards (Codex) have none — so the dock keeps a one-line
+ *  "finished" entry this long, or the end goes unnoticed. */
+const FINISHED_VISIBLE_MS = 10 * 60 * 1000;
+
+/** A running card with no progress rows and nothing printed for this long is a
+ *  service (dev server, browser, log tail), not a watch: it keeps one line in
+ *  the dock instead of a full card. */
+const QUIET_AFTER_MS = 5 * 60 * 1000;
+
+function isQuietService(c: BackgroundProgress, now: number): boolean {
+  if (c.rows.length > 0) return false;
+  const lastMs = c.lastAt ?? (c.startedAt ? Date.parse(c.startedAt) : NaN);
+  return Number.isFinite(lastMs) && now - lastMs > QUIET_AFTER_MS;
+}
+
+/** Running background commands, pinned between the conversation and the
+ *  composer so their progress stays in view while the chat scrolls. Each card
+ *  moves back into the feed (inline, at its launch point) once it finishes. */
+export function ProgressDock({ cards, sessionId }: DockProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const now = Date.now();
+  const allRunning = cards.filter(c => c.status === 'running');
+  const running = allRunning.filter(c => !isQuietService(c, now));
+  const services = allRunning.filter(c => isQuietService(c, now));
+  const finished = cards.filter(c => c.status !== 'running'
+    && c.endedAt !== undefined && now - c.endedAt < FINISHED_VISIBLE_MS);
+  // Drops finished cards once their window passes; moves quiet ones to services.
+  useTick(finished.length > 0 || allRunning.length > 0 ? 30_000 : null);
+  if (allRunning.length === 0 && finished.length === 0) return null;
+  return (
+    <div className={styles.dock}>
+      <button type="button" className={styles.dockHeader} onClick={() => setCollapsed(c => !c)}>
+        <span className={styles.dockTitle}>{allRunning.length > 0 ? 'Running in background' : 'Background finished'}</span>
+        <span className={styles.dockCount}>{allRunning.length > 0 ? allRunning.length : finished.length}</span>
+        <span className={styles.dockToggle}>{collapsed ? 'Expand' : 'Collapse'}</span>
+      </button>
+      <div className={styles.dockBody}>
+        {running.map(c => (
+          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant={collapsed ? 'line' : 'docked'} />
+        ))}
+        {services.length > 0 && <div className={styles.dockGroup}>Long-running · no output for 5+ min</div>}
+        {services.map(c => (
+          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="line" />
+        ))}
+        {finished.length > 0 && allRunning.length > 0 && <div className={styles.dockGroup}>Finished</div>}
+        {finished.map(c => (
+          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="line" />
+        ))}
+      </div>
+    </div>
+  );
+}

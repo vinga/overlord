@@ -13,13 +13,24 @@ import { focusBridgeWindow } from '../pty/windowFocus.js';
 import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { serializeGrid } from '../pty/screenGrid.js';
-import { isWorkerIcon, type WorkerIcon } from '../types.js';
+import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
+import { AGY_BIN, antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
 import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog as hasShellHistory } from '../pty/shellHistoryLog.js';
+import { renderShellHistory } from '../pty/shellHistoryRender.js';
 import { archiveManager } from '../archive/archiveManager.js';
-import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, subscribeTerminal, clearClientState } from './wsClientState.js';
+import { macSpeechRelay } from '../speech/macSpeech.js';
+import { wsVisible, wsSnapshotOptOut, wsTermSubs, wsFocus, wsLogSubs, wsLite, subscribeTerminal, clearClientState, clampLiteInterval, isLiteBusy } from './wsClientState.js';
+import { prepareLiteUpdate } from '../session/liteUpdates.js';
+import { toLiteSnapshot, clampFeedLimit, LITE_FEED_DEFAULT } from '../session/liteSnapshot.js';
 import { findTranscriptPath, findTranscriptPathAnywhere, resolveResumableSessionId } from '../session/transcriptReader.js';
 import { buildOpencodeResumeArgs, findLatestOpencodeSessionId } from '../session/opencodeSession.js';
-import { findLatestCodexRollout } from '../session/codexSession.js';
+import {
+  buildCodexResumeArgs,
+  buildCodexResumeCommand,
+  buildCodexSpawnArgs,
+  findCodexRolloutBySessionId,
+  scheduleCodexTranscriptCapture,
+} from '../session/codexSession.js';
 import { sessionStore } from '../session/sessionStore.js';
 import { restoreCanonicalFromShadow, SHADOW_ROOT_DIR } from '../session/transcriptShadow.js';
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
@@ -51,6 +62,8 @@ export interface WsHandlerContext {
 // feels slow. If no BSU is present we return [] and rely on the SIGWINCH nudge
 // to produce the next full frame.
 const BSU_MARKER = Buffer.from('\x1b[?2026h');
+/** How long a resize-triggered TUI redraw is ignored for WAITING→WORKING promotion. */
+const RESIZE_REDRAW_MS = 1500;
 /** Slice the replay buffer from the last synchronized-output frame start.
  *
  *  NOTE: the current Claude CLI does not emit BSU, so this returns [] in
@@ -71,20 +84,36 @@ function stripInternalMarkers(name: string): string {
   return name.replace(/___(?:BRG|OVR):[A-Za-z0-9_-]*/g, '').replace(/[-_\s]+$/, '').trim();
 }
 
-function resolveCliProvider(provider?: string): 'claude' | 'opencode' | 'codex' {
-  if (provider === 'opencode') return 'opencode';
-  if (provider === 'codex') return 'codex';
-  return 'claude';
+function resolveCliProvider(provider?: string): 'claude' | ManagedProvider {
+  return isManagedProvider(provider) ? provider : 'claude';
 }
 
-/** Providers spawned as a plain managed PTY (own binary, no `--name` marker,
- *  no transcript link). Claude keeps its own marker-based spawn path. */
-function isManagedProvider(p: string | undefined): p is 'opencode' | 'codex' {
-  return p === 'opencode' || p === 'codex';
+function managedProviderLabel(p: ManagedProvider): string {
+  return p === 'opencode' ? 'OpenCode' : p === 'antigravity' ? 'Antigravity' : 'Codex';
 }
 
-function managedProviderLabel(p: 'opencode' | 'codex'): string {
-  return p === 'opencode' ? 'OpenCode' : 'Codex';
+/** The executable a managed provider's PTY runs. */
+function managedProviderBinary(p: ManagedProvider): string {
+  return p === 'antigravity' ? AGY_BIN : p;
+}
+
+function managedSpawnArgs(p: ManagedProvider, ptyId: string): string[] {
+  if (p === 'codex') return buildCodexSpawnArgs(ptyId);
+  if (p === 'antigravity') return buildAntigravitySpawnArgs();
+  return [];
+}
+
+function managedResumeArgs(p: ManagedProvider, providerSessionId: string | undefined, ptyId: string): string[] {
+  if (p === 'opencode') return buildOpencodeResumeArgs(providerSessionId);
+  if (p === 'antigravity') return buildAntigravityResumeArgs(providerSessionId);
+  return buildCodexResumeArgs(providerSessionId, ptyId);
+}
+
+/** Shell command that resumes a managed session in an external terminal. */
+function managedResumeCommand(p: ManagedProvider, providerSessionId: string | undefined): string {
+  if (p === 'opencode') return `opencode ${providerSessionId ? `--session ${providerSessionId}` : '--continue'}`;
+  if (p === 'antigravity') return buildAntigravityResumeCommand(providerSessionId);
+  return buildCodexResumeCommand(providerSessionId);
 }
 
 // Returns { pid, killable } for an existing `claude --resume <sessionId>` process.
@@ -141,36 +170,6 @@ function scheduleOpencodeSessionIdCapture(
   }, 1000);
 }
 
-/**
- * Codex writes its rollout jsonl only once the session is under way, so poll
- * for it after spawn and attach it to the session. Without this the worker is
- * terminal-only — no conversation, no transcript-driven state.
- */
-function scheduleCodexTranscriptCapture(
-  stateManager: StateManager,
-  sessionId: string,
-  cwd: string,
-  startedAfterMs: number,
-): void {
-  // Codex only writes the rollout on the first turn, which may be minutes after
-  // spawn (or never, if the user just looks at the TUI). Poll fast at first,
-  // then back off to 10s and keep going until the session is linked or closed.
-  let attempts = 0;
-  const tick = () => {
-    attempts += 1;
-    const session = stateManager.getSession(sessionId);
-    if (!session || session.state === 'closed' || session.transcriptPath) return;
-    const found = findLatestCodexRollout(cwd, startedAfterMs);
-    if (found) {
-      stateManager.attachProviderTranscript(sessionId, found.transcriptPath, found.sessionId);
-      console.log(`[codex] linked ${sessionId.slice(0, 18)} → ${found.transcriptPath}`);
-      return;
-    }
-    setTimeout(tick, attempts < 30 ? 1000 : 10_000).unref?.();
-  };
-  setTimeout(tick, 1000).unref?.();
-}
-
 export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContext): void {
   const {
     stateManager,
@@ -191,13 +190,31 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
 
   let autoResumeTriggered = false;
 
-  // Codex sessions that outlived a server restart (or were spawned before the
-  // capture existed) carry no transcriptPath — re-run the link attempt for each.
+  // Codex sessions hydrated at boot without a transcript: re-link by codex
+  // session id where we know it. Deliberately NOT a "newest rollout in this
+  // cwd" scan — a session whose PTY died would otherwise claim the rollout of
+  // whichever codex worker starts next in the same directory.
   for (const sessionId of stateManager.getAllSessionIds()) {
     const session = stateManager.getSession(sessionId);
+    if (session?.provider === 'antigravity' && !session.transcriptPath && session.providerSessionId) {
+      const p = antigravityTranscriptPath(session.providerSessionId);
+      if (fs.existsSync(p)) stateManager.attachProviderTranscript(sessionId, p, session.providerSessionId);
+      continue;
+    }
     if (!session || session.provider !== 'codex') continue;
-    if (session.transcriptPath || session.state === 'closed' || session.pid <= 0) continue;
-    scheduleCodexTranscriptCapture(stateManager, sessionId, session.cwd, session.startedAt);
+    if (session.transcriptPath && (session.activityFeed?.length ?? 0) > 0) continue;
+    // The path recorded on the lineage entry is authoritative; the id scan is
+    // the fallback for records written before the path was persisted.
+    const rec = session.overlordId ? sessionStore.getByOverlordId(session.overlordId) : undefined;
+    const storedPath = session.transcriptPath
+      ?? rec?.lineage.history.find(h => h.sessionId === sessionId)?.transcriptPath;
+    if (storedPath && fs.existsSync(storedPath)) {
+      stateManager.attachProviderTranscript(sessionId, storedPath, session.providerSessionId);
+      continue;
+    }
+    if (!session.providerSessionId) continue;
+    const found = findCodexRolloutBySessionId(session.providerSessionId);
+    if (found) stateManager.attachProviderTranscript(sessionId, found.transcriptPath, found.sessionId);
   }
 
   // Per-WS visibility/subscription state lives in wsClientState.ts — shared
@@ -211,7 +228,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     stateManager.getPrCache().setPollingEnabled(anyVisible);
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     // Trigger auto-resume on the first client connection. Defer to the next
     // tick so the snapshot/log:history sends below run first — otherwise the
     // synchronous prefix of autoResumePtySessions delays the first frames the
@@ -232,12 +249,39 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     wsVisible.set(ws, true);
     recomputePolling();
 
-    const snapshot = stateManager.getSnapshot();
-    ws.send(JSON.stringify({ type: 'snapshot', ...snapshot }));
-    ws.send(JSON.stringify({ type: 'log:history', entries: getLogBuffer() }));
+    // A phone declares itself in the URL, so even the first frame is the small
+    // snapshot rather than the full one.
+    const isLite = /[?&]lite=1(?:&|$)/.test(req.url ?? '');
+    if (isLite) wsLite.set(ws, {
+      feedLimit: LITE_FEED_DEFAULT, lastSentAt: 0, lastPayload: '', timer: null,
+      updates: new URL(req.url ?? '/', 'http://localhost').searchParams.get('delta') === '1' ? {} : undefined,
+      minIntervalMs: clampLiteInterval(new URL(req.url ?? '/', 'http://localhost').searchParams.get('intervalMs')),
+      autoUpdates: new URL(req.url ?? '/', 'http://localhost').searchParams.get('autoUpdates') === '1',
+    });
+
+    /** The snapshot this client should get: lite for a phone, full otherwise. */
+    const sendSnapshot = (focusOvrId?: string): void => {
+      if (ws.readyState !== ws.OPEN) return;
+      const full = stateManager.getSnapshot(focusOvrId);
+      const lite = wsLite.get(ws);
+      if (!lite) { ws.send(JSON.stringify({ type: 'snapshot', ...full })); return; }
+      const next = toLiteSnapshot(full, lite.feedLimit, focusOvrId);
+      const payload = lite.updates ? prepareLiteUpdate(lite.updates, next, focusOvrId, true)! : JSON.stringify({ type: 'snapshot', ...next });
+      if (lite.timer) clearTimeout(lite.timer);
+      lite.timer = null;
+      lite.timerDueAt = undefined;
+      lite.wasBusy = isLiteBusy(full.rooms.flatMap(r => r.sessions), focusOvrId);
+      lite.lastPayload = payload;
+      lite.lastSentAt = Date.now();
+      ws.send(payload);
+    };
+
+    sendSnapshot();
 
     // Replay active PTY session links so the terminal tab shows on fresh connects / reloads.
     // Keyed by ovrId → ptyId; include claudeSessionId so client can route messages.
+    // A phone has no terminal: it still joins the session map (so injects
+    // route), but is not sent the link messages.
     const wsSessions = wsSessionMap.get(ws)!;
     for (const [ovrId, ptySessionId] of ovrToPty) {
       if (!ptyManager.has(ptySessionId)) continue; // skip dead PTYs
@@ -245,6 +289,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       const claudeSessionId = claudeSession?.sessionId ?? ovrId;
       wsSessions.add(ovrId);
       wsSessions.add(ptySessionId);
+      if (isLite) continue;
       sendToClient(ws, { type: 'terminal:linked', ovrId, ptySessionId, claudeSessionId, replay: true });
       // Intentionally do NOT dump the full ptyOutputBuffer here. The client
       // triggers `terminal:replay` when xterm mounts (useTerminal.registerOutputHandler),
@@ -254,6 +299,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
     // Replay active bridge session links (bridge sessions don't use ptyManager).
     // Bridge ovrId is stored on the session's overlordId field.
     for (const [bridgeSessionId] of Object.entries(stateManager.deriveBridgeRegistry())) {
+      if (isLite) break;
       const bridgeSess = stateManager.getSession(bridgeSessionId);
       const bridgeOvrId = bridgeSess?.overlordId ?? bridgeSessionId;
       sendToClient(ws, { type: 'terminal:linked', ovrId: bridgeOvrId, ptySessionId: `bridge-${bridgeSessionId}`, claudeSessionId: bridgeSessionId, replay: true });
@@ -278,8 +324,24 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // Hidden tabs are skipped by snapshot broadcasts — push a fresh
         // snapshot on the hidden→visible flip so the tab never shows stale state.
         if (visible && !wasVisible && !wsSnapshotOptOut.has(ws)) {
-          sendToClient(ws, { type: 'snapshot', ...stateManager.getSnapshot(wsFocus.get(ws)) });
+          sendSnapshot(wsFocus.get(ws));
         }
+        return;
+      }
+
+      // Native macOS speech-to-text (packages/speech-mac). The helper holds the
+      // microphone only while at least one socket is subscribed.
+      if (type === 'speech:start') {
+        const lang = typeof msg.lang === 'string' && msg.lang ? msg.lang : 'en-US';
+        macSpeechRelay.start(ws, m => sendToClient(ws, m), lang);
+        return;
+      }
+      if (type === 'speech:stop') {
+        macSpeechRelay.stop(ws);
+        return;
+      }
+      if (type === 'speech:reset') {
+        macSpeechRelay.reset(ws);
         return;
       }
 
@@ -287,6 +349,13 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       // the 300–600 KB snapshot stream.
       if (type === 'snapshot:optout') {
         wsSnapshotOptOut.add(ws);
+        return;
+      }
+
+      // Server logs on demand: history now, entries from here on.
+      if (type === 'logs:subscribe') {
+        wsLogSubs.add(ws);
+        sendToClient(ws, { type: 'log:history', entries: getLogBuffer() });
         return;
       }
 
@@ -299,8 +368,29 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const ovrId = typeof msg.ovrId === 'string' && msg.ovrId ? msg.ovrId : undefined;
         const prev = wsFocus.get(ws);
         if (ovrId) wsFocus.set(ws, ovrId); else wsFocus.delete(ws);
-        if (prev !== ovrId && !wsSnapshotOptOut.has(ws)) {
-          sendToClient(ws, { type: 'snapshot', ...stateManager.getSnapshot(ovrId) });
+        // A phone also says how much of the feed it wants ("Show earlier").
+        const lite = wsLite.get(ws);
+        let limitChanged = false;
+        if (lite && typeof msg.autoUpdates === 'boolean' && lite.autoUpdates !== msg.autoUpdates) {
+          lite.autoUpdates = msg.autoUpdates;
+          limitChanged = true;
+        }
+        if (lite && msg.minIntervalMs !== undefined) {
+          const interval = clampLiteInterval(msg.minIntervalMs);
+          if (interval !== lite.minIntervalMs) {
+            lite.minIntervalMs = interval;
+            if (lite.timer) clearTimeout(lite.timer);
+            lite.timer = null;
+            limitChanged = true;
+          }
+        }
+        if (lite && msg.feedLimit !== undefined) {
+          const feedLimit = clampFeedLimit(msg.feedLimit);
+          limitChanged = limitChanged || feedLimit !== lite.feedLimit;
+          lite.feedLimit = feedLimit;
+        }
+        if ((prev !== ovrId || limitChanged) && !wsSnapshotOptOut.has(ws)) {
+          sendSnapshot(ovrId);
         }
         return;
       }
@@ -336,13 +426,15 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
 
           broadcastRaw({ type: 'terminal:spawned', sessionId, pid: 0 });
           try {
-            ptyManager.spawn(sessionId, cwd, cols, rows, [], provider);
+            ptyManager.spawn(sessionId, cwd, cols, rows, managedSpawnArgs(provider, sessionId), managedProviderBinary(provider));
             const pid = ptyManager.getPid(sessionId) ?? 0;
             if (pid) stateManager.setPid(sessionId, pid);
             log('pty:started', `${managedProviderLabel(provider)} PTY session started`, { sessionId, sessionName: name ?? sessionId.slice(0, 8) });
             broadcastRaw({ type: 'terminal:linked', ovrId: sessionId, ptySessionId: sessionId, claudeSessionId: sessionId });
             if (provider === 'opencode') {
               scheduleOpencodeSessionIdCapture(stateManager, sessionId, cwd, startedAfterMs);
+            } else if (provider === 'antigravity') {
+              scheduleAntigravityTranscriptCapture(stateManager, sessionId);
             } else {
               scheduleCodexTranscriptCapture(stateManager, sessionId, cwd, startedAfterMs);
             }
@@ -404,12 +496,32 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           ovrToPty.set(ptySessionId, ptySessionId);
           ptyToOvr.set(ptySessionId, ptySessionId);
 
+          // Managed PTYs are keyed by the session id, so a second spawn would
+          // overwrite the map entry while the first TUI keeps running and
+          // painting into the same output stream — two agents on one thread
+          // and a flickering terminal. Reattach to the live one instead.
+          if (ptyManager.has(ptySessionId)) {
+            ptyManager.resize(ptySessionId, cols, rows);
+            // The TUI is alive but the session can still read CLOSED; without
+            // this the resume click reattaches and nothing visibly changes.
+            if (targetSession.state === 'closed') {
+              stateManager.reviveManagedProviderSession(resumeSessionId, ptyManager.getPid(ptySessionId) ?? targetSession.pid);
+            }
+            sendToClient(ws, { type: 'terminal:spawned', sessionId: ptySessionId, pid: ptyManager.getPid(ptySessionId) ?? 0 });
+            broadcastRaw({
+              type: 'terminal:linked',
+              ovrId: targetSession.overlordId ?? resumeSessionId,
+              ptySessionId,
+              claudeSessionId: resumeSessionId,
+            });
+            console.log(`[terminal:resume] ${managedProviderLabel(provider)} PTY ${resumeSessionId.slice(0, 18)} already live — reattached`);
+            return;
+          }
+
           sendToClient(ws, { type: 'terminal:spawned', sessionId: ptySessionId, pid: 0 });
           try {
-            const resumeArgs = provider === 'opencode'
-              ? buildOpencodeResumeArgs(targetSession.providerSessionId)
-              : ['resume', '--last'];
-            ptyManager.spawn(ptySessionId, cwd, cols, rows, resumeArgs, provider);
+            const resumeArgs = managedResumeArgs(provider, targetSession.providerSessionId, ptySessionId);
+            ptyManager.spawn(ptySessionId, cwd, cols, rows, resumeArgs, managedProviderBinary(provider));
             const pid = ptyManager.getPid(ptySessionId) ?? 0;
             stateManager.reviveManagedProviderSession(resumeSessionId, pid);
             log('pty:started', `${managedProviderLabel(provider)} PTY session resumed`, {
@@ -424,9 +536,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
             });
             if (provider === 'opencode' && !targetSession.providerSessionId) {
               scheduleOpencodeSessionIdCapture(stateManager, resumeSessionId, cwd, startedAfterMs);
+            } else if (provider === 'antigravity') {
+              scheduleAntigravityTranscriptCapture(stateManager, resumeSessionId, { replaceExisting: true });
             } else if (provider === 'codex') {
               // `codex resume` continues into a fresh rollout file — re-link.
-              scheduleCodexTranscriptCapture(stateManager, resumeSessionId, cwd, startedAfterMs);
+              scheduleCodexTranscriptCapture(stateManager, resumeSessionId, cwd, startedAfterMs, { replaceExisting: true });
             }
           } catch (err) {
             ovrToPty.delete(ptySessionId);
@@ -575,11 +689,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         if (resolvedExternal && externalResumeId !== sessionId) {
           console.log(`[open-external] ${sessionId.slice(0, 8)} jsonl missing — falling back to ancestor ${externalResumeId.slice(0, 8)}`);
         }
-        const command = provider === 'opencode'
-          ? `opencode ${session?.providerSessionId ? `--session ${session.providerSessionId}` : '--continue'}`
-          : provider === 'codex'
-            ? 'codex resume --last'
-            : `claude --resume ${externalResumeId} --name "${sessionName.replace(/"/g, '')}"`;
+        const command = isManagedProvider(provider)
+          ? managedResumeCommand(provider, session?.providerSessionId)
+          : `claude --resume ${externalResumeId} --name "${sessionName.replace(/"/g, '')}"`;
         console.log(`[open-external] sessionId=${sessionId} cwd=${cwd}`);
         stateManager.setSessionType(sessionId, 'plain');
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${sessionName}`, sessionId)
@@ -606,11 +718,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         if (resolvedBridge && bridgeResumeId !== sessionId) {
           console.log(`[open-bridged] ${sessionId.slice(0, 8)} jsonl missing — falling back to ancestor ${bridgeResumeId.slice(0, 8)}`);
         }
-        const resumeCmd = provider === 'opencode'
-          ? `opencode ${session?.providerSessionId ? `--session ${session.providerSessionId}` : '--continue'}`
-          : provider === 'codex'
-            ? 'codex resume --last'
-            : `claude --resume ${bridgeResumeId} --name "${safeName}___BRG:${marker}"`;
+        const resumeCmd = isManagedProvider(provider)
+          ? managedResumeCommand(provider, session?.providerSessionId)
+          : `claude --resume ${bridgeResumeId} --name "${safeName}___BRG:${marker}"`;
         const command = `"${bridgePath}" --pipe overlord-${marker} -- ${resumeCmd}`;
         console.log(`[open-bridged] sessionId=${sessionId} marker=${marker}`);
         openTerminalWindow(cwd, command, `Bridge: ${sessionName}`, undefined, false)
@@ -634,7 +744,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const cwdName = name || cwd.split(/[\\/]/).pop() || 'New';
         const safeCwdName = cwdName.replace(/"/g, '');
         console.log(`[open-new] cwd=${cwd} name=${cwdName} mode=${mode ?? 'default'}`);
-        const command = isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
+        const command = provider === 'antigravity'
+          ? [AGY_BIN, ...buildAntigravitySpawnArgs()].join(' ')
+          : isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${cwdName}`, undefined, mode !== 'plain')
           .then(() => sendToClient(ws, { type: 'terminal:new-opened' }))
           .catch((err) => sendToClient(ws, { type: 'terminal:error', message: `Failed to open terminal: ${(err as Error).message}` }));
@@ -889,6 +1001,8 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         subscribeTerminal(ws, ovrId);
         const claudeSession = stateManager.getActiveClaudeByOvr(ovrId) ?? stateManager.getSession(ovrId);
         const claudeSessionId = claudeSession?.sessionId ?? ovrId;
+        // The TUI redraws on SIGWINCH; opening a session must not read as work.
+        stateManager.suppressPtyPromotion(claudeSessionId, RESIZE_REDRAW_MS);
         if (stateManager.isBridge(claudeSessionId)) {
           void resizeAndNudgeBridgePipe(claudeSessionId, cols, rows);
         } else {
@@ -925,6 +1039,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
             sendToClient(ws, { type: 'terminal:output', sessionId: ovrId, data: encoded });
           }
           console.log(`[terminal:replay] bridge nudge for ovrId=${ovrId.slice(0, 8)} cols=${cols} rows=${rows} bufChunks=${buf?.length ?? 0} sliceChunks=${slice.length}`);
+          stateManager.suppressPtyPromotion(claudeSessionId, RESIZE_REDRAW_MS);
           if (cols > 0 && rows > 0) {
             void resizeAndNudgeBridgePipe(claudeSessionId, cols, rows).then(ok => {
               console.log(`[terminal:replay] nudge result: ${ok ? 'ok' : 'FAILED'} for ovrId=${ovrId.slice(0, 8)}`);
@@ -969,7 +1084,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // This covers both historyOnly revived sessions and fresh reconnects where the
         // in-memory ring buffer was lost across a server restart.
         if (isRaw && replaySlice.length === 0 && hasShellHistory(ovrId)) {
-          const diskLog = readShellHistory(ovrId);
+          // Raw bytes were recorded at the PTY's width back then; replaying them
+          // into a narrower xterm wraps every zsh prompt into fragments.
+          const diskLog = Buffer.from(await renderShellHistory(readShellHistory(ovrId), cols));
           const banner = claudeSession?.historyOnly
             ? `\r\n\x1b[2m── restored shell history · ${new Date().toISOString()} · click "Restart shell" to start a live session ──\x1b[0m\r\n`
             : `\r\n\x1b[2m── restored shell history · ${new Date().toISOString()} ──\x1b[0m\r\n`;
@@ -1069,7 +1186,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           sendToClient(ws, {
             type: 'terminal:error',
             sessionId,
-            message: `${managedProviderLabel(targetSession!.provider as 'opencode' | 'codex')} clone is not supported yet.`,
+            message: `${managedProviderLabel(targetSession!.provider as ManagedProvider)} clone is not supported yet.`,
           });
           return;
         }
@@ -1167,6 +1284,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
       // and be reconnectable from other tabs. Only clean up the session map.
       wsSessionMap.delete(ws);
       clearClientState(ws);
+      macSpeechRelay.stop(ws);
       recomputePolling();
     });
   });

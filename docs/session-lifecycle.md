@@ -20,6 +20,13 @@
 - `purgeStaleOverlordSessionFiles()` runs 30s after boot, then daily. Deletes records whose transcripts are missing or older than 2 days — **but only when the ovrId is not hydrated into `this.sessions`**. Since boot hydrates every active record with a transcript, only truly orphaned records (hydration failed) drop. Do not revive cwd-keyed or `lastActivity`-based purges.
 - **`.tmp` sweep.** `sessionStore.loadAll()` unlinks any leftover `*.tmp` in `active/` and `archive/` dirs before loading — crashed `atomic-write` calls leave these behind and they get mistaken for live records by casual inspection.
 
+## Archive: last opened & bulk delete
+
+- `OverlordSession.archive.lastOpenedAt` (ISO, optional) is stamped by `archiveManager.markOpened()` when an archived transcript is viewed (`GET /api/archive/:sessionId/transcript`) or cloned (`clone-prepare`), at most once per hour. Hover stats and search do not stamp.
+- The Archive tab's "Older than N days · Delete K" (`BulkPurge`, `selectOldArchives` in `client/src/lib/olderThan.ts`) deletes sessions whose `max(archivedAt, lastOpenedAt)` is older than N days. Notes are never selected. Manual only, two-step confirm; it calls `DELETE /api/archive/:sessionId` per session. No timer.
+- **Global cleanup** (Settings → General → Cleanup, `client/src/components/CleanupSettings.tsx`): the same two deletes across every room, plus "Archive old sessions". Its candidates come from `GET /api/cleanup/stale-sessions?days=N` (`selectStaleSessions` in `server/src/session/staleSessions.ts`): `closed`, no live PTY, not a note, transcript mtime older than N days; unknown age is never selected. Each action previews the list per room before a second click runs it, through the existing per-item endpoints (archive 2 at a time). Manual only.
+- Archiving a `closed` session never signals its recorded pid — the process is gone and the pid may have been reused.
+
 ## PTY Liveness in Snapshots
 
 - `sessionType: 'embedded'` on `OverlordSession` is **persisted** and outlives a server restart, but the corresponding PTY (tracked only in the in-memory `ovrToPty` map in `index.ts`) does NOT. After restart, every embedded record is PTY-less until the user re-spawns one.
@@ -31,10 +38,25 @@
 
 Gated on `autoResumeOnRestart` (settings) or `OVERLORD_AUTO_RESUME=1`; fired once on the first client WebSocket connection (`wsHandler.ts`), not at boot, so the user is connected to receive the resumed terminals' output. `autoResumePtySessions` only resumes sessions named by a **live-set record** — `getPtySessionsToResume()` alone returns every closed embedded session ever, which would spawn a claude per stale card. Two records exist, both under `~/.claude/overlord/`:
 
-1. **`live-at-shutdown.json`** — written by `shutdown()` (SIGTERM / SIGINT / **SIGHUP**) as the *first* step, before any `await`. The flushes that follow can be out-raced by a logout/restart grace period, and a lost capture means nothing resumes. Consumed once at boot (`index.ts`), then deleted.
-2. **`live-pty.json`** — a 15s write-on-change heartbeat mirror of `ovrToPty` (+ each PTY child's pid). Covers the deaths where `shutdown()` never runs: computer restart, panic, `kill -9`. Only consulted when record 1 is absent, and only trusted when **all three** guards in `consumeLivePtyFallback()` pass: non-empty entries; younger than 24h; and either written before the current OS boot (`mtime < now - os.uptime()`, so every child it names is gone) or every recorded pid is dead. A rejected heartbeat is still consumed, so it can't be retried next boot.
+1. **`live-at-shutdown.json`** — written by `shutdown()` (SIGTERM / SIGINT / **SIGHUP**) as the *first* step, before any `await`. The flushes that follow can be out-raced by a logout/restart grace period, and a lost capture means nothing resumes. It is a **durable queue, not a read-once file**: boot reads it without deleting (`readLiveAtShutdown`), `persistResumeQueue` rewrites it as *live now + still waiting* after every resumed session, and it is deleted only when the queue has drained (or at boot when auto-resume is off). A server that dies again before resuming — a second restart mid-boot, `kill -9` — therefore leaves the remainder on disk for the next boot; deleting on read used to lose every session in that case. At shutdown the capture is the live PTY set **plus** the previous capture's sessions that auto-resume has not brought back yet (`pendingResumeEntries` → `mergeForShutdown`): the queue runs 2 at a time, so a restart mid-resume would otherwise keep only the sessions already back. A carried entry keeps its original `capturedAt` and is dropped after 24h; a session whose resume failed is not carried.
+2. **`live-pty.json`** — a 15s heartbeat mirror of `ovrToPty` (+ each PTY child's pid), rewritten on change and otherwise mtime-touched — the age guard reads mtime as "server last alive", so an unchanged set must not go stale overnight. Covers the deaths where `shutdown()` never runs: computer restart, panic, `kill -9`. Merged with record 1 on every boot (after an unclean death mid-queue, record 1 holds the sessions still waiting and the heartbeat the ones already back), and only trusted when **all three** guards in `consumeLivePtyFallback()` pass: non-empty entries; younger than 24h; and either written before the current OS boot (`mtime < now - os.uptime()`, so every child it names is gone) or every recorded pid is dead. A rejected heartbeat is still consumed, so it can't be retried next boot.
 
-A clean shutdown deletes the heartbeat — record 1 wins whenever it exists. Node's default action for SIGHUP is instant death; **do not remove the SIGHUP handler**, it is the whole reason a computer restart resumes at all (a closing terminal hangs up the controlling tty).
+**Order:** 2 at a time; the sessions you typed in most recently come first (`orderByRecency` → `lastTypedMessageAt`: the newest `user` line in the last 1 MB of the transcript that is not a tool result or a `<…>` harness line), then the rest by transcript mtime. Codex/opencode: mtime only.
+
+A clean shutdown deletes the heartbeat, so after one the merge is a no-op. Node's default action for SIGHUP is instant death; **do not remove the SIGHUP handler**, it is the whole reason a computer restart resumes at all (a closing terminal hangs up the controlling tty).
+
+## PTY host: sessions that survive a server restart
+
+Optional, `settings.persistentPtys` (Settings → General → Startup & Resume; `OVERLORD_PTYD=1|0` overrides), read at server start; macOS/Linux only. Off, terminals are children of the server as above.
+
+On, the terminals live in the **PTY host** (`server/src/ptyd/host.ts`): a detached process (own session, ignores SIGTERM/SIGHUP/SIGINT) that runs the same `PtyManager` and talks JSON lines over `~/.claude/overlord/ptyd.sock` (`ptyd/protocol.ts`). The server uses `RemotePtyManager` (`ptyd/remotePtyManager.ts`) — same surface and events as `PtyManager`, so the rest of the server does not know — and starts the host when the socket does not answer. Log: `/tmp/overlord-ptyd.log`.
+
+- **Mapping survives:** `ovrToPty` is an `OvrToPtyMap` whose `set` also tells the host the PTY's ovrId (`owner`), before or after the spawn.
+- **Restart:** `shutdown()` leaves the sessions (`killAll` is a no-op). At boot the host's `hello` lists its PTYs (`adopted`): `index.ts` maps them back, replays each one's last 512 KB into the screen grid, and nudges a redraw (resize rows−1, then back) 1.5 s later. Their pids are passed to `reapPreviousInstance(keepPids)`, and their ovrIds are filtered out of the auto-resume queue.
+- **Host lost** (crash, `ovr ptyd stop`): every live PTY gets an `exit`; the heartbeat then lets auto-resume bring them back on the next start.
+- **Turning it off:** the next start finds the host socket and sends `stop` (`stopStrayHost`), so its sessions do not run on unseen; auto-resume resumes them in-process.
+- **Code changes:** the host keeps the code it started with (`codeVersion()` = hash of host, protocol and `ptyManager`). `GET /api/ptyd` reports `hostOutdated`; only stopping the host (which ends the sessions) updates it.
+- `ovr ptyd status|stop`, `GET /api/ptyd`, `POST /api/ptyd/stop`.
 
 ## /clear Detection
 
@@ -46,3 +68,35 @@ A clean shutdown deletes the heartbeat — record 1 wins whenever it exists. Nod
 4. **UI-injected** (`transcriptWatcher.ts`): explicit pending clear via `consumePendingClearReplacement()`
 
 **Do NOT add** new /clear detection paths. CWD matching, transcript scanning, orphan scans, bridge marker suffix — all removed (raced and caused cascading bugs). Fix existing 4 paths instead.
+
+## Working vs waiting: read from the turn
+
+A Claude session's `working` / `waiting` comes from where its transcript stands in the turn (`session/turnState.ts`), not from how long the file has been quiet.
+
+- Claude Code records the boundaries: an assistant entry has `stop_reason: "tool_use"` while the turn continues and `"end_turn"` (or another terminal reason) when it ends, followed by a `system` entry with subtype `turn_duration`.
+- `scanTurn()` finds the last entry that belongs to the conversation. Bookkeeping entries (`api-request`, `attachment`, `mode`, …), sidechain entries and `isMeta` user entries are stepped over — taking whichever entry was written last made a running turn read as idle.
+- `turnPhase()`: `ended` → `waiting` at once; `open` (a tool call is out, a tool result or the user's message is waiting for the model) → `working` with no timer; `unknown` (no `stop_reason`, local commands, compaction summaries) → the old age-based rules.
+- Unchanged: `AskUserQuestion`, the permission heuristic for a pending non-long-running tool outside bypass mode, and the screen-based permission check.
+- Dead turns: an open turn with no transcript write for `OPEN_TURN_MAX_SEC` (600 s) reads as `waiting`. And an open turn older than the process (`turnOpenSince` < `raw.startedAt`) is ignored in `addOrUpdate` — a session killed mid-turn and resumed starts idle.
+- Codex and OpenCode keep their own path.
+
+Replaying real transcripts line by line, the raw state changed 711 times under the old rule and 65 times under this one (32 turns).
+
+## Continue with another agent
+
+The session's `⋯` menu on its desk card and conversation header offers **Continue with…** → **Claude · Subscription**, **Claude · API**, or **Codex**. This creates and selects a new session in the source working directory. The source agent is left in its current state. `POST /api/sessions/:sessionId/continue` accepts `provider: "claude" | "codex"` and, for Claude, `claudeAuthMode: "subscription" | "api"` (subscription by default).
+
+The target gets a short startup prompt pointing to a private handoff directory under `~/.claude/overlord/handoffs/`. It contains context (recent activity, intent, session notes, pins) and a full transcript copy, so clearing or deleting the original conversation cannot destroy the handoff. The recent feed is an excerpt; the agent can read the transcript for older context and complete tool results. `continuedFrom` records the source Overlord id without merging provider lineages.
+
+Claude billing is selected explicitly. Set `OVERLORD_ANTHROPIC_API_KEY` in the **server's environment** and restart the server to enable the API choice; `ANTHROPIC_API_KEY` is also accepted. Alternatively, save the key alone in `~/.claude/overlord/anthropic-api-key` with mode `0600` (or set `OVERLORD_ANTHROPIC_API_KEY_FILE` to another file). The file is read at launch, so changing it requires no server restart. `GET /api/claude-auth` exposes only whether a key is configured. The dedicated key is removed from ordinary child environments and injected as `ANTHROPIC_API_KEY` only into an explicitly selected API process. Subscription launches remove competing provider and token environment variables, keeping the saved Claude login. Claude CLI may ask to approve an API key on first use. No logout, automatic fallback, or automatic retry with different billing is performed. `claudeAuthMode` persists on the new Overlord session and is restored by the PTY manager for `--resume` launches, including boot resume. Shared Claude settings, such as an explicitly configured API key helper, remain under the user's control.
+
+**Merge conversation…** in the same session menu prepares source context for any chosen existing agent conversation, including closed sessions and sessions in other rooms. The picker searches by name, provider, room and folder. The target opens with a context message appended to its existing draft; the user reviews and sends it (resuming first if needed). Native CLI histories and files are retained. Context import is directional and does not merge git branches or switch the target's working directory or billing mode. Pending context is durable in browser local storage and is consumed once by the target composer. Routes: `GET /api/sessions/:sessionId/merge-targets`, `POST /api/sessions/:sessionId/merge` with `targetSessionId`.
+
+
+Codex transcript capture uses the PTY process's open rollout file (`lsof` on macOS, `/proc/<pid>/fd` on Linux), or an already-known provider session id. It does not select the newest file in the project folder: concurrent/resumed workers can otherwise claim each other's conversations. Ambiguous process handles are retried rather than guessed.
+
+## Read markers and session context
+
+A read marker stores `reviewMessageKey`, a hash of the newest readable conversation message (role, timestamp and text). PTY redraws, status input, mtime changes and temporary working/waiting transitions during resume do not clear it. New conversation content clears it, including a new reply while the final state remains waiting. Existing read markers acquire a message key on their next transcript read. Explicitly marking a session unread still clears the marker.
+
+The Tickets & PRs context tab has its own add button for Ticket and PR, using the existing session pin API. Tickets accept a full URL or a Jira key when the Jira base URL is configured. PRs accept a full URL or `owner/repo#123`. The selected kind is saved explicitly. The Claude header and Details show the session's persisted explicit billing choice; older sessions without one show “Not recorded” in Details.

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { LogEntry, LogEventType } from '../types';
 import styles from './LogsPage.module.css';
+import { wsUrl } from '../lib/wsUrl';
 
 interface LogsPageProps {
   onBack: () => void;
@@ -88,7 +89,7 @@ export function LogsPage({ onBack }: LogsPageProps) {
     function connect() {
       if (!mountedRef.current) return;
 
-      const ws = new WebSocket('ws://localhost:3173');
+      const ws = new WebSocket(wsUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -96,6 +97,8 @@ export function LogsPage({ onBack }: LogsPageProps) {
         // This socket only consumes log:history/log:entry — skip the 300+ KB
         // snapshot broadcasts entirely.
         ws.send(JSON.stringify({ type: 'snapshot:optout' }));
+        // Logs are sent only to sockets that ask for them.
+        ws.send(JSON.stringify({ type: 'logs:subscribe' }));
       };
 
       ws.onmessage = (event: MessageEvent) => {

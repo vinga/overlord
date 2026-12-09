@@ -5,6 +5,8 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as net from 'net';
 import { execSync, spawn } from 'child_process';
+import { isManagedProvider } from './types.js';
+import { scheduleAntigravityTranscriptCapture } from './session/antigravitySession.js';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { StateManager } from './session/stateManager.js';
@@ -12,6 +14,8 @@ import { SessionWatcher } from './session/sessionWatcher.js';
 import { CodexSessionWatcher } from './session/codexSessionWatcher.js';
 import { ProcessChecker } from './session/processChecker.js';
 import { PtyManager } from './pty/ptyManager.js';
+import { RemotePtyManager, stopStrayHost } from './ptyd/remotePtyManager.js';
+import { codeVersion as ptydCodeVersion } from './ptyd/protocol.js';
 import { getBridgePath, getPipeName, bridgeManager, injectViaPipe, nudgeBridgePipe, resizeAndNudgeBridgePipe } from './pty/pipeInjector.js';
 import { openTerminalWindow as openTerminalWindowImpl, queryBridgeTTY } from './pty/terminalLauncher.js';
 import { deleteSession as deleteSessionImpl } from './session/sessionDeleter.js';
@@ -19,7 +23,7 @@ import { normalizePipeName, derivePipeNameFromMarker, resolvePipeName, computeIs
 import { startPermissionChecker } from './session/permissionChecker.js';
 import { detectModeFromText } from './session/modeDetect.js';
 import { findTranscriptPath } from './session/transcriptReader.js';
-import { autoResumePtySessions as autoResumePtySessionsImpl } from './session/autoResumeBootstrap.js';
+import { autoResumePtySessions as autoResumePtySessionsImpl, pendingResumeEntries } from './session/autoResumeBootstrap.js';
 import { PtyLinkageTracker } from './session/ptyLinkageTracker.js';
 import { initLogger, log, getBuffer } from './logger.js';
 import { AiClassifier } from './ai/aiClassifier.js';
@@ -27,21 +31,27 @@ import { IntentSummarizer } from './ai/intentSummary.js';
 import { killClaudeWorker } from './ai/claudeQuery.js';
 import { sessionStore } from './session/sessionStore.js';
 import { globalSettingsStore } from './session/globalSettingsStore.js';
-import { writeLiveAtShutdown, consumeLiveAtShutdown, writeLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
+import { installStopSpeechOnMute } from './speech/stopAgentSpeech.js';
+import { writeLiveAtShutdown, mergeForShutdown, readLiveAtShutdown, clearLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
 import { reapPreviousInstance } from './session/bootReaper.js';
 import { clearJiraTitleCache } from './session/jiraTitleCache.js';
 import { artifactStore } from './artifacts/artifactStore.js';
 import { ArtifactWatcher } from './artifacts/artifactWatcher.js';
 import { registerApiRoutes } from './api/apiRoutes.js';
+import { registerShellHistoryRoutes } from './api/shellHistoryRoutes.js';
+import { registerQuestionRoutes } from './api/questionRoutes.js';
 import { initOriginGuard, originGuard, verifyWsClient, isLoopbackBind } from './api/originGuard.js';
 import { setRoomCwdProvider } from './api/pathGuard.js';
 import { registerSessionEventHandlers, closeOrRemoveReplaced } from './session/sessionEventHandlers.js';
 import type { SessionEventContext } from './session/sessionEventHandlers.js';
 import { setupWebSocketHandler } from './api/wsHandler.js';
-import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus } from './api/wsClientState.js';
+import { wsVisible, wsTermSubs, wsSnapshotOptOut, wsFocus, wsLogSubs, wsLite, isLiteBusy, scheduleLiteUpdate } from './api/wsClientState.js';
+import { toLiteSnapshot } from './session/liteSnapshot.js';
+import { prepareLiteUpdate } from './session/liteUpdates.js';
 import { startTranscriptWatcher } from './session/transcriptWatcher.js';
+import { syncAntigravityRules, syncCodexAgentsMd } from './session/agentInstructions.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
-import { readGridText } from './pty/screenGrid.js';
+import { readGridText, feedGrid } from './pty/screenGrid.js';
 import { feedCompactDetector, clearCompactDetector } from './pty/compactDetect.js';
 import { listAll as listShellHistoryLogs, sweep as sweepShellHistory, enforceTotalCap as enforceShellHistoryCap, startPeriodicSweep as startShellHistorySweep, deleteLog as deleteShellHistoryLog } from './pty/shellHistoryLog.js';
 import type { OfficeSnapshot } from './types.js';
@@ -63,11 +73,31 @@ if (!isLoopbackBind(BIND_HOST) && !AUTH_TOKEN) {
   );
   process.exit(1);
 }
-initOriginGuard({ port: PORT, bindHost: BIND_HOST, token: AUTH_TOKEN });
+initOriginGuard({
+  port: PORT,
+  bindHost: BIND_HOST,
+  token: AUTH_TOKEN,
+  remoteHostsFile: join(os.homedir(), '.claude', 'overlord', 'remote-hosts'),
+});
 
 const app = express();
 const httpServer = createServer(app);
-const wss = new WebSocketServer({ server: httpServer, verifyClient: verifyWsClient });
+// Compress frames for remote clients only (a phone over the tailnet): JSON
+// snapshots shrink ~10x. Loopback tabs skip it — the bytes never leave the
+// machine and deflating 300 KB at 5 Hz per tab is CPU the server needs.
+// ws reads the extension offer before verifyClient runs, so the offer is
+// dropped in an 'upgrade' listener that is registered ahead of ws's own.
+const LOOPBACK_WS_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+httpServer.prependListener('upgrade', (req) => {
+  const host = String(req.headers.host ?? '').toLowerCase();
+  const hostname = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  if (LOOPBACK_WS_HOSTS.has(hostname)) delete req.headers['sec-websocket-extensions'];
+});
+const wss = new WebSocketServer({
+  server: httpServer,
+  verifyClient: verifyWsClient,
+  perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 }, concurrencyLimit: 4 },
+});
 
 // Guard runs ahead of every route *and* the static client — a rebound hostname
 // must not even be served the app shell.
@@ -77,8 +107,26 @@ app.use(originGuard);
 const clientDist = join(__dirname, '..', '..', '..', 'client', 'dist');
 app.use(express.static(clientDist));
 
-// PTY session manager
-const ptyManager = new PtyManager();
+// PTY session manager. With `persistentPtys` the terminals live in the PTY
+// host (ptyd) and survive this process; otherwise in-process, as always.
+// `OVERLORD_PTYD=1|0` overrides the setting.
+const wantPtyd = process.platform !== 'win32' && (process.env.OVERLORD_PTYD === '1'
+  || (process.env.OVERLORD_PTYD !== '0' && !!globalSettingsStore.get().persistentPtys));
+let ptyManager: PtyManager;
+if (wantPtyd) {
+  try {
+    ptyManager = await RemotePtyManager.connect();
+    const r = ptyManager as RemotePtyManager;
+    console.log(`[ptyd] connected to PTY host pid ${r.hostPid}: ${r.adopted.length} running session(s)${r.hostVersion !== r.version ? ' — host runs older code' : ''}`);
+  } catch (err) {
+    console.warn(`[ptyd] ${(err as Error).message} — falling back to in-process terminals`);
+    ptyManager = new PtyManager();
+  }
+} else {
+  if (await stopStrayHost()) console.log('[ptyd] setting is off — stopped the PTY host left from before');
+  ptyManager = new PtyManager();
+}
+const remotePty = ptyManager instanceof RemotePtyManager ? ptyManager : null;
 
 // Track which WebSocket client owns which PTY sessions: ws → Set<sessionId>
 const wsSessionMap = new Map<WebSocket, Set<string>>();
@@ -90,7 +138,16 @@ const linkageTracker = new PtyLinkageTracker();
 
 // Stable overlordId ↔ pty-xxx mapping (replaces ptyToClaudeId / claudeToPtyId).
 // ovrId is stable across /clear and compaction; PTY id can change on restart.
-const ovrToPty = new Map<string, string>(); // ovrId → pty-xxx
+// With the PTY host, every mapping is also told to the host, so a restarted
+// server can map its running PTYs back to their sessions.
+class OvrToPtyMap extends Map<string, string> {
+  override set(ovrId: string, ptyId: string): this {
+    super.set(ovrId, ptyId);
+    remotePty?.setOwner(ptyId, ovrId);
+    return this;
+  }
+}
+const ovrToPty: Map<string, string> = new OvrToPtyMap(); // ovrId → pty-xxx
 const ptyToOvr = new Map<string, string>(); // pty-xxx → ovrId
 
 // Ring buffer for PTY output — replayed on new WS connections so the terminal isn't blank
@@ -99,6 +156,48 @@ const ptyOutputBuffer = new Map<string, Buffer[]>();
 // which BSU-slices for TUIs — 200 is plenty. 500 pushed multi-MB concat+base64
 // per reconnect and dominated the event loop on long sessions.
 const PTY_BUFFER_MAX_CHUNKS = 200;
+
+// Sessions the PTY host kept running through the restart: map them back, rebuild
+// their screens from the host's output tail, and nudge a redraw once clients
+// are around. Their pids are spared by the boot reaper and auto-resume below.
+const adoptedOvrIds = new Set<string>();
+const adoptedPids = new Set<number>();
+for (const p of remotePty?.adopted ?? []) {
+  if (p.ovrId) {
+    ovrToPty.set(p.ovrId, p.id);
+    ptyToOvr.set(p.id, p.ovrId);
+    adoptedOvrIds.add(p.ovrId);
+  }
+  if (p.pid) adoptedPids.add(p.pid);
+  if (p.buffer) {
+    ptyOutputBuffer.set(p.id, [Buffer.from(p.buffer)]);
+    feedGrid(p.id, p.buffer);
+  }
+  // A full-screen TUI repaints on SIGWINCH; same size twice would not send one.
+  const { id, cols, rows } = p;
+  setTimeout(() => { ptyManager.resize(id, cols, Math.max(2, rows - 1)); ptyManager.resize(id, cols, rows); }, 1500).unref();
+}
+
+// PTY host status (Settings, `ovr ptyd status`) and an explicit stop.
+app.get('/api/ptyd', (_req, res) => {
+  const currentCode = ptydCodeVersion();
+  res.json({
+    setting: !!globalSettingsStore.get().persistentPtys,
+    active: !!remotePty?.connected,
+    hostPid: remotePty?.hostPid ?? null,
+    hostCode: remotePty?.hostVersion ?? null,
+    serverCode: currentCode,
+    // The host keeps running the code it started with; only a host restart
+    // (which ends the sessions) picks up newer code.
+    hostOutdated: !!remotePty && remotePty.hostVersion !== currentCode,
+    sessions: remotePty ? [...ovrToPty.values()].filter(id => remotePty.has(id)).length : 0,
+  });
+});
+app.post('/api/ptyd/stop', (_req, res) => {
+  if (!remotePty?.connected) { res.status(409).json({ error: 'the PTY host is not in use' }); return; }
+  remotePty.stopHost();
+  res.json({ ok: true });
+});
 
 // When a bridge session is replaced (e.g. /clear), maps old sessionId → new sessionId.
 // The existing output socket is closed over the old ID, so we reroute its output here.
@@ -560,6 +659,7 @@ function broadcast(): number {
   for (const client of wss.clients) {
     if (client.readyState !== WebSocket.OPEN) continue;
     if (wsVisible.get(client) === false || wsSnapshotOptOut.has(client)) continue;
+    if (wsLite.has(client)) { scheduleLiteSnapshot(client); continue; }
     const key = wsFocus.get(client) ?? NO_FOCUS;
     const list = targets.get(key);
     if (list) list.push(client); else targets.set(key, [client]);
@@ -592,15 +692,53 @@ function broadcast(): number {
   return bytes;
 }
 
+/** Send a phone its snapshot now, unless it already has this exact state. */
+function sendLiteSnapshot(client: WebSocket): void {
+  const lite = wsLite.get(client);
+  if (!lite || client.readyState !== WebSocket.OPEN || wsVisible.get(client) === false) return;
+  const focus = wsFocus.get(client);
+  const snap = stateManager.getSnapshot(focus);
+  const next = toLiteSnapshot(snap, lite.feedLimit, focus);
+  const payload = lite.updates ? prepareLiteUpdate(lite.updates, next, focus) : JSON.stringify({ type: 'snapshot', ...next });
+  if (!payload || payload === lite.lastPayload) return;
+  lite.lastPayload = payload;
+  lite.lastSentAt = Date.now();
+  lite.wasBusy = isLiteBusy(snap.rooms.flatMap(r => r.sessions), focus);
+  client.send(payload);
+}
+
+/** Rate limit for phones: a change inside the interval is sent once the
+ *  interval ends, built from the state at that moment — the last state wins. */
+function scheduleLiteSnapshot(client: WebSocket): void {
+  const lite = wsLite.get(client);
+  if (!lite || wsVisible.get(client) === false) return;
+  const busy = lite.autoUpdates ? isLiteBusy(stateManager.listLiveSessions(), wsFocus.get(client)) : false;
+  scheduleLiteUpdate(lite, busy, () => sendLiteSnapshot(client));
+}
+
+/** Message types a phone acts on. Everything else broadcast to all clients
+ *  (terminal links, archive and artifact events) is for desktop panels. */
+const LITE_BROADCAST_TYPES = new Set(['session:replaced', 'server:shutdown']);
+
 // Broadcast an arbitrary typed message to all connected WS clients
 function broadcastRaw(msg: object): number {
   const payload = JSON.stringify(msg);
+  const liteWanted = LITE_BROADCAST_TYPES.has((msg as { type?: string }).type ?? '');
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
-    }
+    if (client.readyState !== WebSocket.OPEN) continue;
+    if (!liteWanted && wsLite.has(client)) continue;
+    client.send(payload);
   }
   return payload.length;
+}
+
+/** Server log entries go only to sockets that subscribed (the LogsPage). */
+function broadcastLogEntry(entry: unknown): void {
+  if (wsLogSubs.size === 0) return;
+  const payload = JSON.stringify({ type: 'log:entry', entry });
+  for (const client of wsLogSubs) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload);
+  }
 }
 
 // Send a terminal:output-style message only to clients subscribed to this
@@ -618,10 +756,11 @@ function broadcastTerminalOutput(termId: string, msg: object): number {
 }
 
 // Wire up logger so it can broadcast log entries to all clients
-initLogger((entry) => broadcastRaw({ type: 'log:entry', entry }));
+initLogger(broadcastLogEntry);
 
 // Hydrate in-memory mirrors from disk.
 globalSettingsStore.load();
+installStopSpeechOnMute();
 sessionStore.loadAll();
 artifactStore.loadAll();
 
@@ -801,34 +940,72 @@ try {
 // dead, consumeLivePtyFallback's "every recorded pid is dead" guard holds and
 // those sessions auto-resume instead of being abandoned alongside a leaked
 // process tree. Reads the heartbeat without consuming it.
+// Codex / OpenCode sessions the PTY host kept running: the server learns
+// they are live from the spawn path (reviveManagedProviderSession), which an
+// adopted PTY never went through — without this they show as closed.
+for (const p of remotePty?.adopted ?? []) {
+  // Managed PTYs are keyed by their session id, so the PTY id is the fallback.
+  const s = stateManager.getSession(p.ovrId ?? p.id);
+  if (s && isManagedProvider(s.provider) && s.state === 'closed') {
+    stateManager.reviveManagedProviderSession(s.sessionId, p.pid);
+  }
+  if (s?.provider === 'antigravity' && !s.transcriptPath) {
+    scheduleAntigravityTranscriptCapture(stateManager, s.sessionId);
+  }
+}
+// With the PTY host a fresh spawn's pid arrives a moment later; the spawn path
+// recorded 0 for Codex / OpenCode, so fill it in.
+remotePty?.on('pid-ready', (ptyId: string, pid: number) => {
+  const s = stateManager.getSession(ptyToOvr.get(ptyId) ?? ptyId);
+  if (s && isManagedProvider(s.provider) && !s.pid && pid) {
+    stateManager.reviveManagedProviderSession(s.sessionId, pid);
+  }
+});
+
 try {
-  reapPreviousInstance();
+  reapPreviousInstance(adoptedPids);
 } catch (err) {
   console.warn('[boot-reap] failed:', (err as Error).message);
 }
 
-// Consume the shutdown capture ONCE at boot, not when auto-resume runs: with
-// the toggle off the file would otherwise survive across boots, and a later
-// crash (which writes no capture) would resume a set from some much older
-// shutdown. One capture ⇒ exactly one boot.
-let liveAtShutdown = consumeLiveAtShutdown();
+// Read the shutdown capture at boot, not when auto-resume runs. The capture is a durable queue, NOT consumed on read: it stays on disk until
+// the sessions are back (persistResumeQueue below), so a server that dies again
+// before resuming them — a second restart mid-boot, kill -9 — loses nothing.
+// The heartbeat is merged in on every boot, not only when the capture is
+// missing: after an unclean death mid-queue the capture knows the sessions
+// still waiting and the heartbeat the ones already back. It only reports a set
+// it can prove is safe to resume (consumeLivePtyFallback's three guards), and a
+// clean shutdown deletes it, so the merge is a no-op then.
+const autoResumeOn = (): boolean =>
+  globalSettingsStore.get().autoResumeOnRestart || process.env.OVERLORD_AUTO_RESUME === '1';
+const fromCapture = readLiveAtShutdown();
+const fromHeartbeat = consumeLivePtyFallback();
+const liveAtShutdown: LiveAtShutdownEntry[] | null = fromCapture === null && fromHeartbeat === null
+  ? null
+  // Sessions still running in the PTY host need no resume.
+  : mergeForShutdown([], [...(fromCapture ?? []), ...(fromHeartbeat ?? [])]).filter(e => !adoptedOvrIds.has(e.ovrId));
 console.log(liveAtShutdown === null
   ? '[startup] no live-at-shutdown capture (crash or first run)'
-  : `[startup] live-at-shutdown capture: ${liveAtShutdown.length} session(s)`);
-if (liveAtShutdown === null) {
-  // No clean capture ⇒ the server died without running shutdown(): a computer
-  // restart (terminal teardown SIGHUPs/SIGKILLs us), a panic, or kill -9. Fall
-  // back to the heartbeat mirror, which only reports a set it can prove is
-  // safe to resume (see consumeLivePtyFallback's three guards).
-  liveAtShutdown = consumeLivePtyFallback();
-  if (liveAtShutdown) console.log(`[startup] recovered ${liveAtShutdown.length} session(s) from live-pty heartbeat (unclean shutdown)`);
-} else {
-  // The clean capture is authoritative; drop any heartbeat left behind.
-  clearLivePtyHeartbeat();
+  : `[startup] resume queue: ${liveAtShutdown.length} session(s) (${fromCapture?.length ?? 0} from capture, ${fromHeartbeat?.length ?? 0} from heartbeat)`);
+// Auto-resume off: a capture is good for exactly one boot — left on disk it
+// would resume a set from some much older shutdown once the toggle is flipped.
+if (liveAtShutdown === null || liveAtShutdown.length === 0 || !autoResumeOn()) clearLiveAtShutdown();
+else writeLiveAtShutdown(liveAtShutdown);
+
+/** Keep the on-disk queue equal to "live now + still waiting", so a death at
+ *  any moment leaves the full picture; drop it once nothing is waiting — from
+ *  then on the heartbeat mirror covers the live set. */
+function persistResumeQueue(pending: LiveAtShutdownEntry[]): void {
+  // Also refresh the heartbeat now rather than on its 15s tick: it carries the
+  // pids the boot reaper needs to clear PTY children orphaned by a kill -9.
+  flushLivePtyHeartbeat();
+  if (pending.length === 0) { clearLiveAtShutdown(); return; }
+  const live = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
+  writeLiveAtShutdown(mergeForShutdown(live, pending));
 }
 
 function autoResumePtySessions(): Promise<void> {
-  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown });
+  return autoResumePtySessionsImpl({ stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, liveAtShutdown, broadcastRaw, onProgress: persistResumeQueue });
 }
 // auto-resume is now triggered on first client WebSocket connection (see wss.on('connection'))
 
@@ -855,20 +1032,26 @@ function buildLivePtyEntries(): LivePtyEntry[] {
 
 // Mirror the live PTY set to disk so an unclean death (computer restart, panic,
 // kill -9) still has a record to auto-resume from — shutdown() only runs on
-// SIGTERM/SIGINT/SIGHUP. Write-on-change only: an idle office writes nothing.
+// SIGTERM/SIGINT/SIGHUP. Rewritten on change; otherwise only its mtime is
+// bumped, so the 24h age guard measures time since the server was last alive,
+// not since the live set last changed.
 let lastHeartbeatKey = '';
-setInterval(() => {
+function flushLivePtyHeartbeat(): void {
   try {
     const entries = buildLivePtyEntries();
     const key = entries.map(e => `${e.ovrId}:${e.sessionId}:${e.pid}`).sort().join('|');
-    if (key === lastHeartbeatKey) return;
+    if (key === lastHeartbeatKey) {
+      if (entries.length > 0) touchLivePtyHeartbeat();
+      return;
+    }
     lastHeartbeatKey = key;
     if (entries.length === 0) clearLivePtyHeartbeat();
     else writeLivePtyHeartbeat(entries);
   } catch (err) {
     console.warn('[live-pty] heartbeat tick failed:', (err as Error).message);
   }
-}, 15_000).unref();
+}
+setInterval(flushLivePtyHeartbeat, 15_000).unref();
 
 // Delete overlord-session files whose transcripts are missing or untouched
 // for >2 days. Protected: every record hydrated into stateManager on boot
@@ -977,11 +1160,16 @@ registerApiRoutes(
   intentSummarizer,
   broadcastRaw,
 );
+registerShellHistoryRoutes(app, { stateManager, ovrToPty, ptyOutputBuffer });
+registerQuestionRoutes(app, { stateManager });
 
 // Start HTTP server
 httpServer.listen(PORT, BIND_HOST, () => {
   const scope = isLoopbackBind(BIND_HOST) ? 'loopback only' : `EXPOSED on ${BIND_HOST}, token required`;
   console.log(`Overlord server listening on http://${BIND_HOST}:${PORT} (${scope})`);
+  // Codex reads ~/.codex/AGENTS.md in every session; keep Overlord's rules block current.
+  try { syncCodexAgentsMd(); } catch (err) { console.warn('[agent-instructions] codex sync failed:', (err as Error).message); }
+  try { syncAntigravityRules(); } catch (err) { console.warn('[agent-instructions] antigravity sync failed:', (err as Error).message); }
 });
 
 httpServer.on('error', (err: NodeJS.ErrnoException) => {
@@ -1011,8 +1199,12 @@ async function shutdown(signal: string) {
   //    end mid-shutdown, and a lost capture means nothing auto-resumes.
   try {
     const live: LiveAtShutdownEntry[] = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
-    writeLiveAtShutdown(live);
-    console.log(`[shutdown] captured ${live.length} live PTY session(s) for auto-resume`);
+    // Plus the sessions the previous capture listed that auto-resume has not
+    // brought back yet — a restart mid-resume must not drop them. Only with
+    // auto-resume on: off, a capture stays good for exactly one boot.
+    const merged = mergeForShutdown(live, autoResumeOn() ? pendingResumeEntries(liveAtShutdown) : []);
+    writeLiveAtShutdown(merged);
+    console.log(`[shutdown] captured ${live.length} live + ${merged.length - live.length} pending PTY session(s) for auto-resume`);
     // The clean capture supersedes the heartbeat mirror.
     clearLivePtyHeartbeat();
   } catch { /* ignore */ }

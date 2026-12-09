@@ -1,0 +1,704 @@
+.strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  /* Row gap clears the badge overlay that pokes above each tab. */
+  gap: 10px 8px;
+  padding: 8px 24px 6px;
+  flex-shrink: 0;
+  /* Session lists can outgrow the window; never squeeze the rooms out. */
+  max-height: 40vh;
+  overflow-y: auto;
+  /* Its own surface, set apart from the room cards (#0e0e18): the office's
+     gold accent as a faint warm tint, with a gold edge towards the rooms. */
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.045), rgba(212, 175, 55, 0.045)),
+    #0c0b10;
+  border-top: 1px solid rgba(212, 175, 55, 0.22);
+  border-bottom: 1px solid rgba(212, 175, 55, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+/* Horizontal layout: a full-height column left of the rooms, one chip wide. */
+.side {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  align-content: start;
+  padding: 14px 12px;
+  border-top: 0;
+  border-bottom: 0;
+  border-right: 1px solid rgba(212, 175, 55, 0.22);
+}
+
+/* Always one chip per row, whatever the width — sessions listed or not. */
+.strip.side,
+.strip.side:has(.withSessions) {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.strip.side .tab {
+  min-width: 0;
+  /* Same inset as .withSessions, so every room name starts on one line. */
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.strip.side .tabBtn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A wider column shows more of the room name. */
+.strip.side .name {
+  max-width: none;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #8a8a96;
+  font: 500 13px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #d8d8e0;
+}
+
+.tab:focus-within:has(.tabBtn:focus-visible) {
+  border-color: rgba(212, 175, 55, 0.5);
+}
+
+/* The room name is its own button so the session dots can be sibling buttons. */
+.tabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: inherit;
+}
+
+.tabBtn:focus-visible {
+  outline: none;
+}
+
+.active {
+  background: rgba(212, 175, 55, 0.1);
+  border-color: rgba(212, 175, 55, 0.28);
+  color: #ecd27a;
+}
+
+.active:hover {
+  background: rgba(212, 175, 55, 0.14);
+  color: #f2dc8c;
+}
+
+/* The room shown in the panel: a gold edge, independent of the scroll highlight. */
+.open {
+  box-shadow: inset 2px 0 0 #d4af37;
+  color: #f2dc8c;
+  font-weight: 600;
+}
+
+.dragging {
+  opacity: 0.4;
+}
+
+/* Drop lands in front of the target — mark its leading edge. */
+.dropTarget::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: #d4af37;
+  box-shadow: 0 0 6px rgba(212, 175, 55, 0.6);
+}
+
+/* Mirrors Room.module.css .roomName, a size down; color stays fixed — the
+   active chip is marked by its background and border. */
+.name {
+  max-width: 180px;
+  color: #d4af37;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px #0b0b13;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  background: #4ade80;
+  color: #0f2417;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+/* Open sessions: one compact line each, under the room name. */
+.withSessions {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  height: auto;
+  padding: 6px 8px 5px;
+}
+
+/* With session lists, chips sit in equal-width columns — at least a worker
+   card wide (Room.module.css desk grid, 250px). */
+.strip:has(.withSessions) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  align-items: start;
+}
+
+.strip:has(.withSessions) .tab {
+  min-width: 0;
+}
+
+.strip:has(.withSessions) .tabBtn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sessions {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #d8d8e0;
+  font: 400 13.5px/1 'Inter', system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.session:hover,
+.session:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  outline: none;
+}
+
+/* Session status light — color by .busy / .unseen / .seen / .idle on the row. */
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  flex-shrink: 0;
+}
+
+.busy .statusDot {
+  background: #a78bfa;
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.6);
+}
+
+/* Finished while you weren't looking — green, "ready for you", so it stands
+   out from violet work in progress and the orange ring of a read reply. */
+.unseen .statusDot {
+  background: #4ade80;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.7);
+}
+
+.seen .statusDot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.7);
+}
+
+/* Closed session, listed only while a search is active: hollow grey, dimmed name. */
+.closed .statusDot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25);
+}
+.closed .sessionName { opacity: 0.55; }
+
+/* Background command / Monitor / scheduled wakeup in flight — teal, as on the
+   worker bubble and the state bar. */
+.bgDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2dd4bf;
+  box-shadow: 0 0 5px rgba(45, 212, 191, 0.6);
+  flex-shrink: 0;
+}
+
+.sessionName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A session with a picked colour: its name takes a faint wash of it —
+   mostly white, just enough to tell the hue apart. */
+.tinted .sessionName {
+  color: color-mix(in srgb, var(--tint) 28%, #ececf2);
+}
+
+.tinted:hover .sessionName,
+.tinted:focus-visible .sessionName {
+  color: color-mix(in srgb, var(--tint) 22%, #fff);
+}
+
+/* Open session: gold, like the active room chip. */
+.selected,
+.selected:hover {
+  background: rgba(212, 175, 55, 0.16);
+  color: #f2dc8c;
+  font-weight: 600;
+}
+
+/* Open session with a picked colour: its own hue, stronger, instead of gold. */
+.selected.tinted,
+.selected.tinted:hover {
+  background: color-mix(in srgb, var(--tint) 16%, transparent);
+}
+
+.selected.tinted .sessionName {
+  color: color-mix(in srgb, var(--tint) 60%, #fff);
+  font-weight: 700;
+}
+
+.hideBtn {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: #15141a;
+  color: #aaa;
+  cursor: pointer;
+  opacity: 0;
+}
+.tab:hover .hideBtn, .tab:focus-within .hideBtn { opacity: 1; }
+.hideBtn:hover, .hideBtn:focus-visible { color: #f2dc8c; background: #302b20; }
+.tab:has(.hideBtn) .tabBtn { padding-right: 24px; }
+/* Name row: the name shrinks (ellipsis), the "+" follows it directly. */
+.tabHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tabHead .tabBtn { flex: 0 1 auto; min-width: 0; }
+.tab:has(.hideBtn) .tabHead .tabBtn { padding-right: 0; }
+.tab:has(.hideBtn) .tabHead { padding-right: 24px; }
+.tab:has(.foldBtn) .tabHead .tabBtn { padding-left: 10px; }
+/* Same hover reveal as the hide button. */
+.newBtn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  /* Overhangs the 12px name line, so the row height and fold-chevron alignment stay put. */
+  margin: -3px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #aaa;
+  cursor: pointer;
+  opacity: 0;
+}
+.tab:hover .newBtn, .tab:focus-within .newBtn { opacity: 1; }
+.newBtn:hover, .newBtn:focus-visible { color: #8fd8a0; background: #1f2d23; outline: none; }
+
+/* While searching: where the query matched, on a line under the session name
+   (indented past the status dot). Colours follow the advanced search's roles. */
+.matchSources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 0 0 4px 13px;
+}
+.matchSource {
+  font: 600 9.5px/1 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.07);
+}
+.matchSource[data-source='title'] { color: #fef3c7; background: rgba(250, 204, 21, 0.12); }
+.matchSource[data-source='you'] { color: #fbbf24; background: rgba(251, 191, 36, 0.12); }
+.matchSource[data-source='agent'] { color: #c4b5fd; background: rgba(167, 139, 250, 0.14); }
+.matchSource[data-source='tool'] { color: #93c5fd; background: rgba(96, 165, 250, 0.12); }
+.matchSource[data-source='ticket'] { color: #6ee7b7; background: rgba(52, 211, 153, 0.12); }
+.matchSource[data-source='pr'] { color: #f0abfc; background: rgba(232, 121, 249, 0.12); }
+
+/* Fold chevron: left of the room name; folds the room's session list. */
+.foldBtn {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: rgba(212, 175, 55, 0.55);
+  cursor: pointer;
+}
+.foldBtn svg { transition: transform 0.15s; }
+.foldBtn:hover, .foldBtn:focus-visible { color: #f2dc8c; background: rgba(255, 255, 255, 0.06); outline: none; }
+.tab:has(.foldBtn) .tabBtn { padding-left: 10px; }
+/* Side list: rooms without sessions keep the same name column. */
+.strip.side:has(.foldBtn) .tabBtn { padding-left: 10px; }
+/* A folded room shows how many sessions it hides. */
+.foldCount {
+  flex-shrink: 0;
+  color: #6c6c78;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Session groups (tags): a foldable sub-list under the room name. */
+.group {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+}
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #9a9aa8;
+  font: 600 11.5px/1 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.groupHead svg { flex-shrink: 0; transition: transform 0.15s; color: rgba(212, 175, 55, 0.55); }
+.groupHead:hover, .groupHead:focus-visible { background: rgba(255, 255, 255, 0.06); color: #d8d8e0; outline: none; }
+.groupName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.groupCount { color: #6c6c78; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.groupWaiting {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.7);
+}
+/* Built-in "Inactive" group: always last, and otherwise a group like any
+   other — no divider, no margins of its own. */
+.groupBody {
+  display: flex;
+  flex-direction: column;
+  margin-left: 5px;
+  padding-left: 7px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+.groupRename,
+.groupMenuInput {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  border-radius: 4px;
+  background: #15151b;
+  color: #ececf2;
+  font: 400 12px/1 'Inter', system-ui, sans-serif;
+  outline: none;
+}
+.groupMenu {
+  position: fixed;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  max-width: 240px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: #1c1c23;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.groupMenuTitle {
+  padding: 4px 8px 5px;
+  color: #6c6c78;
+  font: 600 10.5px/1 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.groupMenuItem {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #d8d8e0;
+  font: 400 12.5px/1 'Inter', system-ui, sans-serif;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.groupMenuItem:hover, .groupMenuItem:focus-visible { background: rgba(255, 255, 255, 0.08); color: #fff; outline: none; }
+.groupMenuMuted { color: #9a9aa8; }
+.groupMenuInput { margin: 2px 2px 4px; height: 26px; }
+
+/* ── Starred: the virtual room above the real ones ───────────────────── */
+.starredTab {
+  cursor: default;
+}
+
+.starredTab .name {
+  color: #f2c94c;
+}
+
+/* Every row here is starred: show the star only on the hovered row. */
+.starredTab .starToggle {
+  opacity: 0;
+}
+.starredTab .session:hover .starToggle,
+.starredTab .session:focus-visible .starToggle {
+  opacity: 1;
+}
+
+.star {
+  color: #f2c94c;
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+/* One-click star at the end of a session row. */
+.starToggle {
+  margin-left: auto;
+  padding: 0 2px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.session:hover .starToggle,
+.session:focus-visible .starToggle {
+  opacity: 1;
+}
+
+.starToggle:hover {
+  color: #f2c94c;
+}
+
+.starToggleOn {
+  color: #f2c94c;
+  opacity: 1;
+}
+
+
+/* Quick filter above the list: violet = working, green = waiting for you. */
+.quickFilters {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 0 8px;
+}
+/* Side list: the chips stay pinned while the rooms scroll under them.
+   top/margin/padding cancel the strip's 14px/12px padding so the opaque
+   band reaches its edges; same background as the strip. */
+.strip.side .quickFilters {
+  position: sticky;
+  top: -14px;
+  z-index: 3;
+  flex-shrink: 0;
+  margin: -14px -12px 6px;
+  padding: 16px 12px 8px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.12);
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.045), rgba(212, 175, 55, 0.045)),
+    #0c0b10;
+}
+.quickFilter {
+  display: inline-flex;
+  white-space: nowrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 13px;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.75);
+  font: 500 12.5px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+/* Star + Running stay together at the right edge. */
+.quickRight { display: inline-flex; gap: 6px; margin-left: auto; }
+.starChipIcon { color: #e2b93b; font-size: 13px; line-height: 1; }
+.quickFilter[data-star-mode='off'] .starChipIcon { color: rgba(235, 235, 245, 0.45); }
+.quickFilter[data-star-mode='only'] {
+  border-color: rgba(226, 185, 59, 0.6);
+  background: rgba(226, 185, 59, 0.12);
+  color: #ececf2;
+}
+.quickFilter:hover { background: rgba(255, 255, 255, 0.06); color: #ececf2; }
+.quickFilter[aria-pressed='true'] {
+  border-color: rgba(167, 139, 250, 0.6);
+  background: linear-gradient(90deg, rgba(167, 139, 250, 0.16), rgba(74, 222, 128, 0.12));
+  color: #ececf2;
+}
+.quickDots { display: inline-flex; gap: 3px; }
+.quickDots > span { display: inline-flex; }
+.quickCount {
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 235, 245, 0.55);
+}
+
+/* Hover card: the agent's last message, without opening the session. */
+.peek {
+  position: fixed;
+  z-index: 1000;
+  width: 440px;
+  max-width: calc(100vw - 40px);
+  padding: 24px 28px;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  border-radius: 12px;
+  background: #262634;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  animation: peekIn 0.12s ease;
+}
+@keyframes peekIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+.peekHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.peekName {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 600 13.5px/1.4 'Inter', system-ui, sans-serif;
+  color: #ececf2;
+}
+.peekTime {
+  flex-shrink: 0;
+  font: 400 12px/1.4 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.55);
+}
+.peekText {
+  font: 400 14px/1.5 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.88);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 16;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.peekWho {
+  margin-bottom: 4px;
+  font: 600 11px/1.4 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #a78bfa;
+}
+.peekWhoYou { color: #d4af37; }
+
+.peekPart + .peekPart {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.peekTextYou { -webkit-line-clamp: 4; }
+.peekPending { color: rgba(235, 235, 245, 0.5); font-style: italic; }
+
+.peekMeta {
+  margin: -2px 0 8px;
+  font: 400 12px/1.4 'Inter', system-ui, sans-serif;
+  color: rgba(235, 235, 245, 0.55);
+}
+
+/* Markdown inside the hover card: compact, no clamp (it breaks on blocks). */
+.peekMd { display: block; -webkit-line-clamp: unset; max-height: 32em; overflow: hidden; white-space: normal; }
+.peekTextYou.peekMd { max-height: 6.5em; }
+.peekMd > :first-child { margin-top: 0; }
+.peekMd > :last-child { margin-bottom: 0; }
+.peekMd p { margin: 0 0 6px; }
+.peekMd ul, .peekMd ol { margin: 0 0 6px; padding-left: 18px; }
+.peekMd li { margin: 1px 0; }
+.peekMd h1, .peekMd h2, .peekMd h3, .peekMd h4 { margin: 6px 0 4px; font-size: 14px; font-weight: 600; color: #ececf2; }
+.peekMd code { font-size: 12.5px; padding: 0 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); }
+.peekMd pre { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.3); overflow: hidden; }
+.peekMd pre code { background: none; padding: 0; }
+.peekMd a { color: #a5b4fc; text-decoration: none; }
+.peekMd strong { color: #f4f4f8; }
+.peekMd table { border-collapse: collapse; font-size: 12.5px; }
+.peekMd th, .peekMd td { border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; }
+.peekGap { margin: 4px 0; color: rgba(235, 235, 245, 0.45); }

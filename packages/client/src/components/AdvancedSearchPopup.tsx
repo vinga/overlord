@@ -10,6 +10,8 @@ interface AdvancedSearchPopupProps {
   onSelectSession: (session: Session, timestamp?: string, query?: string) => void;
   onOpenArchive: (entry: ArchiveEntry, timestamp?: string, query?: string) => void;
   onClose: () => void;
+  /** Pre-filled query, e.g. handed over from the inline office search. */
+  initialQuery?: string;
 }
 
 interface ArchiveHit {
@@ -24,6 +26,8 @@ interface ArchiveSearchResponse {
 }
 
 const INCLUDE_ARCHIVED_KEY = 'overlord:searchIncludeArchived';
+/** Matches `.panel` width in AdvancedSearchPopup.module.css. */
+const SEARCH_PANEL_WIDTH = 440;
 
 interface SessionResult {
   key: string;
@@ -66,8 +70,9 @@ export function AdvancedSearchPopup({
   onSelectSession,
   onOpenArchive,
   onClose,
+  initialQuery = '',
 }: AdvancedSearchPopupProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [includeArchived, setIncludeArchived] = useState<boolean>(() => {
     try { return localStorage.getItem(INCLUDE_ARCHIVED_KEY) === '1'; } catch { return false; }
@@ -85,6 +90,14 @@ export function AdvancedSearchPopup({
 
   useEffect(() => {
     setTimeout(() => inputRef.current?.focus(), 20);
+  }, []);
+
+  // The bottom-docked session panel is position:fixed elsewhere; it reads this
+  // to sit right of the search column instead of covering it.
+  useEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--search-panel-width', `${SEARCH_PANEL_WIDTH}px`);
+    return () => { root.removeProperty('--search-panel-width'); };
   }, []);
 
   useEffect(() => {

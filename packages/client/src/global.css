@@ -95,6 +95,52 @@
   background: rgba(212, 175, 55, 0.12);
 }
 
+/* Path the server could not find anywhere (set after a hover/click resolve). */
+.inlineFilePath.inlineFilePathMissing,
+.inlineFilePathCode.inlineFilePathMissing {
+  color: inherit;
+  opacity: 0.55;
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 255, 255, 0.35);
+  border-bottom-color: transparent;
+}
+
+/* `ask:` prompt chip (lib/askLink.ts). Outside an assistant message it is inert
+   and reads as plain text; inside one it is a button that sends the prompt. */
+.askLink {
+  all: unset;
+  font: inherit;
+  color: inherit;
+}
+[data-ask-scope] .askLink {
+  /* Plain inline box: sits on the text baseline like a word, so it lines up
+     with the surrounding text and table cells. */
+  display: inline;
+  padding: 1px 8px;
+  border-radius: 10px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  border: 1px solid rgba(242, 201, 76, 0.45);
+  background: rgba(242, 201, 76, 0.1);
+  color: #f5d76e;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+[data-ask-scope] .askLink::after {
+  content: '↩';
+  margin-left: 5px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+[data-ask-scope] .askLink:hover,
+[data-ask-scope] .askLink:focus-visible {
+  background: rgba(242, 201, 76, 0.2);
+  border-color: rgba(242, 201, 76, 0.75);
+  color: #ffe58f;
+  outline: none;
+}
+
 /* Inline JIRA key / pull request in the conversation feed. Quiet by default;
    hovering reveals a `+` that adds it to the session's context. Entries already
    attached get .jiraPinned / .prPinned (applied by DetailPanel after render)
@@ -116,6 +162,9 @@
   white-space: nowrap;
   text-decoration: none;
   transition: color 0.12s, border-color 0.12s, background 0.12s;
+  /* Hover actions overlay to the right (see below) — never widen the chip,
+     or a table cell holding it reflows on every hover. */
+  position: relative;
 }
 
 /* URL form — long, so let it wrap instead of pushing the message wide. */
@@ -146,39 +195,96 @@ a.inlinePrRef[data-pr-ref],
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 0;
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 18px);
+  z-index: 2;
+  width: 14px;
   overflow: hidden;
   height: 14px;
   padding: 0;
   border: none;
   border-radius: 3px;
-  background: transparent;
+  /* Pin icon, drawn like the copy icon next to it (and PinUrl in the side panel). */
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='rotate(-20 8 8)'%3E%3Cpath d='M6 1.75h4M7 1.75v4.5L4.5 9h7L9 6.25v-4.5M8 9v5.25'/%3E%3C/g%3E%3C/svg%3E") center / 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='rotate(-20 8 8)'%3E%3Cpath d='M6 1.75h4M7 1.75v4.5L4.5 9h7L9 6.25v-4.5M8 9v5.25'/%3E%3C/g%3E%3C/svg%3E") center / 12px no-repeat;
   color: rgba(255, 255, 255, 0.5);
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: 0;
   opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
   cursor: pointer;
-  transition: opacity 0.12s, width 0.12s, color 0.12s, background 0.12s;
+  transition: opacity 0.12s, color 0.12s;
 }
 
 .inlineJiraKey:hover .jiraAddBtn,
 .inlinePrRef:hover .prAddBtn {
-  width: 14px;
   opacity: 1;
+  pointer-events: auto;
 }
 
+/* Backdrop behind the overlaid copy + pin icons, so they stay readable over
+   the text they cover. */
+.inlineJiraKey[data-jira-key]:hover::after,
+.inlinePrRef[data-pr-ref]:hover::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: 100%;
+  z-index: 1;
+  width: 34px;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  border-left: none;
+  border-radius: 0 4px 4px 0;
+  background: #1c2433;
+}
 .jiraAddBtn:hover,
 .prAddBtn:hover {
   color: rgba(96, 165, 250, 0.95);
-  background: rgba(96, 165, 250, 0.18);
 }
 
-/* Already in context — nothing to add. */
+/* Copy-link icon: same reveal as the pin, before it. */
+.inlineCopyBtn {
+  display: inline-flex;
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 2px);
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: currentColor;
+  color: rgba(255, 255, 255, 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  cursor: pointer;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5'/%3E%3C/svg%3E") center / 11px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5'/%3E%3C/svg%3E") center / 11px no-repeat;
+  transition: opacity 0.12s, color 0.12s;
+}
+.inlineJiraKey:hover .inlineCopyBtn,
+.inlinePrRef:hover .inlineCopyBtn,
+.inlineCopyBtn[data-copied] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.inlineCopyBtn:hover { color: rgba(96, 165, 250, 0.95); }
+.inlineCopyBtn[data-copied] { color: rgba(74, 222, 128, 0.95); }
+
+/* Already in this session: the pin stays, lit. A ticket that is not the
+   first chip keeps it clickable (moves it to the top). */
 .inlineJiraKey.jiraPinned .jiraAddBtn,
 .inlinePrRef.prPinned .prAddBtn {
-  display: none;
+  color: rgba(96, 165, 250, 0.95);
+}
+.inlineJiraKey.jiraPinned.jiraFront .jiraAddBtn,
+.inlinePrRef.prPinned .prAddBtn {
+  cursor: default;
 }
 
 /* Fenced code block: hover action bar (copy, and `render` on markdown fences) */

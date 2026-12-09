@@ -139,12 +139,14 @@
 .tooltip {
   position: fixed;
   z-index: 9999;
-  min-width: 360px;
-  max-width: 560px;
+  /* Fixed, not min/max: details (PR, checks, commits) load after it opens,
+     and a content-sized box jumped wider as they arrived. */
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 16px));
   background: #14141e;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 20px 24px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 12px;
@@ -156,6 +158,16 @@
 @keyframes tooltipIn {
   from { opacity: 0; transform: translateY(-3px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+.repoLine {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8a8a96;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .header {
@@ -842,3 +854,6 @@ a.checkName:hover {
   from { background-position: 200% 0; }
   to   { background-position: -200% 0; }
 }
+
+/* PR chip + its details icon (opens the PR card). */
+.prWrap { display: inline-flex; align-items: center; gap: 2px; }

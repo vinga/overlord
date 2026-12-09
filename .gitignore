@@ -42,3 +42,6 @@ packages/server/data/
 # V8 heap snapshots
 *.heapsnapshot
 .aider*
+
+# Private local documentation
+/docs/private/

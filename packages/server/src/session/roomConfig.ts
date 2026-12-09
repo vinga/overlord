@@ -2,9 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import chokidar, { type FSWatcher } from 'chokidar';
+import type { Pin } from '../types.js';
+import { sanitizePins } from './pins.js';
 
-export type RoomLastMode = 'embedded' | 'bridge' | 'plain' | 'raw';
-export type RoomLastProvider = 'claude' | 'opencode' | 'codex';
+export type RoomLastMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
+export type RoomLastProvider = 'claude' | 'opencode' | 'codex' | 'antigravity';
 
 export interface RoomConfig {
   prefix: string;
@@ -13,11 +15,13 @@ export interface RoomConfig {
   lastProvider?: RoomLastProvider;
   /** Room hidden in the office view. Only `true` is stored; absent = visible. */
   hidden?: boolean;
+  /** Links pinned to the room. */
+  pins?: Pin[];
 }
 
 const DEFAULT_CONFIG: RoomConfig = { prefix: '', description: '' };
 
-const VALID_MODES: ReadonlySet<RoomLastMode> = new Set(['embedded', 'bridge', 'plain', 'raw']);
+const VALID_MODES: ReadonlySet<RoomLastMode> = new Set(['embedded', 'bridge', 'plain', 'raw', 'note']);
 
 function cwdToRoomSlug(cwd: string): string {
   return cwd
@@ -87,10 +91,11 @@ function loadFromDisk(cwd: string): RoomConfig {
       lastMode: typeof parsed.lastMode === 'string' && VALID_MODES.has(parsed.lastMode as RoomLastMode)
         ? (parsed.lastMode as RoomLastMode)
         : undefined,
-      lastProvider: parsed.lastProvider === 'opencode' || parsed.lastProvider === 'codex' || parsed.lastProvider === 'claude'
+      lastProvider: parsed.lastProvider === 'opencode' || parsed.lastProvider === 'codex' || parsed.lastProvider === 'antigravity' || parsed.lastProvider === 'claude'
         ? parsed.lastProvider
         : undefined,
       hidden: parsed.hidden === true ? true : undefined,
+      pins: sanitizePins(parsed.pins),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -136,3 +141,25 @@ export function listConfiguredRoomSlugs(): string[] {
 }
 
 export function slugForCwd(cwd: string): string { return cwdToRoomSlug(cwd); }
+
+/** Folder of the room a session belongs to: its `roomCwd` override when it was
+ *  moved, else the folder it runs in. Use this, not `cwd`, for anything
+ *  room-scoped (grouping, room pins, archive room). */
+export function sessionRoomCwd(rec: { cwd: string; roomCwd?: string }): string {
+  return rec.roomCwd || rec.cwd;
+}
+
+export interface RoomRef { id: string; name: string; cwd: string }
+
+/** Match a user-typed room (id, folder path, or name — case-insensitive) against
+ *  the known rooms. An exact id or folder wins over a name; several rooms with
+ *  the same name are ambiguous. */
+export function matchRoom(rooms: RoomRef[], query: string): { room: RoomRef } | { candidates: RoomRef[] } {
+  const q = query.trim();
+  const folder = q.length > 1 ? q.replace(/[\\/]+$/, '') : q;
+  const exact = rooms.find(r => r.id === q || r.cwd === q || r.cwd === folder);
+  if (exact) return { room: exact };
+  const lower = q.toLowerCase();
+  const byName = rooms.filter(r => r.name.toLowerCase() === lower || r.id.toLowerCase() === lower);
+  return byName.length === 1 ? { room: byName[0] } : { candidates: byName };
+}

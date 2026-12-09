@@ -20,9 +20,12 @@ import { isOverlordPtyProcess, killProcessTree } from '../pty/processTree.js';
  * reboot. Bridge and user-launched Claude processes are never in the heartbeat
  * and never carry the marker, so they are not reachable from here.
  *
+ * `keepPids`: sessions the PTY host still runs (persistentPtys) — alive on
+ * purpose, never reaped.
+ *
  * Disable with `OVERLORD_BOOT_REAP=0`.
  */
-export function reapPreviousInstance(): number {
+export function reapPreviousInstance(keepPids: ReadonlySet<number> = new Set()): number {
   const flag = process.env.OVERLORD_BOOT_REAP;
   if (flag === '0' || flag === 'false') {
     console.log('[boot-reap] disabled via OVERLORD_BOOT_REAP');
@@ -35,6 +38,8 @@ export function reapPreviousInstance(): number {
   let reaped = 0;
   for (const entry of entries) {
     if (!entry.pid || entry.pid <= 1 || entry.pid === process.pid) continue;
+    // Still running in the PTY host: not an orphan, the server just restarted.
+    if (keepPids.has(entry.pid)) continue;
     if (!isOverlordPtyProcess(entry.pid, entry.sessionId)) continue;
     killProcessTree(entry.pid);
     reaped++;

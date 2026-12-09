@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PrChips } from '../PrChips';
+import { PrChips, prRefFromUrl } from '../PrChips';
 import { setPrMeta } from '../../hooks/usePrMeta';
 
 const render = (el: React.ReactElement): string => renderToStaticMarkup(el);
@@ -17,11 +17,11 @@ describe('PrChips', () => {
   });
 
   it('degrades to a bare chip when metadata has not resolved', () => {
-    const html = render(<PrChips refs={['hypatos/prompting-service#819']} />);
+    const html = render(<PrChips refs={['exampleorg/demo-service#819']} />);
     expect(text(html)).toContain('#819');
-    expect(text(html)).toContain('hypatos/prompting-service');
+    expect(text(html)).toContain('exampleorg/demo-service');
     // Falls back to github.com so the chip is still clickable.
-    expect(html).toContain('href="https://github.com/hypatos/prompting-service/pull/819"');
+    expect(html).toContain('href="https://github.com/exampleorg/demo-service/pull/819"');
   });
 
   it('shows title and state once metadata resolves', () => {
@@ -47,6 +47,28 @@ describe('PrChips', () => {
   it('offers × only when a session owns the list', () => {
     expect(render(<PrChips refs={['o/r#12']} />)).not.toContain('Dismiss');
     expect(render(<PrChips refs={['o/r#12']} sessionId="s1" />)).toContain('Dismiss o/r#12');
+  });
+
+  it('a pinned ref gets the pin mark and an Unpin ×, even without a session', () => {
+    const pinned = new Map([['o/r#12', () => {}]]);
+    const html = render(<PrChips refs={['O/R#12', 'o/r#13']} pinned={pinned} />);
+    expect(html).toContain('Unpin O/R#12');
+    expect(html).toContain('aria-label="Pinned"');
+    expect(html).not.toContain('Unpin o/r#13');
+    expect(html).not.toContain('Dismiss');
+  });
+
+  it('cards (Pins tab PR section) have no pin mark and no pin action', () => {
+    const pinned = new Map([['o/r#12', () => {}]]);
+    const html = render(<PrChips refs={['o/r#12', 'o/r#13']} pinned={pinned} pinTo="ovr-1" card />);
+    expect(html).toContain('Unpin o/r#12');
+    expect(html).not.toContain('aria-label="Pinned"');
+    expect(html).not.toMatch(/Pin to|Pin this/);
+  });
+
+  it('prRefFromUrl keeps the case and ignores non-PR URLs', () => {
+    expect(prRefFromUrl('https://github.com/Hypatos/Svc/pull/855/files')).toBe('Hypatos/Svc#855');
+    expect(prRefFromUrl('https://github.com/o/r/issues/1')).toBeUndefined();
   });
 
   it('collapses past three refs behind a +N expander', () => {

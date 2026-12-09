@@ -1,0 +1,218 @@
+/* Settings → General → Cleanup. Body-size text, high contrast, 36px targets. */
+.cleanup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 720px;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.intro {
+  margin: 0 0 2px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #c9c9d1;
+}
+
+.action {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.actionHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.actionText {
+  flex: 1;
+  min-width: 0;
+}
+
+.actionTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.actionHint {
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #b4b4bd;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.daysLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #c9c9d1;
+  white-space: nowrap;
+}
+
+.select,
+.btn,
+.primaryBtn,
+.dangerBtn {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.select {
+  padding: 0 8px;
+}
+
+.btn:hover:not(:disabled),
+.select:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.primaryBtn {
+  border-color: rgba(212, 175, 55, 0.7);
+  background: rgba(212, 175, 55, 0.2);
+  color: #f5dc8a;
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: rgba(212, 175, 55, 0.3);
+  color: #fff;
+}
+
+.dangerBtn {
+  border-color: rgba(248, 113, 113, 0.7);
+  background: rgba(248, 113, 113, 0.2);
+  color: #fecaca;
+}
+
+.dangerBtn:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.32);
+  color: #fff;
+}
+
+.select:focus-visible,
+.btn:focus-visible,
+.primaryBtn:focus-visible,
+.dangerBtn:focus-visible {
+  outline: 2px solid #d4af37;
+  outline-offset: 2px;
+}
+
+.btn:disabled,
+.primaryBtn:disabled,
+.dangerBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.error {
+  font-size: 14px;
+  color: #fca5a5;
+}
+
+.result {
+  font-size: 14px;
+  color: #86efac;
+}
+
+.preview {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.previewSummary {
+  font-size: 14px;
+  font-weight: 500;
+  color: #fff;
+}
+
+.previewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.previewGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.previewRoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.previewRoomName {
+  font-size: 13px;
+  font-weight: 700;
+  color: #e6c65c;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.previewRoomCount {
+  font-size: 13px;
+  color: #e8e8e8;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 0 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.previewItems {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 2px;
+}
+
+.previewItem {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #dcdce2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.previewButtons {
+  display: flex;
+  gap: 10px;
+  scroll-margin-bottom: 16px;
+}

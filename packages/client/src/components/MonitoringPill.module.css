@@ -1,3 +1,5 @@
+/* Teal: the colour of everything that runs in the background (worker bubble,
+   state bar, progress dock, session-chip dot, phone badge). */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -5,27 +7,32 @@
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 10.5px;
   font-weight: 500;
-  color: rgba(96, 165, 250, 0.95);
+  color: rgba(45, 212, 191, 0.95);
   padding: 2px 8px;
   margin-top: 4px;
   border-radius: 10px;
-  border: 1px solid rgba(96, 165, 250, 0.28);
-  background: rgba(96, 165, 250, 0.08);
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  background: rgba(45, 212, 191, 0.08);
   white-space: nowrap;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #60a5fa;
-  box-shadow: 0 0 4px rgba(96, 165, 250, 0.6);
+  background: #2dd4bf;
+  box-shadow: 0 0 4px rgba(45, 212, 191, 0.6);
   animation: monitorPulse 1.4s ease-in-out infinite;
   flex-shrink: 0;
 }
 
 .label {
   letter-spacing: 0.2px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes monitorPulse {

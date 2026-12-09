@@ -1,0 +1,123 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+/**
+ * Default behaviour rules for every agent session, served over REST so one
+ * edit reaches every new session in any folder:
+ *
+ *  - Claude Code: a SessionStart hook curls GET /api/agent-instructions
+ *    (installed by bin/install-agent-defaults).
+ *  - Codex: has no SessionStart hook, but reads ~/.codex/AGENTS.md in every
+ *    session — Overlord keeps a marked block there in sync.
+ *  - Antigravity (agy): reads the global rules file ~/.gemini/config/GEMINI.md;
+ *    same marked block.
+ */
+
+export type InstructionProvider = 'claude' | 'codex' | 'antigravity';
+
+const BEGIN = '<!-- overlord:begin (managed by Overlord — edit via PUT /api/agent-instructions) -->';
+const END = '<!-- overlord:end -->';
+
+export const DEFAULT_INSTRUCTIONS = `## Long waits: never block, never poll in a loop
+
+For anything that takes minutes (deploy, CI, rollout, waiting for a slot):
+- Claude Code: run the poll with Bash \`run_in_background: true\`, using \`ovr-watch\` (on PATH) or a script. You are notified once when it exits.
+- Codex and Antigravity: run \`ovr-watch --detach --label "<what>" --every 60 --until '<regex>' -- <check command>\`. It returns at once; you get one \`[ovr-watch] …\` message when it ends. Do not poll it.
+- Scripts may print \`::progress id=<row> label="<text>" step=N/M state=<word>:: <message>\` lines. Overlord shows them live, pinned above the composer, at no token cost. \`ovr-watch --help\` has the details.
+- No foreground \`sleep\`, and no wakeups or follow-up polls just to report progress.
+
+## Pin the links that matter
+
+When you start on a Jira ticket, open a PR, or push a branch, pin its URL: \`ovr pin add <url>\` (add \`--room\` for links every session in the folder needs). A local file pins too: \`ovr pin add /abs/path.md\`. Overlord shows pins as chips above the session tabs. \`ovr help\` has the details.
+
+The user may give a session a TODO list (\`ovr todo ls\` shows it with ids). When you finish an item on it, check it off: \`ovr todo done <id>\`. Items owned by the agent are yours to do (\`ovr todo ls --agent\`); add one for yourself with \`ovr todo add --agent <text>\` — without \`--agent\` an item is the user's.
+
+## Rooms
+
+Overlord groups sessions into rooms, one per folder. If the user asks you to move this session to another room: \`ovr room ls\` lists them, \`ovr room move <room>\` moves it, \`ovr room move --home\` puts it back. The move changes only where the session is shown — you keep working in the same folder. Do not move on your own initiative.
+
+## Clickable follow-ups
+
+When you offer the user next questions or choices (a menu, a queue, a y/n), you may write each one as a link \`[label](ask:<url-encoded prompt>)\`, e.g. \`[Who waits on me](ask:show%20me%20who%20waits%20on%20me)\`. Overlord shows it as a button that sends the prompt as the user's next message in one click. Never a slash command; keep the visible text readable on its own.
+
+## Speaking aloud
+
+Speak only through \`say\`. The user can mute agents' voice; \`say\` then prints \`🔇 say (muted): …\` and puts the text in the conversation instead. That is expected: do not retry, and do not reach for another way to make sound (\`/usr/bin/say\`, \`afplay\`, \`osascript\`).`;
+
+function home(): string {
+  // $HOME first so tests can stub it (os.homedir() ignores the env on macOS).
+  return process.env.HOME ?? os.homedir();
+}
+
+function storePath(): string {
+  return path.join(home(), '.claude', 'overlord', 'agent-instructions.md');
+}
+
+export function codexAgentsPath(): string {
+  return path.join(home(), '.codex', 'AGENTS.md');
+}
+
+export function readInstructions(): string {
+  try {
+    const text = fs.readFileSync(storePath(), 'utf-8').trim();
+    if (text) return text;
+  } catch { /* first run */ }
+  return DEFAULT_INSTRUCTIONS;
+}
+
+function atomicWrite(file: string, content: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, file);
+}
+
+export function writeInstructions(text: string): void {
+  atomicWrite(storePath(), `${text.trim()}\n`);
+}
+
+/** Text for one provider. Same rules today; the parameter keeps room to diverge. */
+export function instructionsFor(_provider: InstructionProvider): string {
+  return readInstructions();
+}
+
+/** Replace (or append) the managed block, leaving everything else untouched. */
+export function withManagedBlock(existing: string, body: string): string {
+  const block = `${BEGIN}\n${body.trim()}\n${END}`;
+  const start = existing.indexOf('<!-- overlord:begin');
+  const end = existing.indexOf(END);
+  if (start !== -1 && end !== -1 && end > start) {
+    return existing.slice(0, start) + block + existing.slice(end + END.length);
+  }
+  if (existing.trim() === '') return `${block}\n`;
+  return `${existing.replace(/\s*$/, '')}\n\n${block}\n`;
+}
+
+export function antigravityRulesPath(): string {
+  return path.join(home(), '.gemini', 'config', 'GEMINI.md');
+}
+
+/** Keep ~/.gemini/config/GEMINI.md's managed block in sync. Skipped when agy is not installed. */
+export function syncAntigravityRules(): 'written' | 'unchanged' | 'no-antigravity' {
+  if (!fs.existsSync(path.join(home(), '.gemini', 'config'))) return 'no-antigravity';
+  const file = antigravityRulesPath();
+  let existing = '';
+  try { existing = fs.readFileSync(file, 'utf-8'); } catch { /* new file */ }
+  const next = withManagedBlock(existing, instructionsFor('antigravity'));
+  if (next === existing) return 'unchanged';
+  atomicWrite(file, next);
+  return 'written';
+}
+
+/** Keep ~/.codex/AGENTS.md's managed block in sync. Skipped when Codex is not installed. */
+export function syncCodexAgentsMd(): 'written' | 'unchanged' | 'no-codex' {
+  if (!fs.existsSync(path.join(home(), '.codex'))) return 'no-codex';
+  const file = codexAgentsPath();
+  let existing = '';
+  try { existing = fs.readFileSync(file, 'utf-8'); } catch { /* new file */ }
+  const next = withManagedBlock(existing, instructionsFor('codex'));
+  if (next === existing) return 'unchanged';
+  atomicWrite(file, next);
+  return 'written';
+}

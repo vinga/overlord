@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# ovr-restart — restart the Overlord dev server (and optionally the client).
+# macOS / Linux, bash 3.2+. Needs python3 (to detach) and lsof.
+#
+# The one way to restart. Safe to run from a session embedded in Overlord:
+# stopping the server kills every embedded PTY and its whole process tree, so
+# the work is handed to a copy of this script running in its own session
+# (reparented to init, outside that tree). The caller may die mid-wait — the
+# restart still completes and leaves its result in $RESULT.
+
+PROG=${0##*/}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+RESULT=/tmp/overlord-restart-result.txt
+STAMP=/tmp/overlord-restart.last
+LOCK=/tmp/overlord-restart.lock
+SERVER_LOG=/tmp/overlord-server.log
+CLIENT_LOG=/tmp/overlord-client.log
+COOLDOWN=${OVR_RESTART_COOLDOWN:-90}
+# How long the new server gets to answer before the restart is reported failed.
+START_TIMEOUT=${OVR_RESTART_TIMEOUT:-60}
+# Each attempt's own server output, kept apart from the shared log, which
+# other tools may truncate.
+ATTEMPT_DIR=/tmp/overlord-restarts
+KEEP_ATTEMPTS=10
+
+usage() {
+  cat <<EOF
+Usage: $PROG [--client] [--force]
+
+Restart the Overlord server on port 3173. Vite (5173) keeps running unless
+--client is given. Prints "server:200" when the new server answers.
+
+  --client   also restart the client (needed for vite.config / VITE_* changes)
+  --force    skip the ${COOLDOWN}s cooldown since the previous restart
+
+Refuses (exit 3) while another restart is running, or within ${COOLDOWN}s of the
+previous one: sessions come back two at a time after a restart, and stopping
+the server again mid-way interrupts that. Wait, or pass --force.
+
+Result ($RESULT), first line:
+  server:200    the server this restart started answers
+  server:fail   it did not answer within ${START_TIMEOUT}s; the result has its log tail
+  server:other  something answers, but not the server this restart started
+
+Logs are appended: $SERVER_LOG  $CLIENT_LOG
+Each attempt's server output is also kept in $ATTEMPT_DIR (last $KEEP_ATTEMPTS).
+EOF
+}
+
+mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+
+# ── detached worker ──────────────────────────────────────────────────────────
+if [ "$1" = "__run" ]; then
+  with_client=$2
+  cd "$ROOT" || exit 1
+  ports="3173"; [ "$with_client" = 1 ] && ports="3173 5173"
+  # Only the process LISTENING on the port. A bare `lsof -ti:3173` also lists
+  # every client connected to it — Vite proxies /api and /ws to 3173, so a
+  # server-only restart used to kill the client too and leave 5173 dead.
+  listeners() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null; }
+
+  # SIGTERM first: the server records its live sessions for auto-resume on the
+  # way down. Give it up to 10s before SIGKILL — under load its event loop can
+  # take seconds to reach the signal handler.
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill $pids 2>/dev/null; done
+  for i in $(seq 1 100); do
+    busy=0
+    for p in $ports; do [ -n "$(listeners "$p")" ] && busy=1; done
+    [ "$busy" = 0 ] && break
+    sleep 0.1
+  done
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; done
+
+  mkdir -p "$ATTEMPT_DIR"
+  attempt="$ATTEMPT_DIR/server-$(date '+%Y%m%d-%H%M%S').log"
+  # Keep the newest attempts only.
+  ls -1t "$ATTEMPT_DIR"/server-*.log 2>/dev/null | tail -n +"$KEEP_ATTEMPTS" | while read -r old; do rm -f "$old"; done
+
+  # Append, never overwrite: back-to-back restarts used to erase the evidence.
+  # The server's output also goes to this attempt's own file (tee), so a tool
+  # that truncates the shared log cannot take the evidence with it.
+  start() { # <log> <workspace> [attempt-file]
+    [ -f "$1" ] && tail -n 20000 "$1" > "$1.trim" && mv "$1.trim" "$1"
+    echo "==== restart $(date '+%Y-%m-%d %H:%M:%S') ====" >> "$1"
+    # A server started from inside a Claude session must not pass that
+    # session's markers on to the sessions it spawns.
+    if [ -n "$3" ]; then
+      env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+        nohup sh -c 'npm run dev --workspace="$1" 2>&1 | tee -a "$2" >> "$3"' sh "$2" "$3" "$1" >/dev/null 2>&1 &
+    else
+      env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+        nohup npm run dev --workspace="$2" >> "$1" 2>&1 &
+    fi
+    started_pid=$!
+  }
+  start "$SERVER_LOG" packages/server "$attempt"
+  server_root=$started_pid
+  [ "$with_client" = 1 ] && start "$CLIENT_LOG" packages/client
+
+  # Is <pid> a descendant of <root>? Walks parent pids up to init.
+  descends() { # <pid> <root>
+    p=$1
+    while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+      [ "$p" = "$2" ] && return 0
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+  }
+
+  code=000
+  deadline=$(( $(date +%s) + START_TIMEOUT ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 1 http://localhost:3173/api/info 2>/dev/null)
+    [ "$code" = "200" ] && break
+    sleep 0.2
+  done
+
+  if [ "$code" = "200" ]; then
+    # A 200 alone does not say whose server it is: another restart may have
+    # brought one up meanwhile, which used to be reported as this one's.
+    listener=$(lsof -ti:3173 -sTCP:LISTEN 2>/dev/null | head -1)
+    if [ -n "$listener" ] && descends "$listener" "$server_root"; then
+      echo "server:200" > "$RESULT"
+    else
+      { echo "server:other"; echo "Port 3173 answers, but from pid ${listener:-?}, not this restart's server (pid $server_root)."; echo "This attempt's log: $attempt"; } > "$RESULT"
+    fi
+  else
+    { echo "server:fail"; echo "No answer on 3173 within ${START_TIMEOUT}s (last code $code). This attempt's log: $attempt"; echo "--- last lines ---"; tail -n 25 "$attempt" 2>/dev/null; } > "$RESULT"
+  fi
+  rmdir "$LOCK" 2>/dev/null
+  exit 0
+fi
+
+# ── caller ───────────────────────────────────────────────────────────────────
+with_client=0; force=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --client) with_client=1 ;;
+    --force) force=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "$PROG: unknown option $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+now=$(date +%s)
+# A lock older than 2 minutes is a worker that died; take it over.
+if [ -d "$LOCK" ] && [ $((now - $(mtime "$LOCK"))) -gt 120 ]; then rmdir "$LOCK" 2>/dev/null; fi
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "$PROG: another restart is running — not starting a second one. Result: $RESULT" >&2
+  exit 3
+fi
+age=$((now - $(mtime "$STAMP")))
+if [ "$force" = 0 ] && [ "$age" -lt "$COOLDOWN" ]; then
+  rmdir "$LOCK" 2>/dev/null
+  echo "$PROG: the server was restarted ${age}s ago; sessions may still be resuming. Retry in $((COOLDOWN - age))s, or pass --force." >&2
+  exit 3
+fi
+touch "$STAMP"
+rm -f "$RESULT"
+
+python3 - "$0" "$with_client" <<'PY' || { rmdir "$LOCK" 2>/dev/null; echo "$PROG: could not detach" >&2; exit 1; }
+import subprocess, sys
+subprocess.Popen(['/bin/bash', sys.argv[1], '__run', sys.argv[2]], start_new_session=True,
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+PY
+
+# If this shell lives inside Overlord it is killed about here. That is fine.
+wait_until=$(( $(date +%s) + START_TIMEOUT + 15 ))
+while [ ! -f "$RESULT" ] && [ "$(date +%s)" -lt "$wait_until" ]; do sleep 0.2; done
+cat "$RESULT" 2>/dev/null || echo "server:pending (see $RESULT, $SERVER_LOG)"
+echo "Logs: $SERVER_LOG $CLIENT_LOG"

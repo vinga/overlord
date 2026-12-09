@@ -4,7 +4,7 @@
   gap: 4px;
   margin-top: 4px;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .chipWrap {
@@ -155,4 +155,79 @@
 .more:hover {
   color: rgba(255, 255, 255, 0.85);
   border-color: rgba(255, 255, 255, 0.25);
+}
+
+/* Card variant (session context): one full-width card per PR —
+ * #number … state on the first line, repo then title below. */
+.card .chipWrap,
+.card .chip {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.card .chip {
+  row-gap: 2px;
+}
+
+.card .state {
+  margin-left: auto;
+}
+
+.card .chipRepo {
+  order: 1;
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card .chipTitle {
+  order: 2;
+  flex-basis: 100%;
+}
+
+/* What an open PR waits on — one line under its card. */
+.waiting {
+  display: none;
+}
+.card .waiting {
+  order: 3;
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.6);
+}
+.waitingDot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+}
+.waiting[data-tone='bad'] { color: #f4a3a3; }
+.waiting[data-tone='bad'] .waitingDot { background: #ef5f5f; }
+.waiting[data-tone='warn'] { color: #e9c77a; }
+.waiting[data-tone='warn'] .waitingDot { background: #e5a93a; }
+.waiting[data-tone='good'] { color: #8fd8a6; }
+.waiting[data-tone='good'] .waitingDot { background: #3fbf6a; }
+.waitingText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.waitingMore {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.pinGlyph {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.4);
+  transform: rotate(-20deg);
 }

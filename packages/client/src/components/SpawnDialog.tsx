@@ -2,14 +2,15 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import type { SessionProvider, TerminalSpawnMode } from '../types';
 import { ROOM_PREFIX_ENABLED } from '../config/featureFlags';
+import { saveSpawnDefault, useSpawnDefault } from './quickSpawn';
 import styles from './SpawnDialog.module.css';
 
-/** UI-level provider — 'shell' maps to spawn mode 'raw' (no LLM), it never
- *  reaches the SessionProvider union. */
-type UiProvider = 'claude' | 'opencode' | 'codex' | 'shell';
+/** Session providers only. Notes and shells have separate creation actions. */
+type UiProvider = 'claude' | 'opencode' | 'codex' | 'antigravity';
 
 interface Props {
   open: boolean;
+  kind?: 'session' | 'note' | 'raw';
   onClose: () => void;
   /** `name` arrives with the room prefix already applied; `prefix` is passed
    *  separately so the room caller can persist it to /api/room-config. */
@@ -83,7 +84,7 @@ const PROVIDER_OPTIONS: { key: UiProvider; label: string; hint: string }[] = [
   { key: 'claude', label: 'Claude', hint: '' },
   { key: 'opencode', label: 'OpenCode', hint: '' },
   { key: 'codex', label: 'Codex', hint: 'Embedded PTY running the `codex` CLI. Conversation appears once codex writes its first turn.' },
-  { key: 'shell', label: 'Shell', hint: 'Embedded terminal running a plain shell — no Claude, no LLM. Useful for git, file ops, running scripts.' },
+  { key: 'antigravity', label: 'Antigravity', hint: 'Gemini 4 Argon in the `agy` CLI, inside Overlord. Conversation appears after its first turn.' },
 ];
 
 const MODE_TOOLTIPS: Record<string, string> = {
@@ -98,7 +99,7 @@ const MODE_TOOLTIPS: Record<string, string> = {
  * - room (`fixedCwd` set): directory collapsed to the room path (expandable),
  *   with the room-scoped name prefix input.
  */
-export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, suggestedName, initialPrefix, onPrefixSaved, bridgePath, onCopyAndClose }: Props) {
+export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd, defaultPath, suggestedName, initialPrefix, onPrefixSaved, bridgePath, onCopyAndClose }: Props) {
   const isRoom = fixedCwd != null;
   // Room prefix is behind VITE_OVERLORD_ROOM_PREFIX — off by default, so the
   // input is hidden, nothing is saved, and no prefix reaches the spawned name.
@@ -112,8 +113,11 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
   const [error, setError] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState(suggestedName || '');
   const [prefix, setPrefix] = useState(initialPrefix || '');
-  const [mode, setMode] = useState<TerminalSpawnMode>('embedded');
-  const [uiProvider, setUiProvider] = useState<UiProvider>('claude');
+  // Opens on the global default for new sessions (Settings → New sessions).
+  const spawnDefault = useSpawnDefault();
+  const [mode, setMode] = useState<TerminalSpawnMode>(spawnDefault.mode);
+  const [uiProvider, setUiProvider] = useState<UiProvider>(spawnDefault.provider);
+  const [savingDefault, setSavingDefault] = useState(false);
   const [fetchedBridgePath, setFetchedBridgePath] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const pathInputRef = useRef<HTMLInputElement>(null);
@@ -126,12 +130,18 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
   useEffect(() => {
     if (!open) return;
     if (suggestedName) setSessionName(suggestedName);
+    setUiProvider(spawnDefault.provider);
+    setMode(spawnDefault.mode);
     if (isRoom) {
       setCurrentPath(fixedCwd!);
       setPathInput(fixedCwd!);
       setDirExpanded(false);
       setPrefix(initialPrefix || '');
       prefixSavedRef.current = initialPrefix || '';
+    } else {
+      setCurrentPath(defaultPath || '');
+      setPathInput(defaultPath || '');
+      setDirExpanded(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -166,6 +176,11 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
   // Fetch directories only while the browser is expanded.
   useEffect(() => {
     if (!open || !dirExpanded) return;
+    // The open-reset sets currentPath to the room's folder in the same commit
+    // this effect first runs with the previous (often empty) path. Without
+    // the cancel, that stale request — empty path → the server's own cwd —
+    // can land last and overwrite the room's folder.
+    let cancelled = false;
     setLoading(true);
     setError(null);
     const url = currentPath
@@ -174,6 +189,7 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
     fetch(url)
       .then(res => res.json())
       .then(data => {
+        if (cancelled) return;
         if (data.error) {
           setError(data.error);
           setDirs([]);
@@ -189,8 +205,9 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
           }
         }
       })
-      .catch(() => setError('Failed to fetch directories'))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!cancelled) setError('Failed to fetch directories'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPath, open, dirExpanded]);
 
@@ -252,14 +269,23 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
   const effBridgePath = bridgePath ?? fetchedBridgePath;
   const bridgeBin = effBridgePath ? `"${effBridgePath}"` : 'overlord-bridge';
   const marker = markerRef.current;
-  const effectiveMode = availableModes.includes(mode) ? mode : 'embedded';
+  const effectiveMode = kind === 'session' ? (availableModes.includes(mode) ? mode : 'embedded') : kind;
+
+  const selectedProvider: SessionProvider =
+    uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : uiProvider === 'antigravity' ? 'antigravity' : 'claude';
 
   const handleSpawn = () => {
     if (!currentPath || !sessionName.trim()) return;
-    const spawnMode: TerminalSpawnMode = uiProvider === 'shell' ? 'raw' : effectiveMode;
-    const provider: SessionProvider =
-      uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : 'claude';
-    onSpawn(currentPath, effPrefix + sessionName.trim(), spawnMode, provider, effPrefix);
+    onSpawn(currentPath, effPrefix + sessionName.trim(), effectiveMode, selectedProvider, effPrefix);
+  };
+
+  // Global default for new sessions: on when the selection matches it. Turning
+  // it on saves right away — no Spawn needed.
+  const isDefault = spawnDefault.mode === effectiveMode && spawnDefault.provider === uiProvider;
+  const saveDefault = () => {
+    if (kind !== 'session' || isDefault || savingDefault) return;
+    setSavingDefault(true);
+    void saveSpawnDefault(uiProvider, effectiveMode).finally(() => setSavingDefault(false));
   };
 
   const modeRows = [
@@ -268,13 +294,12 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
     { key: 'plain',    label: 'Direct',   cmd: currentPath && fullName && uiProvider === 'claude' ? `cd "${currentPath}" && claude --name "${fullName}"` : null },
   ] as { key: TerminalSpawnMode; label: string; cmd: string | null }[];
   const visibleModeRows = modeRows.filter(row => availableModes.includes(row.key));
-  const shellSelected = uiProvider === 'shell';
 
   return ReactDOM.createPortal(
     <div className={styles.backdrop} onClick={onClose}>
       <div className={styles.dialog} onClick={e => e.stopPropagation()}>
         <div className={styles.header}>
-          <h2 className={styles.title}>New Session</h2>
+          <h2 className={styles.title}>{kind === 'note' ? 'New Note' : kind === 'raw' ? 'New Shell' : 'New Session'}</h2>
           <button className={styles.closeBtn} onClick={onClose}>&times;</button>
         </div>
 
@@ -369,7 +394,8 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
           </div>
         </div>
 
-        {/* Provider row — Shell is a provider-level choice (spawns a raw shell) */}
+        {kind === 'session' && <>
+        {/* Provider row */}
         <div className={styles.config} style={{ paddingBottom: 0, paddingTop: 10 }}>
           <div className={styles.configRow}>
             <label className={styles.label}>Provider</label>
@@ -386,50 +412,58 @@ export function SpawnDialog({ open, onClose, onSpawn, fixedCwd, defaultPath, sug
           </div>
         </div>
 
-        {/* Mode rows (hidden for Shell — a raw shell is always embedded) */}
-        {shellSelected ? (
-          <div className={styles.modeRows}>
-            <div className={`${styles.modeRow} ${styles.modeRowActive}`}>
-              <span className={`${styles.modeRowLabel} ${styles.modeRowLabelActive}`}>Shell</span>
-              <span className={styles.modeRowHint}>Embedded terminal running a plain shell — no Claude, no LLM</span>
-            </div>
-          </div>
-        ) : (
-          <div className={styles.modeRows}>
-            {visibleModeRows.map(({ key, label, cmd }) => {
-              const active = effectiveMode === key;
-              return (
-                <div
-                  key={key}
-                  className={`${styles.modeRow} ${active ? styles.modeRowActive : ''}`}
-                  onClick={() => setMode(key)}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                    <span className={`${styles.modeRowLabel} ${active ? styles.modeRowLabelActive : ''}`} style={{ width: 'auto', minWidth: 56 }}>{label}</span>
-                    <InfoTooltip text={MODE_TOOLTIPS[key] ?? ''} />
-                  </span>
-                  {cmd ? (
-                    <>
-                      <code className={`${styles.modeRowCmd} ${active ? styles.modeRowCmdActive : ''}`}>{cmd}</code>
-                      <CopyBtn text={cmd} onAfterCopy={onCopyAndClose ? () => { onClose(); onCopyAndClose(); } : undefined} />
-                    </>
-                  ) : (
-                    <span className={styles.modeRowHint}>Spawns a PTY session managed inside Overlord</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {/* Mode rows */}
+        <div className={styles.modeRows}>
+          {visibleModeRows.map(({ key, label, cmd }) => {
+            const active = effectiveMode === key;
+            return (
+              <div
+                key={key}
+                className={`${styles.modeRow} ${active ? styles.modeRowActive : ''}`}
+                onClick={() => setMode(key)}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                  <span className={`${styles.modeRowLabel} ${active ? styles.modeRowLabelActive : ''}`} style={{ width: 'auto', minWidth: 56 }}>{label}</span>
+                  <InfoTooltip text={MODE_TOOLTIPS[key] ?? ''} />
+                </span>
+                {cmd ? (
+                  <>
+                    <code className={`${styles.modeRowCmd} ${active ? styles.modeRowCmdActive : ''}`}>{cmd}</code>
+                    <CopyBtn text={cmd} onAfterCopy={onCopyAndClose ? () => { onClose(); onCopyAndClose(); } : undefined} />
+                  </>
+                ) : (
+                  <span className={styles.modeRowHint}>Spawns a PTY session managed inside Overlord</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
+        </>}
         {/* Actions */}
         <div className={styles.actions}>
+          {kind === 'session' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isDefault}
+              className={`${styles.defaultToggle} ${isDefault ? styles.defaultToggleOn : ''}`}
+              onClick={saveDefault}
+              disabled={savingDefault}
+              title={isDefault
+                ? 'New sessions (quick spawn +⚡, Fast session) use this provider and mode — change in Settings → New sessions'
+                : 'Make this provider and mode the default for all new sessions — saved immediately'}
+            >
+              <span className={styles.defaultTrack}><span className={styles.defaultThumb} /></span>
+              Default for new sessions
+            </button>
+          )}
           <button className={styles.cancelBtn} onClick={onClose}>Cancel</button>
           <button
             className={styles.spawnBtn}
             onClick={handleSpawn}
             disabled={!currentPath || !sessionName.trim()}
-          >Spawn</button>
+          >{kind === 'session' ? 'Spawn' : 'Create'}</button>
         </div>
       </div>
     </div>,

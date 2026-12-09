@@ -1,380 +1,64 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useTick } from '../hooks/useTick';
+import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
 import { useRoomPrefix, selectAfterPrefix } from '../hooks/useRoomPrefix';
 import { loadDraft, saveDraft, clearDraft, migrateDraftKey } from '../hooks/draftStore';
+import { MERGE_DRAFT_EVENT, takeMergeDraft } from '../lib/mergeDraft';
+import { mergeDictation, subscribeDictation, subscribeDictationSubmit, type DictationEdit } from '../lib/dictationStore';
 import { loadSentHistory, pushSentHistory, type SentEntry } from '../hooks/sentHistoryStore';
-import { useToolTextPrefs, toggleBreakNewlines, toggleWrap, unescapeToolText } from '../hooks/useToolTextPrefs';
-import type { Session, WorkerState, ActivityItem, Subagent, PendingQuestionSet, SessionReview } from '../types';
+import type { Room, Session, ActivityItem, Subagent } from '../types';
+import { useProgressCards } from '../hooks/useProgressCards';
+import { ProgressDock } from './ProgressCard';
 import { getLaunchInfo } from '../types';
-import { PARK_REASON_MAX } from '../lib/review';
 import { XtermTerminal } from './XtermTerminal';
 import { WorkerAvatar } from './WorkerAvatar';
 import { ColorPicker } from './ColorPicker';
-import { Worker } from './Worker';
+import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
+import { formatSessionRef } from '../lib/sessionRef';
+import { VoiceOverrideBadge } from './VoiceOverrideBadge';
+import { type VoiceInputConfig, type VoiceLanguage } from '../lib/voiceConfig';
 import { ConsolePreview } from './ConsolePreview';
+import { SessionNotesEditor } from './SessionNotesEditor';
+import { HeaderTooltip } from './HeaderTooltip';
 import styles from './DetailPanel.module.css';
-import { SessionCommands } from './SessionCommands';
 import { searchFeed, BoldExcerpt } from '../lib/search';
 import { FileEditorOverlay } from './FileEditorOverlay';
-import { DiffViewer } from './DiffViewer';
+import { FilePathPopover } from './FilePathPopover';
 import { SelectionMenu } from './SelectionMenu';
+import { DeskMenu } from './DeskMenu';
+import { GitBranchBadge } from './GitBranchBadge';
+import { GitSyncStatus } from './GitSyncStatus';
+import { ConversationPinner, pinToSession } from './ConversationPinner';
+import { RoomFilesPanel } from './RoomFilesPanel';
+import { useResizableWidth } from '../hooks/useResizableWidth';
+import { WorkBar } from './WorkBar';
 import { QUICK_PROMPTS } from './quickPrompts';
+import { startSideTask } from '../lib/sideTask';
 import { SkillPickerPopup } from './SkillPickerPopup';
 import { SkillChips } from './SkillChips';
 import { JiraChips } from './JiraChips';
+import { ActiveTicket } from './ActiveTicket';
 import { PrChips } from './PrChips';
+import { ROOM_GRID_ENABLED } from '../config/featureFlags';
 import { useJiraBaseUrl } from '../hooks/useJiraBaseUrl';
-import { ArtifactsTab } from './ArtifactsTab';
-import { QuestionPrompt } from './QuestionPrompt';
 import { ScheduledWakeupsStats } from './ScheduledWakeupsStats';
 import { useTranscriptScroll } from '../hooks/useTranscriptScroll';
-import {
-  setJiraProjectAllowlist,
-  hasJiraAllowlist,
-  urlTicketKey,
-  prUrlRef,
-  collectInlineMatches,
-  splitPathLine,
-} from '../lib/jiraInline';
-import { useStickyUserMessage, type StickyUserMessage } from '../hooks/useStickyUserMessage';
-import { marked } from 'marked';
-
-marked.setOptions({ breaks: true });
-
-// Open all links in new tab
-marked.use({
-  hooks: {
-    postprocess(html: string) {
-      return html.replace(/<a /g, '<a target="_blank" rel="noopener noreferrer" ');
-    },
-  },
-});
-
-const MARKDOWN_CACHE_MAX = 500;
-const markdownCache = new Map<string, string>();
-
-/** Feed the inline-ticket matcher from settings. markdownCache is keyed by text
- *  alone, so HTML rendered under the previous allowlist has to go. */
-export function setJiraProjects(raw: string | undefined) {
-  if (setJiraProjectAllowlist(raw)) markdownCache.clear();
-}
-
-/** `+` affordance appended to a ticket or PR token; the delegated click handler
- *  in DetailPanel turns it into a POST. */
-function makeAddButton(doc: Document, cls: string, label: string): HTMLButtonElement {
-  const add = doc.createElement('button');
-  add.className = cls;
-  add.setAttribute('tabindex', '-1');
-  add.setAttribute('title', label);
-  add.setAttribute('aria-label', label);
-  add.textContent = '+';
-  return add;
-}
-
-const makeJiraAddButton = (doc: Document, key: string) =>
-  makeAddButton(doc, 'jiraAddBtn', `Add ${key} to this session's tickets`);
-
-const makePrAddButton = (doc: Document, ref: string) =>
-  makeAddButton(doc, 'prAddBtn', `Add ${ref} to this session's pull requests`);
-
-/** Exported for tests: turns rendered markdown HTML into the feed's final HTML —
- *  fence action bars, file-path spans, ticket and PR tokens with their `+`. */
-export function linkifyPaths(html: string, wrapFences = true): string {
-  if (typeof DOMParser === 'undefined') return html;
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
-  const root = doc.body.firstChild as HTMLElement | null;
-  if (!root) return html;
-  // Wrap every fenced block with a hover action bar: a copy-to-clipboard button
-  // for all of them, plus a "render" toggle on ```markdown / ```md fences so
-  // their content can be shown as real formatted markdown instead of grey source.
-  if (wrapFences) {
-    root.querySelectorAll('pre').forEach((el) => {
-      const pre = el as HTMLElement;
-      const parent = pre.parentElement;
-      if (!parent || parent.classList.contains('codeBlock')) return;
-      const code = pre.querySelector('code');
-      const isMarkdown = !!code && /(^|\s)language-(markdown|md)(\s|$)/.test(code.className);
-      const wrapper = doc.createElement('div');
-      wrapper.className = isMarkdown ? 'codeBlock mdFence' : 'codeBlock';
-      const actions = doc.createElement('div');
-      actions.className = 'codeBlockActions';
-      if (isMarkdown) {
-        wrapper.setAttribute('data-md-src', encodeURIComponent(code!.textContent ?? ''));
-        const btn = doc.createElement('button');
-        btn.className = 'mdFenceToggle';
-        btn.setAttribute('type', 'button');
-        btn.setAttribute('data-state', 'source');
-        btn.textContent = 'render';
-        actions.appendChild(btn);
-      }
-      const copy = doc.createElement('button');
-      copy.className = 'codeCopyBtn';
-      copy.setAttribute('type', 'button');
-      copy.setAttribute('title', 'Copy to clipboard');
-      copy.setAttribute('aria-label', 'Copy code block to clipboard');
-      copy.textContent = 'copy';
-      actions.appendChild(copy);
-      parent.replaceChild(wrapper, pre);
-      wrapper.appendChild(actions);
-      wrapper.appendChild(pre);
-    });
-  }
-  // Ticket URLs are already anchors by the time we get here (marked autolinks
-  // them), and the walker below skips anchor text — so pin them in place: keep
-  // the link, hang a `+` off it. Anchors inside code fences are left alone.
-  root.querySelectorAll('a[href]').forEach((a) => {
-    if (a.closest('pre, code')) return;
-    const href = a.getAttribute('href') ?? '';
-    // PRs first: a PR URL often carries a ticket key in its branch segment, but
-    // it is a PR link — the `+` must pin the PR, not the ticket.
-    const prRef = prUrlRef(href);
-    if (prRef) {
-      if (a.querySelector('.prAddBtn')) return;
-      a.setAttribute('data-pr-ref', prRef);
-      a.className = `${a.className} inlinePrRef`.trim();
-      a.appendChild(makePrAddButton(doc, prRef));
-      return;
-    }
-    if (!hasJiraAllowlist()) return;
-    const key = urlTicketKey(href);
-    if (!key || a.querySelector('.jiraAddBtn')) return;
-    a.setAttribute('data-jira-key', key);
-    a.className = `${a.className} inlineJiraKey`.trim();
-    a.appendChild(makeJiraAddButton(doc, key));
-  });
-  // Code contexts are walked too — paths in backticks are the most common
-  // presentation — but only `path` matches are wrapped there, in a span that
-  // stays visually silent until hover. Jira tokens (and their `+` buttons)
-  // never enter code. Span wrapping keeps `textContent` byte-identical, so
-  // copy-paste and the mdFence render toggle are unaffected.
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      let p = node.parentElement;
-      while (p && p !== root) {
-        if (p.tagName === 'A') return NodeFilter.FILTER_REJECT;
-        p = p.parentElement;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  const textNodes: Text[] = [];
-  let n: Node | null;
-  while ((n = walker.nextNode())) textNodes.push(n as Text);
-  for (const tn of textNodes) {
-    const text = tn.nodeValue ?? '';
-    const inCode = tn.parentElement?.closest('pre, code') != null;
-    let matches = collectInlineMatches(text);
-    if (inCode) matches = matches.filter((m) => m.kind === 'path');
-    if (matches.length === 0) continue;
-    const frag = doc.createDocumentFragment();
-    let last = 0;
-    for (const match of matches) {
-      if (match.index > last) frag.appendChild(doc.createTextNode(text.slice(last, match.index)));
-      const span = doc.createElement('span');
-      if (match.kind === 'path') {
-        const { path, line } = splitPathLine(match.text);
-        span.setAttribute('data-file-path', path);
-        if (line !== undefined) span.setAttribute('data-file-line', String(line));
-        span.className = inCode ? 'inlineFilePathCode' : 'inlineFilePath';
-        span.textContent = match.text;
-      } else if (match.kind === 'pr') {
-        const ref = match.key ?? match.text;
-        span.setAttribute('data-pr-ref', ref);
-        span.className = 'inlinePrRef';
-        span.appendChild(doc.createTextNode(match.text));
-        span.appendChild(makePrAddButton(doc, ref));
-      } else {
-        const key = match.key ?? match.text;
-        span.setAttribute('data-jira-key', key);
-        span.className = 'inlineJiraKey';
-        span.appendChild(doc.createTextNode(match.text));
-        span.appendChild(makeJiraAddButton(doc, key));
-      }
-      frag.appendChild(span);
-      last = match.index + match.text.length;
-    }
-    if (last < text.length) frag.appendChild(doc.createTextNode(text.slice(last)));
-    tn.parentNode?.replaceChild(frag, tn);
-  }
-  return root.innerHTML;
-}
-function renderMarkdown(text: string, wrapFences = true): string {
-  const cacheKey = wrapFences ? text : `@nofence@${text}`;
-  const cached = markdownCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-  const result = linkifyPaths(marked.parse(text) as string, wrapFences);
-  if (markdownCache.size >= MARKDOWN_CACHE_MAX) {
-    markdownCache.delete(markdownCache.keys().next().value!);
-  }
-  markdownCache.set(cacheKey, result);
-  return result;
-}
-
-function formatModel(model: string): string {
-  return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
-}
-
-function getContextWindow(model: string | undefined, inputTokens: number | undefined): number {
-  // Haiku family is 200k. Opus/Sonnet 4.x support a 1M context beta; if observed
-  // tokens exceed 200k we know the session is on 1M, otherwise assume 200k.
-  if (model && /haiku/i.test(model)) return 200_000;
-  if (inputTokens !== undefined && inputTokens > 200_000) return 1_000_000;
-  return 200_000;
-}
-
-function getFirstLineInfo(content: string): { index: number; text: string } {
-  const lines = content.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim()) return { index: i, text: lines[i] };
-  }
-  return { index: 0, text: '' };
-}
-
-function renderWithLinks(text: string, linkClass: string): React.ReactNode[] {
-  const urlRe = /(https?:\/\/[^\s]+)/g;
-  const parts: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = urlRe.exec(text)) !== null) {
-    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    parts.push(
-      <a
-        key={key++}
-        href={match[0]}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={linkClass}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {match[0]}
-      </a>
-    );
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
-}
-
-function assistantLabel(provider?: Session['provider']): string {
-  if (provider === 'codex') return 'codex';
-  if (provider === 'opencode') return 'opencode';
-  return 'claude';
-}
-
-function assistantDisplayName(provider?: Session['provider']): string {
-  if (provider === 'codex') return 'Codex';
-  if (provider === 'opencode') return 'OpenCode';
-  return 'Claude';
-}
-
-function assistantPillClass(provider: Session['provider'] | undefined, styles: Record<string, string>): string {
-  if (provider === 'codex') return styles.assistantPillCodex;
-  if (provider === 'opencode') return styles.assistantPillOpencode;
-  return styles.assistantPillClaude;
-}
-
-/** Renders user message content, replacing @<path> image references with clickable thumbnails */
-function UserMessageContent({ content, styles, expandedImages, onToggleImage }: {
-  content: string;
-  styles: Record<string, string>;
-  expandedImages: Set<number>;
-  onToggleImage: (idx: number) => void;
-}) {
-  // Split content on @<path-to-overlord-paste-image> patterns
-  const imagePattern = /@((?:[A-Za-z]:\\|\/)[^\s]+overlord-paste-[^\s]+\.(?:png|jpg|jpeg))/gi;
-  const parts: Array<{ type: 'text'; value: string } | { type: 'image'; path: string; idx: number }> = [];
-  let last = 0;
-  let match: RegExpExecArray | null;
-  let imgIdx = 0;
-  while ((match = imagePattern.exec(content)) !== null) {
-    if (match.index > last) parts.push({ type: 'text', value: content.slice(last, match.index) });
-    parts.push({ type: 'image', path: match[1], idx: imgIdx++ });
-    last = match.index + match[0].length;
-  }
-  if (last < content.length) parts.push({ type: 'text', value: content.slice(last) });
-
-  // If no images found, fall back to regular markdown
-  if (parts.length === 1 && parts[0].type === 'text') {
-    return <div className={styles.markdownContent} dangerouslySetInnerHTML={{ __html: renderMarkdown(content.trimEnd()) }} />;
-  }
-
-  return (
-    <div className={styles.markdownContent}>
-      {parts.map((p, i) => {
-        if (p.type === 'text') {
-          return <span key={i} dangerouslySetInnerHTML={{ __html: renderMarkdown(p.value.trimEnd()) }} />;
-        }
-        const isExpanded = expandedImages.has(p.idx);
-        const src = `/api/paste-image?path=${encodeURIComponent(p.path)}`;
-        return (
-          <span key={i} className={styles.inlineImageBlock}>
-            <code className={styles.inlineImagePath} title="Click to copy path" onClick={() => { navigator.clipboard.writeText(p.path); }}>@{p.path}</code>
-            <button
-              className={styles.inlineImageToggle}
-              onClick={() => onToggleImage(p.idx)}
-              title={isExpanded ? 'Hide image' : 'Show image'}
-            >
-              {isExpanded ? '▾ hide' : '▸ preview'}
-            </button>
-            {isExpanded && (
-              <img src={src} alt="pasted" className={styles.inlineImage} />
-            )}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Scrollable container that only captures wheel events after being clicked */
-function ScrollOnClick({ className, children }: { className: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(false);
-  const activeRef = useRef(false);
-
-  useEffect(() => { activeRef.current = active; }, [active]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const handler = (e: WheelEvent) => {
-      if (!activeRef.current) {
-        e.preventDefault();
-        let parent = el.parentElement;
-        while (parent) {
-          const ov = getComputedStyle(parent).overflowY;
-          if (ov === 'auto' || ov === 'scroll') { parent.scrollBy({ top: e.deltaY }); break; }
-          parent = parent.parentElement;
-        }
-      }
-    };
-    el.addEventListener('wheel', handler, { passive: false });
-    return () => el.removeEventListener('wheel', handler);
-  }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    const out = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setActive(false);
-    };
-    document.addEventListener('mousedown', out);
-    return () => document.removeEventListener('mousedown', out);
-  }, [active]);
-
-  return (
-    <div
-      ref={ref}
-      className={className}
-      onClick={() => setActive(true)}
-      style={active ? { outline: '1px solid rgba(212,175,55,0.35)', outlineOffset: '-1px' } : { cursor: 'text' }}
-    >
-      {children}
-    </div>
-  );
-}
-
+import { splitPathLine } from '../lib/jiraInline';
+import { useStickyUserMessage } from '../hooks/useStickyUserMessage';
+import { FeedQuestionTicks } from './FeedQuestionTicks';
+import { JUMP_TO_MESSAGE_EVENT, USER_MSG_SELECTOR, readStickyNavMode, saveStickyNavMode, type JumpToMessageDetail, type StickyNavMode } from '../lib/questions';
+import { FeedSegments, conversationText } from './detail/FeedSegments';
+import { SideTaskLine } from './detail/feedModel';
+import { assistantDisplayName, assistantLabel, assistantPillClass, formatModel, getContextWindow, renderMarkdown } from './detail/markdown';
+import { ScrollJumpNav, StickyUserHeader } from './detail/navParts';
+import { MetaRefreshButton, PermissionPrompt, STATE_COLORS, StateBadge, VoiceLangChip, formatDuration, formatElapsed, formatRelativeTime, formatStartedAt, highlightMatchingText, useElapsedSeconds } from './detail/statusParts';
+import { SubagentsTab } from './detail/SubagentsTab';
+import { DetailsTab } from './detail/DetailsTab';
+import { useOlderFeed } from './detail/useOlderFeed';
+import { clickedAskPrompt } from '../lib/askLink';
+export { linkifyPaths } from './detail/markdown';
+export { setJiraProjects } from './detail/markdown';
 interface PtyHandlers {
   sendInput: (sessionId: string, data: string) => void;
   injectText: (sessionId: string, text: string, extraEnter?: boolean) => boolean;
@@ -390,10 +74,14 @@ interface SessionActions {
   onResumeArchived?: (sessionId: string, cwd: string) => void;
   onCloneArchived?: (sessionId: string, cwd: string) => void;
   onCloneSession?: (sessionId: string) => void;
+  onCloseSession?: (sessionId: string) => void;
+  onArchiveSession?: (sessionId: string) => void;
   onDeleteArchived?: (sessionId: string) => void;
   onOpenInTerminal?: (sessionId: string, cwd: string) => void;
   onOpenBridged?: (sessionId: string, cwd: string) => void;
   onFocusBridge?: (sessionId: string) => void;
+  /** Quick spawn in the given room and switch to it (header "Fast session"). */
+  onFastSession?: (room: Room) => void;
 }
 
 interface DetailPanelProps {
@@ -401,6 +89,8 @@ interface DetailPanelProps {
   selectedSessionId?: string | null;
   selectedSubagentId?: string;
   customName?: string;
+  /** Room of the selected session — feeds the header's branch/PR badge. */
+  room?: Room | null;
   onRename: (sessionId: string, name: string) => void;
   onClose: () => void;
   connected: boolean;
@@ -412,10 +102,15 @@ interface DetailPanelProps {
   siblingActiveSessions?: Session[];
   onSelectSession?: (session: Session, subagentId?: string, timestamp?: string, query?: string) => void;
   customNames?: Record<string, string>;
-  panelWidth: number;
-  onPanelWidthChange?: (width: number) => void;
+  /** Which screen edge the panel docks to. Bottom = portrait / horizontal split. */
+  dock?: 'right' | 'bottom';
+  /** Width when right-docked, height when bottom-docked. */
+  panelSize: number;
+  onPanelSizeChange?: (size: number) => void;
   bridgePath?: string;
   platform?: string;
+  /** Session context (ticket, PR, plan, pins) — a column right of the tabs. */
+  contextPanel?: React.ReactNode;
   /** Timestamp of an ActivityItem to scroll to (from search) */
   scrollTarget?: string;
   /** Query that was searched — used to highlight matching text within the target item */
@@ -425,1391 +120,21 @@ interface DetailPanelProps {
   onNavigateRoom?: (cwd: string, open: boolean) => void;
   /** Global setting: pin the governing user message atop the Conversation feed. */
   showStickyUserMessage?: boolean;
-  /** Global setting: background AI intent queries are on. Gates the manual
-   *  "regenerate intent" button — off means no intent UI at all. */
-  intentEnabled?: boolean;
-}
-
-/** Reason codes from POST /api/sessions/:id/intent/refresh → button tooltip. */
-const INTENT_REFRESH_ERRORS: Record<string, string> = {
-  disabled: 'Background AI intent queries are turned off in Settings',
-  busy: 'A refresh is already running for this session',
-  'no-session': 'Session is no longer live',
-  'no-transcript': 'No transcript found for this session',
-  failed: 'Could not generate an intent — try again',
-};
-
-function isFilePath(s: string): boolean {
-  return /^([A-Za-z]:[/\\]|\/[^\s])/.test(s);
-}
-
-/**
- * Walk text nodes inside `root` and wrap the first case-insensitive
- * occurrence of `query` in a <span data-search-wrap="1">. Returns the
- * wrapping span, or null if no match was found / match spans multiple
- * text nodes. The wrap is temporary — caller is responsible for unwrapping.
- */
-function highlightMatchingText(root: HTMLElement, query: string): HTMLElement | null {
-  if (!query) return null;
-  const q = query.toLowerCase();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      // Skip script/style and empty text
-      const parent = node.parentElement;
-      if (!parent) return NodeFilter.FILTER_REJECT;
-      const tag = parent.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
-      return node.nodeValue && node.nodeValue.length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-    },
-  });
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const text = node.nodeValue ?? '';
-    const idx = text.toLowerCase().indexOf(q);
-    if (idx < 0) continue;
-    const range = document.createRange();
-    range.setStart(node, idx);
-    range.setEnd(node, idx + query.length);
-    const span = document.createElement('span');
-    span.dataset.searchWrap = '1';
-    try {
-      range.surroundContents(span);
-    } catch {
-      return null;
-    }
-    return span;
-  }
-  return null;
-}
-
-
-function trimPath(fullPath: string, cwd?: string): string {
-  if (!cwd) return fullPath;
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/$/, '');
-  const normFull = norm(fullPath);
-  const normCwd = norm(cwd);
-  if (normFull.startsWith(normCwd + '/')) {
-    return normFull.slice(normCwd.length + 1);
-  }
-  return fullPath;
-}
-
-const STATE_COLORS: Record<WorkerState, string> = {
-  working: '#a78bfa',   // purple — actively running
-  thinking: '#a78bfa',  // purple — processing
-  waiting: '#f59e0b',   // amber — waiting for user input
-  closed: '#374151',    // dark gray — not active
-};
-
-function formatDuration(startedAt: number): string {
-  const totalSeconds = Math.floor((Date.now() - startedAt) / 1000);
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  const parts: string[] = [];
-  if (h > 0) parts.push(`${h}h`);
-  if (m > 0 || h > 0) parts.push(`${m}m`);
-  parts.push(`${s}s`);
-  return parts.join(' ');
-}
-
-function formatStartedAt(ts: number): string {
-  const d = new Date(ts);
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-function formatRelativeTime(isoTimestamp: string): string {
-  try {
-    const diffMs = Date.now() - new Date(isoTimestamp).getTime();
-    const diffSec = Math.floor(diffMs / 1000);
-    if (diffSec < 60) return `${diffSec}s ago`;
-    const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHour = Math.floor(diffMin / 60);
-    return `${diffHour}h ago`;
-  } catch {
-    return isoTimestamp;
-  }
-}
-
-/** "4h ago" for the parked banner. Epoch-ms twin of formatRelativeTime. */
-function formatParkedAge(parkedAt: number): string {
-  const mins = Math.floor((Date.now() - parkedAt) / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-function useElapsedSeconds(isoTimestamp: string | undefined): number {
-  const [, setTick] = React.useState(0);
-  React.useEffect(() => {
-    const id = setInterval(() => setTick(t => t + 1), 1000);
-    return () => clearInterval(id);
-  }, []);
-  if (!isoTimestamp) return 0;
-  return Math.floor((Date.now() - new Date(isoTimestamp).getTime()) / 1000);
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  if (m < 60) return s > 0 ? `${m}m ${s}s` : `${m}m`;
-  const h = Math.floor(m / 60);
-  const rm = m % 60;
-  return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
-}
-
-function PermissionPrompt({ sessionId, promptText, isLimitPrompt, styles }: {
-  sessionId: string;
-  promptText?: string;
-  isLimitPrompt?: boolean;
-  styles: Record<string, string>;
-}) {
-  const [responding, setResponding] = React.useState(false);
-  const [error, setError] = React.useState(false);
-
-  const respond = async (text: string) => {
-    setResponding(true);
-    setError(false);
-    try {
-      const response = await fetch(`/api/sessions/${sessionId}/inject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
-      if (!response.ok) {
-        console.error(`Permission respond failed: ${response.status} ${response.statusText}`);
-        setError(true);
-        setTimeout(() => setError(false), 3000);
-      }
-    } finally {
-      setResponding(false);
-    }
-  };
-
-  // Keyboard shortcuts: 1/2/3 for permission options, Enter/x for limit prompt
-  React.useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (responding) return;
-      // Don't fire if user is typing in an input/textarea
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (isLimitPrompt) {
-        if (e.key === 'Enter') { e.preventDefault(); void respond('\r'); }
-        else if (e.key === 'x' || e.key === 'X') { e.preventDefault(); void respond('\x03'); }
-      } else {
-        if (e.key === '1') { e.preventDefault(); void respond('\r'); }
-        else if (e.key === '2') { e.preventDefault(); void respond('\x1b[B\r'); }
-        else if (e.key === '3') { e.preventDefault(); void respond('\x1b'); }
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [responding, isLimitPrompt, sessionId]);
-
-  return (
-    <div className={styles.permissionPrompt}>
-      {promptText && (
-        <pre className={styles.permissionPromptText}>{promptText}</pre>
-      )}
-      <div className={styles.permissionPromptActions}>
-        {isLimitPrompt ? (
-          <>
-            <button
-              className={`${styles.permissionBtn} ${styles.permissionBtnYes}`}
-              onClick={() => void respond('\r')}
-              disabled={responding}
-            >
-              {error ? 'Failed' : 'Continue'}
-            </button>
-            <button
-              className={`${styles.permissionBtn} ${styles.permissionBtnNo}`}
-              onClick={() => void respond('\x03')}
-              disabled={responding}
-            >
-              Exit
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              className={`${styles.permissionBtn} ${styles.permissionBtnYes}`}
-              onClick={() => void respond('\r')}
-              disabled={responding}
-            >
-              {error ? 'Failed' : '1. Yes'}
-            </button>
-            <button
-              className={`${styles.permissionBtn} ${styles.permissionBtnAlways}`}
-              onClick={() => void respond('\x1b[B\r')}
-              disabled={responding}
-            >
-              2. Yes, allow this session
-            </button>
-            <button
-              className={`${styles.permissionBtn} ${styles.permissionBtnNo}`}
-              onClick={() => void respond('\x1b')}
-              disabled={responding}
-            >
-              3. No
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function TaskHistory({ summaries, styles }: { summaries: Array<{ summary: string; completedAt: string }>; styles: Record<string, string> }) {
-  const [expanded, setExpanded] = React.useState(false);
-  const latest = summaries[summaries.length - 1];
-  const prior = summaries.slice(0, -1).reverse();
-  return (
-    <div className={styles.taskHistory}>
-      <div className={styles.taskHistoryLatest}>
-        <span className={styles.taskHistoryText}>{latest.summary}</span>
-        {prior.length > 0 && (
-          <button className={styles.taskHistoryToggle} onClick={() => setExpanded(e => !e)}>
-            {expanded ? 'hide history' : `+${prior.length} prior`}
-          </button>
-        )}
-      </div>
-      {expanded && (
-        <div className={styles.taskHistoryList}>
-          {prior.map((s, i) => (
-            <div key={i} className={styles.taskHistoryItem}>
-              <span className={styles.taskHistoryItemDot}>·</span>
-              <span className={styles.taskHistoryItemText}>{s.summary}</span>
-              <span className={styles.taskHistoryItemTime}>{new Date(s.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface StateBadgeProps {
-  state: WorkerState;
-  activeSubagentCount?: number;
-  review?: SessionReview;
-  parkReason?: string;
-  /** Absent ⇒ the badge is read-only (archived session). */
-  onSetReview?: (review: SessionReview | null, reason?: string) => void;
-}
-
-/**
- * The state pill, doubling as the review menu.
- *
- * 'read' is a waiting-only silencer, so it's offered only while waiting. Park is
- * offered in any non-closed state — setting aside a session that is still
- * grinding is a legitimate "I'm done looking at this for now".
- */
-function StateBadge({ state, activeSubagentCount, review, parkReason, onSetReview }: StateBadgeProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [parking, setParking] = useState(false);
-  const [reason, setReason] = useState('');
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = () => { setMenuOpen(false); setParking(false); };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [menuOpen]);
-
-  const isParked = review === 'parked';
-  const isReadWaiting = state === 'waiting' && review === 'read';
-  const color = isParked ? '#64748b' : isReadWaiting ? '#94a3b8' : STATE_COLORS[state];
-  const label = isParked ? 'parked' : isReadWaiting ? 'read' : state;
-
-  const canReview = state !== 'closed' && !!onSetReview;
-  const canMarkRead = state === 'waiting' && !isParked;
-
-  const commit = (next: SessionReview | null, why?: string) => {
-    onSetReview?.(next, why);
-    setParking(false);
-    setMenuOpen(false);
-  };
-
-  return (
-    <>
-      <div style={{ position: 'relative', display: 'inline-block' }}>
-        <span
-          className={styles.stateBadge}
-          style={{ background: color, color: '#1a1a2e', cursor: canReview ? 'pointer' : undefined }}
-          onClick={canReview ? () => setMenuOpen(v => !v) : undefined}
-          title={isParked && parkReason ? `Parked · ${parkReason}` : undefined}
-        >
-          {label}
-        </span>
-        {menuOpen && canReview && (
-          <div className={styles.badgeReviewMenu} onMouseDown={e => e.stopPropagation()}>
-            {parking ? (
-              <div className={styles.badgeParkForm}>
-                <input
-                  className={styles.badgeParkInput}
-                  autoFocus
-                  maxLength={PARK_REASON_MAX}
-                  placeholder="why parked? (optional)"
-                  value={reason}
-                  onChange={e => setReason(e.target.value)}
-                  onKeyDown={e => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') { e.preventDefault(); commit('parked', reason); }
-                    if (e.key === 'Escape') { e.preventDefault(); setParking(false); }
-                  }}
-                />
-                <button className={styles.badgeReviewBtn} onClick={() => commit('parked', reason)}>
-                  ⏸ Park
-                </button>
-              </div>
-            ) : (
-              <>
-                {canMarkRead && (
-                  <button
-                    className={styles.badgeReviewBtn}
-                    onClick={() => commit(review === 'read' ? null : 'read')}
-                  >
-                    {review === 'read' ? '↺ Un-read' : '✓ Read'}
-                  </button>
-                )}
-                {!isParked && (
-                  <button
-                    className={styles.badgeReviewBtn}
-                    onClick={() => { setReason(''); setParking(true); }}
-                  >
-                    ⏸ Park…
-                  </button>
-                )}
-                {isParked && (
-                  <>
-                    <button
-                      className={styles.badgeReviewBtn}
-                      onClick={() => { setReason(parkReason ?? ''); setParking(true); }}
-                    >
-                      ✎ Edit reason
-                    </button>
-                    <button className={styles.badgeReviewBtn} onClick={() => commit(null)}>
-                      ↺ Un-park
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
-      {activeSubagentCount != null && activeSubagentCount > 0 && (
-        <span className={styles.delegateBadge}>↗ {activeSubagentCount}</span>
-      )}
-    </>
-  );
-}
-
-
-type FeedSegment =
-  | { type: 'message'; item: ActivityItem }
-  | { type: 'toolGroup'; items: ActivityItem[] }
-  | { type: 'thinking'; item: ActivityItem }
-  | { type: 'question'; item: ActivityItem }
-  | { type: 'compact'; item: ActivityItem }
-  | { type: 'recap'; item: ActivityItem };
-
-/** Stable identity for a tool-group segment, used to key expansion state.
- *  The array index cannot be used: the server feed is a sliding window of the
- *  newest MAX_FEED_MESSAGES (100) messages, so once a session passes that cap
- *  every new message drops one off the front and shifts every index. Index-keyed
- *  state then lands on a different group — the expanded one appears to collapse
- *  while some other group springs open.
- *  Falls back to the index only for items with no timestamp, which cannot shift
- *  meaningfully anyway (they are synthetic and rare). */
-function toolGroupKey(seg: Extract<FeedSegment, { type: 'toolGroup' }>, segIdx: number): string {
-  const first = seg.items[0];
-  if (!first?.timestamp) return `idx:${segIdx}`;
-  // Several tools can share one assistant timestamp; the tool name and its
-  // description separate sibling groups (an Agent call always starts a new one).
-  return `${first.timestamp}|${first.toolName ?? ''}|${(first.content ?? '').slice(0, 60)}`;
-}
-
-function buildSegments(feed: ActivityItem[]): FeedSegment[] {
-  const segments: FeedSegment[] = [];
-  for (const item of feed) {
-    if (item.kind === 'compact') {
-      segments.push({ type: 'compact', item });
-    } else if (item.kind === 'recap') {
-      segments.push({ type: 'recap', item });
-    } else if (item.kind === 'tool' && item.toolName === 'AskUserQuestion') {
-      // AskUserQuestion is rendered as its own prominent Q&A block, never grouped
-      segments.push({ type: 'question', item });
-    } else if (item.kind === 'tool') {
-      const last = segments[segments.length - 1];
-      if (last?.type === 'toolGroup' && item.toolName !== 'Agent') {
-        last.items.push(item);
-      } else {
-        segments.push({ type: 'toolGroup', items: [item] });
-      }
-    } else if (item.kind === 'thinking') {
-      segments.push({ type: 'thinking', item });
-    } else {
-      segments.push({ type: 'message', item });
-    }
-  }
-  return segments;
-}
-
-// AskUserQuestion tool_result looks like: Your questions have been answered: "Q"="A". ...
-// Pull out the chosen answer label(s) so we can show them next to the question.
-function parseQuestionAnswers(resultJson?: string): string[] {
-  if (!resultJson) return [];
-  const out: string[] = [];
-  const re = /"[^"]*"\s*=\s*"([^"]*)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(resultJson)) !== null) out.push(m[1]);
-  return out;
-}
-
-interface ParsedQuestionOption { label: string; description?: string }
-interface ParsedQuestion { question: string; header?: string; options: ParsedQuestionOption[] }
-
-// Parse the full question(s) + all options from the tool input JSON (best-effort;
-// strings are truncated server-side to ~500 chars).
-function parseQuestionInput(inputJson?: string): ParsedQuestion[] {
-  if (!inputJson) return [];
-  try {
-    const parsed = JSON.parse(inputJson) as { questions?: Array<{ question?: string; header?: string; options?: Array<{ label?: string; description?: string }> }> };
-    return (parsed.questions ?? [])
-      .filter(q => q.question)
-      .map(q => ({
-        question: q.question!,
-        header: q.header,
-        options: (q.options ?? []).map(o => ({ label: o.label ?? '', description: o.description })).filter(o => o.label),
-      }));
-  } catch {
-    return [];
-  }
-}
-
-// Build the PendingQuestionSet shape QuestionPrompt expects from the tool input JSON.
-function questionInputToSet(inputJson?: string): PendingQuestionSet | null {
-  if (!inputJson) return null;
-  try {
-    const parsed = JSON.parse(inputJson) as { kind?: 'ask' | 'system'; questions?: Array<{ question?: string; header?: string; multiSelect?: boolean; options?: Array<{ label?: string; description?: string; preview?: string; builtin?: boolean }> }> };
-    const questions = (parsed.questions ?? [])
-      .filter(q => q.question)
-      .map(q => ({
-        question: q.question!,
-        header: q.header,
-        multiSelect: q.multiSelect ?? false,
-        options: (q.options ?? []).map(o => ({ label: o.label ?? '', description: o.description, preview: o.preview, builtin: o.builtin })).filter(o => o.label),
-      }));
-    // `kind` rides through the same JSON so a CLI modal keeps its answering rules
-    // after the round-trip; anything but 'system' is the ordinary tool menu.
-    return questions.length > 0 ? { questions, ...(parsed.kind === 'system' ? { kind: 'system' as const } : {}) } : null;
-  } catch {
-    return null;
-  }
-}
-
-// Renders an AskUserQuestion entry inline in the conversation as a Q&A block,
-// with the full question + every option, chosen highlighted, expandable.
-function QuestionEntry({ item, styles, stale }: { item: ActivityItem; styles: Record<string, string>; stale?: boolean }) {
-  const [expanded, setExpanded] = React.useState(false);
-  const answers = parseQuestionAnswers(item.resultJson);
-  const parsed = parseQuestionInput(item.inputJson);
-  // Fallback to the flat content/answers when input JSON is unavailable.
-  const questions: ParsedQuestion[] = parsed.length > 0
-    ? parsed
-    : (item.content?.trim() ? item.content.trim().split(' · ').map(q => ({ question: q, options: [] })) : []);
-  // Skip the streaming artifact: an AskUserQuestion tool_use with no question and no answer.
-  if (questions.length === 0 && answers.length === 0) return null;
-  const pending = answers.length === 0;
-  // A tool_result with no parseable answer is a decline (Esc, or "Type something" /
-  // "Chat about this") — not a question still waiting on the user.
-  const declined = pending && !!item.resultJson;
-  const hasOptions = questions.some(q => q.options.length > 0);
-  return (
-    <div className={styles.qaEntry}>
-      <div className={styles.qaLabel}>
-        <span className={styles.qaIcon}>?</span>
-        Question{questions.length > 1 ? 's' : ''}
-        {pending && (
-          <span className={styles.qaPending} title={(stale || declined) ? 'The terminal is no longer showing this menu — answer in the message box instead.' : undefined}>
-            {declined ? 'declined' : stale ? 'no longer on screen' : 'awaiting answer'}
-          </span>
-        )}
-        {hasOptions && (
-          <button className={styles.qaToggle} onClick={() => setExpanded(e => !e)}>
-            {expanded ? 'hide options' : 'show options'}
-          </button>
-        )}
-      </div>
-      {questions.length > 0 ? questions.map((q, i) => {
-        const chosen = answers[i];
-        return (
-          <div key={i} className={styles.qaRow}>
-            {q.header && <div className={styles.qaHeader}>{q.header}</div>}
-            <div className={styles.qaQuestion}>{q.question}</div>
-            {expanded && q.options.length > 0 ? (
-              <div className={styles.qaOptions}>
-                {q.options.map((opt, oi) => {
-                  const isChosen = chosen != null && opt.label === chosen;
-                  return (
-                    <div key={oi} className={`${styles.qaOption} ${isChosen ? styles.qaOptionChosen : ''}`}>
-                      <span className={styles.qaOptionMark}>{isChosen ? '✓' : ''}</span>
-                      <span className={styles.qaOptionBody}>
-                        <span className={styles.qaOptionLabel}>{opt.label}</span>
-                        {opt.description && <span className={styles.qaOptionDesc}>{opt.description}</span>}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              chosen && <div className={styles.qaAnswer}>{chosen}</div>
-            )}
-          </div>
-        );
-      }) : answers.map((a, i) => (
-        <div key={i} className={styles.qaRow}><div className={styles.qaAnswer}>{a}</div></div>
-      ))}
-    </div>
-  );
-}
-
-function parseTaskNotification(content: string): { summary: string; status: string } | null {
-  if (!content.trimStart().startsWith('<task-notification>')) return null;
-  const summary = content.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]?.trim() ?? 'Task completed';
-  const status = content.match(/<status>([\s\S]*?)<\/status>/)?.[1]?.trim() ?? 'completed';
-  return { summary, status };
-}
-
-interface ToolEntryProps {
-  tool: { toolName?: string; content?: string; inputJson?: string; resultJson?: string; isError?: boolean; durationMs?: number; oldString?: string; newString?: string; oldStringTruncated?: boolean; newStringTruncated?: boolean; timestamp?: string };
-  diffKey: string;
-  argsKey: string;
-  resultKey: string;
-  expandedDiffs: Set<string>;
-  setExpandedDiffs: React.Dispatch<React.SetStateAction<Set<string>>>;
-  expandedArgs: Set<string>;
-  setExpandedArgs: React.Dispatch<React.SetStateAction<Set<string>>>;
-  expandedResults: Set<string>;
-  setExpandedResults: React.Dispatch<React.SetStateAction<Set<string>>>;
-  ideName?: string;
-  showRunning?: boolean;
-  showDuration?: boolean;
-  sessionState?: string;
-  styles: Record<string, string>;
-  cwd?: string;
-  onAgentClick?: () => void;
-  subagentType?: string;
-  isInlineExpanded?: boolean;
-  onToggleInline?: () => void;
-}
-
-/** Start / finish / duration for one tool call. `tool.timestamp` is the assistant
- *  message carrying the tool_use block, and `durationMs` is the gap to its
- *  tool_result — so the finish time is exact, not an estimate. */
-function formatToolTiming(tool: { timestamp?: string; durationMs?: number }): { text: string; title: string } | null {
-  if (!tool.timestamp) return null;
-  const start = new Date(tool.timestamp);
-  if (isNaN(start.getTime())) return null;
-  const hms = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  if (tool.durationMs === undefined) {
-    return { text: `started ${hms(start)}`, title: `Started ${start.toLocaleString()}` };
-  }
-  const end = new Date(start.getTime() + tool.durationMs);
-  const dur = tool.durationMs < 100 ? '<0.1s' : `${(tool.durationMs / 1000).toFixed(1)}s`;
-  return {
-    text: `${hms(start)} → ${hms(end)} · ${dur}`,
-    title: `Started ${start.toLocaleString()}\nFinished ${end.toLocaleString()}`,
-  };
-}
-
-function ToolEntry({
-  tool,
-  diffKey,
-  argsKey,
-  resultKey,
-  expandedDiffs,
-  setExpandedDiffs,
-  expandedArgs,
-  setExpandedArgs,
-  expandedResults,
-  setExpandedResults,
-  ideName,
-  showRunning,
-  showDuration,
-  sessionState,
-  styles,
-  cwd,
-  onAgentClick,
-  subagentType,
-  isInlineExpanded,
-  onToggleInline,
-}: ToolEntryProps) {
-  const hasDiff = (tool.toolName === 'Edit' || tool.toolName === 'Write') && tool.newString !== undefined;
-  const isDiffExpanded = expandedDiffs.has(diffKey);
-  const isArgsExpanded = expandedArgs.has(argsKey);
-  const isResultExpanded = expandedResults.has(resultKey);
-  const skillName = tool.toolName === 'Skill' && tool.inputJson
-    ? (() => { try { return (JSON.parse(tool.inputJson) as { skill?: string }).skill ?? null; } catch { return null; } })()
-    : null;
-  const { breakNewlines, wrap } = useToolTextPrefs();
-  const argsText = useMemo(
-    () => (isArgsExpanded && breakNewlines && tool.inputJson) ? unescapeToolText(tool.inputJson) : tool.inputJson,
-    [tool.inputJson, breakNewlines, isArgsExpanded],
-  );
-  const resultText = useMemo(
-    () => (isResultExpanded && breakNewlines && tool.resultJson) ? unescapeToolText(tool.resultJson) : tool.resultJson,
-    [tool.resultJson, breakNewlines, isResultExpanded],
-  );
-  const showTextToggles = (isArgsExpanded && tool.inputJson) || (isResultExpanded && tool.resultJson);
-  const timing = showDuration ? formatToolTiming(tool) : null;
-  // Timing lives in the expansion now, so a tool with no args must still be
-  // expandable — otherwise its duration would be unreachable.
-  const canExpandArgs = !!tool.inputJson || timing !== null;
-  const anyExpanded = isArgsExpanded || isResultExpanded || isDiffExpanded;
-  return (
-    <div className={styles.toolEntry}>
-      <div className={styles.toolEntryRow}>
-        {canExpandArgs ? (
-          <button
-            className={styles.toolNameClickable}
-            onClick={() => setExpandedArgs(prev => {
-              const next = new Set(prev);
-              if (next.has(argsKey)) next.delete(argsKey); else next.add(argsKey);
-              return next;
-            })}
-          >
-            ⚡ {tool.toolName}
-          </button>
-        ) : (
-          <span className={styles.toolName}>⚡ {tool.toolName}</span>
-        )}
-        {hasDiff && (
-          <button
-            className={styles.diffToggle}
-            onClick={() => setExpandedDiffs(prev => {
-              const next = new Set(prev);
-              if (next.has(diffKey)) next.delete(diffKey); else next.add(diffKey);
-              return next;
-            })}
-          >
-            diff
-          </button>
-        )}
-        {tool.resultJson && (
-          <button
-            className={`${styles.diffToggle} ${tool.isError ? styles.resultToggleError : styles.resultToggle}`}
-            onClick={() => setExpandedResults(prev => {
-              const next = new Set(prev);
-              if (next.has(resultKey)) next.delete(resultKey); else next.add(resultKey);
-              return next;
-            })}
-          >
-            {tool.isError ? 'error' : 'result'}
-          </button>
-        )}
-        {showRunning && sessionState === 'working' && tool.durationMs === undefined && (
-          <span className={styles.toolRunningSpinner} />
-        )}
-        {onAgentClick && (
-          <button
-            className={styles.agentViewLink}
-            onClick={(e) => { e.stopPropagation(); onAgentClick(); }}
-            title="Open subagent detail"
-          >
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 3, verticalAlign: -1 }}>
-              <path d="M8 8a3 3 0 100-6 3 3 0 000 6zm5 5.5a.5.5 0 01-1 0v-.5A2.5 2.5 0 009.5 10.5h-3A2.5 2.5 0 004 13v.5a.5.5 0 01-1 0V13a3.5 3.5 0 013.5-3.5h3A3.5 3.5 0 0113 13v.5z"/>
-            </svg>
-            {subagentType && subagentType !== 'unknown' ? subagentType : 'view agent'}
-          </button>
-        )}
-        {onToggleInline && (
-          <button
-            className={styles.agentInlineToggle}
-            onClick={(e) => { e.stopPropagation(); onToggleInline(); }}
-            title={isInlineExpanded ? 'Collapse subagent conversation' : 'Expand subagent conversation'}
-          >
-            {isInlineExpanded ? '▾' : '▸'}
-          </button>
-        )}
-        {tool.content && (
-          isFilePath(tool.content)
-            ? <button className={styles.toolDescLink} title={tool.content} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('overlord:openFile', { detail: { path: tool.content } })); }}>{trimPath(tool.content, cwd)}</button>
-            : <span className={styles.toolDesc}>{tool.content}</span>
-        )}
-        {skillName && <span className={styles.toolDesc}>{skillName}</span>}
-      </div>
-      {anyExpanded && timing && (
-        <div className={styles.toolTiming} title={timing.title}>
-          <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 5, verticalAlign: -1, flexShrink: 0 }}>
-            <path d="M6.5.5a.5.5 0 00 0 1h3a.5.5 0 000-1zM8 3a6 6 0 100 12A6 6 0 008 3zm0 1.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM8.25 5a.75.75 0 00-1.5 0v3.5c0 .414.336.75.75.75H10a.75.75 0 000-1.5H8.25z"/>
-          </svg>
-          {timing.text}
-        </div>
-      )}
-      {showTextToggles && (
-        <div className={styles.argsViewToggles}>
-          <button
-            className={`${styles.argsViewToggle} ${breakNewlines ? styles.argsViewToggleActive : ''}`}
-            title="Render escaped \n and \t as real line breaks"
-            onClick={(e) => { e.stopPropagation(); toggleBreakNewlines(); }}
-          >
-            \n
-          </button>
-          <button
-            className={`${styles.argsViewToggle} ${wrap ? styles.argsViewToggleActive : ''}`}
-            title="Soft-wrap long lines"
-            onClick={(e) => { e.stopPropagation(); toggleWrap(); }}
-          >
-            wrap
-          </button>
-        </div>
-      )}
-      {isArgsExpanded && argsText && (
-        <pre className={`${styles.argsView} ${wrap ? styles.argsViewWrap : ''}`}>{argsText}</pre>
-      )}
-      {isResultExpanded && resultText && (
-        <pre className={`${styles.argsView} ${wrap ? styles.argsViewWrap : ''} ${tool.isError ? styles.resultViewError : styles.resultView}`}>{resultText}</pre>
-      )}
-      {hasDiff && isDiffExpanded && (
-        <DiffViewer
-          oldString={tool.oldString ?? ''}
-          newString={tool.newString ?? ''}
-          oldStringTruncated={tool.oldStringTruncated}
-          newStringTruncated={tool.newStringTruncated}
-          // For Edit/Write the tool description IS the absolute file path.
-          filePath={tool.content && isFilePath(tool.content) ? tool.content : undefined}
-          editedAt={tool.timestamp}
-          wrap={wrap}
-        />
-      )}
-    </div>
-  );
-}
-
-function formatFeedTimestamp(iso?: string): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return null;
-  const now = new Date();
-  const isToday = date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  if (isToday) return `${hh}:${mm}`;
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mon = String(date.getMonth() + 1).padStart(2, '0');
-  return `${dd}.${mon}.${date.getFullYear()} ${hh}:${mm}`;
-}
-
-interface FeedSegmentsProps {
-  feed: ActivityItem[];
-  roleLabel: (role: string) => string;
-  ideName?: string;
-  sessionState?: WorkerState;
-  styles: Record<string, string>;
-  isPty?: boolean;
-  cwd?: string;
-  subagents?: Subagent[];
-  onSelectSubagent?: (agentId: string) => void;
-  scrollTargetTs?: string;
-  // When set, a pending (unanswered) AskUserQuestion in the feed renders as an
-  // interactive prompt that injects the choice into this session's TUI.
-  questionSessionId?: string;
-  questionStageRef?: React.MutableRefObject<Map<string, number>>;
-  onQuestionDismissedToChat?: () => void;
-  /** Server says the live screen has no AskUserQuestion menu — the pending question
-   *  in the transcript can no longer be answered by injecting keystrokes. */
-  questionStale?: boolean;
-  /** Tag user messages so useStickyUserMessage can pin them. Only the two
-   *  top-level feeds set this — inline subagent feeds nest inside the same
-   *  scroll container and their prompts aren't the user's. */
-  markUserMessages?: boolean;
-}
-
-/** User-role transcript entries the harness generates on your behalf — command
- *  echoes, compact continuations, hook output. They read as "user" in the JSONL
- *  but pinning one as "what you asked" would be a lie. */
-const SYNTHETIC_USER_PREFIXES = [
-  '<environment_details',
-  '<local-command',
-  '<command-name>',
-  '<bash-input>',
-  '<bash-stdout>',
-  '<system-reminder',
-  '<user-prompt-submit-hook',
-  'Caveat: The messages below',
-  'This session is being continued from a previous conversation',
-  'Continue from where you left off.',
-];
-
-function isSyntheticUserContent(content: string): boolean {
-  const head = content.trimStart();
-  return SYNTHETIC_USER_PREFIXES.some(p => head.startsWith(p));
-}
-
-/** DOM markers for the pinned-message header. Returns undefined for entries
- *  that aren't things the user typed (skill preambles, empty/system content). */
-function userMsgAttrs(item: ActivityItem, segIdx: number, isSkillDef: boolean): Record<string, string> | undefined {
-  if (item.role !== 'user' || isSkillDef) return undefined;
-  if (!item.content || isSyntheticUserContent(item.content)) return undefined;
-  const firstLine = item.content.split('\n').find(l => l.trim().length > 0)?.trim();
-  if (!firstLine) return undefined;
-  return {
-    'data-user-msg': item.timestamp ?? `seg:${segIdx}`,
-    'data-user-text': firstLine.length > 300 ? `${firstLine.slice(0, 300)}…` : firstLine,
-  };
-}
-
-function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, cwd, subagents, onSelectSubagent, scrollTargetTs, questionSessionId, questionStageRef, onQuestionDismissedToChat, questionStale, markUserMessages }: FeedSegmentsProps) {
-  const segments = useMemo(() => buildSegments(feed), [feed]);
-  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set());
-
-  // Auto-expand any multi-tool group that contains the scroll target so its
-  // children are in the DOM and the scroll handler can find them.
-  useEffect(() => {
-    if (!scrollTargetTs) return;
-    const toExpand: string[] = [];
-    segments.forEach((seg, idx) => {
-      if (seg.type === 'toolGroup' && seg.items.length > 1 &&
-          seg.items.some(t => t.timestamp === scrollTargetTs)) {
-        toExpand.push(toolGroupKey(seg, idx));
-      }
-    });
-    if (toExpand.length === 0) return;
-    setExpandedToolGroups(prev => {
-      const next = new Set(prev);
-      for (const key of toExpand) next.add(key);
-      return next;
-    });
-  }, [scrollTargetTs, segments]);
-  const [expandedDiffs, setExpandedDiffs] = useState<Set<string>>(new Set());
-  const [rawSegments, setRawSegments] = useState<Set<string>>(new Set());
-  const [copiedBubble, setCopiedBubble] = useState<number | null>(null);
-  const [expandedThinking, setExpandedThinking] = useState<Set<string>>(new Set());
-  const [expandedArgs, setExpandedArgs] = useState<Set<string>>(new Set());
-  const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set());
-  const [expandedInlineAgents, setExpandedInlineAgents] = useState<Set<string>>(new Set());
-  // Keyed by message content so state survives UserMessageContent remounts
-  const [expandedImagesMap, setExpandedImagesMap] = useState<Map<string, Set<number>>>(new Map());
-  const toggleImage = useCallback((contentKey: string, idx: number) => {
-    setExpandedImagesMap(prev => {
-      const next = new Map(prev);
-      const set = new Set(next.get(contentKey) ?? []);
-      if (set.has(idx)) set.delete(idx); else set.add(idx);
-      next.set(contentKey, set);
-      return next;
-    });
-  }, []);
-
-  return (
-    <>
-      {segments.map((seg, segIdx) => {
-        if (seg.type === 'question') {
-          // Pending (unanswered, live in the TUI) → interactive prompt that injects
-          // the choice. Answered, or stale (TUI no longer on the menu) → read-only.
-          const isPending = !seg.item.resultJson;
-          const qSet = isPending && !questionStale ? questionInputToSet(seg.item.inputJson) : null;
-          if (isPending && qSet && questionSessionId && questionStageRef) {
-            return (
-              <div key={segIdx} data-ts={seg.item.timestamp} style={{ display: 'contents' }}>
-                <QuestionPrompt
-                  key={questionSessionId + '-q'}
-                  sessionId={questionSessionId}
-                  questionSet={qSet}
-                  initialStage={questionStageRef.current.get(questionSessionId) ?? 0}
-                  onStageChange={(s) => { questionStageRef.current.set(questionSessionId, s); }}
-                  onDismissedToChat={onQuestionDismissedToChat}
-                  styles={styles}
-                />
-              </div>
-            );
-          }
-          return <div key={segIdx} data-ts={seg.item.timestamp} style={{ display: 'contents' }}><QuestionEntry item={seg.item} styles={styles} stale={isPending && questionStale} /></div>;
-        }
-        if (seg.type === 'compact') {
-          const meta = seg.item.compactMeta;
-          const tokens = meta?.preTokens ? meta.preTokens.toLocaleString() : null;
-          // For PTY-sourced items, extract the parenthesized info from content (e.g. "2m 1s · ↑ 698 tokens")
-          const ptyMeta = !meta && seg.item.content
-            ? seg.item.content.match(/\(([^)]+)\)/)?.[1] ?? null
-            : null;
-          return (
-            <div key={segIdx} className={styles.compactDivider} data-ts={seg.item.timestamp}>
-              <span className={styles.compactDividerLabel}>
-                ✦ Compacted{meta?.trigger === 'manual' ? ' (manual)' : ''}{tokens ? ` · ${tokens} tokens` : ''}{ptyMeta ? ` · ${ptyMeta}` : ''}
-              </span>
-            </div>
-          );
-        }
-        if (seg.type === 'recap') {
-          return (
-            <div key={segIdx} className={styles.recapBlock} data-ts={seg.item.timestamp}>
-              <span className={styles.recapLabel}>✳ recap</span>
-              <span className={styles.recapText}>{seg.item.content}</span>
-            </div>
-          );
-        }
-        if (seg.type === 'thinking') {
-          // Timestamp, not index — see toolGroupKey for why the index shifts.
-          const thinkKey = seg.item.timestamp ?? `idx:${segIdx}`;
-          const isExpanded = expandedThinking.has(thinkKey);
-          if (seg.item.isRedacted) {
-            return (
-              <div key={segIdx} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
-                <span className={styles.thinkingRedacted}>🔒 Thinking redacted</span>
-              </div>
-            );
-          }
-          return (
-            <div key={segIdx} className={styles.thinkingBlock} data-ts={seg.item.timestamp}>
-              <button
-                className={styles.thinkingToggle}
-                onClick={() => setExpandedThinking(prev => {
-                  const next = new Set(prev);
-                  if (next.has(thinkKey)) next.delete(thinkKey); else next.add(thinkKey);
-                  return next;
-                })}
-              >
-                <span className={styles.thinkingIcon}>💭</span>
-                <span>{isExpanded ? 'Hide thinking' : 'Show thinking'}</span>
-                <span className={styles.thinkingChevron}>{isExpanded ? '▴' : '▾'}</span>
-              </button>
-              {isExpanded && (
-                <div className={styles.thinkingContent}>
-                  {seg.item.content || <em>Empty</em>}
-                </div>
-              )}
-            </div>
-          );
-        }
-        if (seg.type === 'message') {
-          const notification = seg.item.role === 'user' ? parseTaskNotification(seg.item.content) : null;
-          if (notification) {
-            const icon = notification.status === 'completed' ? '✓' : notification.status === 'error' ? '✗' : '●';
-            return (
-              <div key={segIdx} className={styles.systemNotification}>
-                <span className={styles.systemNotificationIcon}>{icon}</span>
-                <span className={styles.systemNotificationText}>{notification.summary}</span>
-              </div>
-            );
-          }
-          const msgKey = seg.item.timestamp ?? `idx:${segIdx}`;
-          const isRaw = rawSegments.has(msgKey);
-          const prevSeg = segIdx > 0 ? segments[segIdx - 1] : null;
-          const isAfterTools = seg.item.role === 'user' && prevSeg?.type === 'toolGroup';
-          const isSkillDef = seg.item.role === 'user' && seg.item.content?.startsWith('Base directory for this skill');
-          return (
-            <div
-              key={segIdx}
-              data-ts={seg.item.timestamp}
-              {...(markUserMessages ? userMsgAttrs(seg.item, segIdx, isSkillDef) : undefined)}
-              className={`${styles.transcriptEntry} ${styles[`role_${seg.item.role}`]} ${seg.item.pending ? styles.pendingMessage : ''}`}
-            >
-              {seg.item.pending && <span className={styles.pendingBadge}>queued</span>}
-              {isSkillDef ? (
-                <ScrollOnClick className={`${styles.transcriptBubble} ${styles.transcriptBubbleSkillDef}`}>
-                  <UserMessageContent
-                    content={seg.item.content}
-                    styles={styles}
-                    expandedImages={expandedImagesMap.get(seg.item.content ?? '') ?? new Set()}
-                    onToggleImage={(idx) => toggleImage(seg.item.content ?? '', idx)}
-                  />
-                  {seg.item.timestamp && (
-                    <span className={`${styles.feedTimestamp} ${styles.feedTimestampUser}`}>
-                      <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 3, verticalAlign: -1 }}>
-                        <path d="M8 0a8 8 0 110 16A8 8 0 018 0zm0 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 3a.75.75 0 01.75.75v3.69l2.28 2.28a.75.75 0 01-1.06 1.06l-2.5-2.5A.75.75 0 017.25 8V3.75A.75.75 0 018 3z"/>
-                      </svg>
-                      {formatFeedTimestamp(seg.item.timestamp)}
-                    </span>
-                  )}
-                </ScrollOnClick>
-              ) : (
-              <div className={`${styles.transcriptBubble} ${isAfterTools ? styles.transcriptBubbleCompact : ''}`}>
-                {seg.item.role === 'assistant' || seg.item.role === 'user' ? (
-                  <>
-                    {isRaw ? (
-                      <pre className={styles.rawContent}>{seg.item.content}</pre>
-                    ) : seg.item.role === 'user' ? (
-                      <UserMessageContent
-                        content={seg.item.content}
-                        styles={styles}
-                        expandedImages={expandedImagesMap.get(seg.item.content ?? '') ?? new Set()}
-                        onToggleImage={(idx) => toggleImage(seg.item.content ?? '', idx)}
-                      />
-                    ) : (
-                      <div
-                        className={styles.markdownContent}
-                        dangerouslySetInnerHTML={{ __html: renderMarkdown(seg.item.content.trimEnd()) }}
-                      />
-                    )}
-                    {seg.item.contentTruncated && (
-                      <div className={styles.truncatedNotice}>
-                        message truncated — open the terminal for the full text
-                      </div>
-                    )}
-                    <button
-                      className={`${styles.rawToggle} ${styles.copyBubbleBtn}`}
-                      onClick={() => {
-                        navigator.clipboard.writeText(seg.item.content ?? '');
-                        setCopiedBubble(segIdx);
-                        setTimeout(() => setCopiedBubble(null), 1500);
-                      }}
-                      title="Copy message"
-                    >
-                      {copiedBubble === segIdx ? (
-                        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 011.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"/></svg>
-                      ) : (
-                        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25v-7.5z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25v-7.5zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25h-7.5z"/></svg>
-                      )}
-                    </button>
-                    <button
-                      className={styles.rawToggle}
-                      onClick={() => setRawSegments(prev => {
-                        const next = new Set(prev);
-                        if (next.has(msgKey)) next.delete(msgKey); else next.add(msgKey);
-                        return next;
-                      })}
-                      title={isRaw ? 'Show formatted' : 'Show raw text'}
-                    >
-                      {isRaw ? 'md' : 'raw'}
-                    </button>
-                    {seg.item.timestamp && (
-                      <span className={`${styles.feedTimestamp} ${seg.item.role === 'user' ? styles.feedTimestampUser : ''}`}>
-                        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 3, verticalAlign: -1 }}>
-                          <path d="M8 0a8 8 0 110 16A8 8 0 018 0zm0 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 3a.75.75 0 01.75.75v3.69l2.28 2.28a.75.75 0 01-1.06 1.06l-2.5-2.5A.75.75 0 017.25 8V3.75A.75.75 0 018 3z"/>
-                        </svg>
-                        {formatFeedTimestamp(seg.item.timestamp)}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span className={styles.transcriptContent}>{seg.item.content}</span>
-                )}
-              </div>
-              )}
-            </div>
-          );
-        }
-        // Single-tool group — show inline, no toggle
-        if (seg.items.length === 1) {
-          const tool = seg.items[0];
-          const soloKey = toolGroupKey(seg, segIdx);
-          const diffKey = `${soloKey}-0`;
-          const argsKey = `${soloKey}-0-args`;
-          const resultKey = `${soloKey}-0-result`;
-          const isLastSegment = segIdx === segments.length - 1;
-          // For Agent tool calls, resolve matching subagent by description
-          let agentClickHandler: (() => void) | undefined;
-          let matchedSubagentType: string | undefined;
-          let matchedSubagent: Subagent | undefined;
-          if (tool.toolName === 'Agent' && subagents && tool.inputJson) {
-            try {
-              const parsed = JSON.parse(tool.inputJson) as { description?: string };
-              const desc = parsed.description;
-              if (desc) {
-                const match = subagents.find(s => s.description === desc);
-                if (match) {
-                  matchedSubagent = match;
-                  matchedSubagentType = match.agentType;
-                  if (onSelectSubagent) agentClickHandler = () => onSelectSubagent(match.agentId);
-                }
-              }
-            } catch { /* ignore parse errors */ }
-          }
-          const isInlineExpanded = expandedInlineAgents.has(soloKey);
-          const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
-            const next = new Set(prev);
-            if (next.has(soloKey)) next.delete(soloKey); else next.add(soloKey);
-            return next;
-          }) : undefined;
-          return (
-            <div key={segIdx} data-ts={tool.timestamp} style={{ display: 'contents' }}>
-              <ToolEntry
-                tool={tool}
-                diffKey={diffKey}
-                argsKey={argsKey}
-                resultKey={resultKey}
-                expandedDiffs={expandedDiffs}
-                setExpandedDiffs={setExpandedDiffs}
-                expandedArgs={expandedArgs}
-                setExpandedArgs={setExpandedArgs}
-                expandedResults={expandedResults}
-                setExpandedResults={setExpandedResults}
-                ideName={ideName}
-                showRunning={isLastSegment}
-                showDuration={true}
-                sessionState={sessionState}
-                styles={styles}
-                cwd={cwd}
-                onAgentClick={agentClickHandler}
-                subagentType={matchedSubagentType}
-                isInlineExpanded={matchedSubagent ? isInlineExpanded : undefined}
-                onToggleInline={toggleInline}
-              />
-              {matchedSubagent && isInlineExpanded && (
-                <div className={styles.inlineAgentFeed}>
-                  {matchedSubagent.activityFeed?.length ? (
-                    <FeedSegments
-                      feed={matchedSubagent.activityFeed}
-                      roleLabel={roleLabel}
-                      styles={styles}
-                      sessionState={matchedSubagent.state}
-                    />
-                  ) : (
-                    <span className={styles.inlineAgentEmpty}>No activity yet</span>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        }
-        // Multi-tool group — collapsible, expanded only if in the set
-        const groupKey = toolGroupKey(seg, segIdx);
-        const isExpanded = expandedToolGroups.has(groupKey);
-        const toolNames = seg.items.map(t => t.toolName ?? '').filter(Boolean);
-        const summary = toolNames.length <= 3
-          ? toolNames.join(', ')
-          : toolNames.slice(0, 3).join(', ') + ` +${toolNames.length - 3}`;
-        const isLastSegment = segIdx === segments.length - 1;
-        // Show the last tool's description as a hint (active tool or last completed)
-        const lastTool = seg.items[seg.items.length - 1];
-        const activeDesc = lastTool?.content || undefined;
-        const groupTotalMs = seg.items.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
-        const hasGroupDuration = seg.items.some(t => t.durationMs !== undefined);
-        return (
-          <div
-            key={groupKey}
-            className={styles.toolGroup}
-            data-ts={seg.items[0]?.timestamp}
-            data-ts-list={seg.items.map(t => t.timestamp).filter(Boolean).join(' ')}
-          >
-            <button
-              className={styles.toolGroupHeader}
-              onClick={() => {
-                setExpandedToolGroups(prev => {
-                  const next = new Set(prev);
-                  if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
-                  return next;
-                });
-              }}
-            >
-              <span className={styles.toolGroupIcon}>⚡</span>
-              <span className={styles.toolGroupSummary}>{summary}</span>
-              {isLastSegment && sessionState === 'working' && lastTool?.durationMs === undefined && (
-                <span className={styles.toolRunningSpinner} />
-              )}
-              <span className={`${styles.toolDesc} ${isLastSegment ? '' : styles.toolDescHoverOnly}`} style={{ marginLeft: 4 }}>
-                {lastTool?.toolName}{activeDesc ? `: ${(trimPath(activeDesc, cwd)).length > 50 ? trimPath(activeDesc, cwd).slice(0, 50) + '…' : trimPath(activeDesc, cwd)}` : ''}
-              </span>
-              {hasGroupDuration && (
-                <span className={styles.toolGroupTotal}>
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 4, verticalAlign: -1 }}>
-                    <path d="M6.5.5a.5.5 0 00 0 1h3a.5.5 0 000-1zM8 3a6 6 0 100 12A6 6 0 008 3zm0 1.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM8.25 5a.75.75 0 00-1.5 0v3.5c0 .414.336.75.75.75H10a.75.75 0 000-1.5H8.25z"/>
-                  </svg>
-                  total {groupTotalMs < 100 ? '<0.1' : (groupTotalMs / 1000).toFixed(1)}<span style={{ opacity: 0.6 }}>s</span>
-                </span>
-              )}
-              <span className={styles.toolGroupCount}>{seg.items.length}</span>
-              <span className={styles.toolGroupChevron}>{isExpanded ? '▾' : '▸'}</span>
-            </button>
-            {isExpanded && seg.items.map((tool, ti) => {
-              const diffKey = `${groupKey}-${ti}`;
-              const argsKey = `${groupKey}-${ti}-args`;
-              const resultKey = `${groupKey}-${ti}-result`;
-              // Resolve agent-specific props for Agent tool entries inside multi-tool groups
-              let agentClickHandler: (() => void) | undefined;
-              let matchedSubagentType: string | undefined;
-              let matchedSubagent: Subagent | undefined;
-              if (tool.toolName === 'Agent' && subagents && tool.inputJson) {
-                try {
-                  const parsed = JSON.parse(tool.inputJson) as { description?: string };
-                  const desc = parsed.description;
-                  if (desc) {
-                    const match = subagents.find(s => s.description === desc);
-                    if (match) {
-                      matchedSubagent = match;
-                      matchedSubagentType = match.agentType;
-                      if (onSelectSubagent) agentClickHandler = () => onSelectSubagent(match.agentId);
-                    }
-                  }
-                } catch { /* ignore */ }
-              }
-              const inlineKey = `${groupKey}-${ti}`;
-              const isInlineExpanded = expandedInlineAgents.has(inlineKey);
-              const toggleInline = matchedSubagent ? () => setExpandedInlineAgents(prev => {
-                const next = new Set(prev);
-                if (next.has(inlineKey)) next.delete(inlineKey); else next.add(inlineKey);
-                return next;
-              }) : undefined;
-              return (
-                <div key={ti} data-ts={tool.timestamp} style={{ display: 'contents' }}>
-                  <ToolEntry
-                    tool={tool}
-                    diffKey={diffKey}
-                    argsKey={argsKey}
-                    resultKey={resultKey}
-                    expandedDiffs={expandedDiffs}
-                    setExpandedDiffs={setExpandedDiffs}
-                    expandedArgs={expandedArgs}
-                    setExpandedArgs={setExpandedArgs}
-                    expandedResults={expandedResults}
-                    setExpandedResults={setExpandedResults}
-                    ideName={ideName}
-                    showRunning={true}
-                    showDuration={true}
-                    sessionState={sessionState}
-                    styles={styles}
-                    cwd={cwd}
-                    onAgentClick={agentClickHandler}
-                    subagentType={matchedSubagentType}
-                    isInlineExpanded={matchedSubagent ? isInlineExpanded : undefined}
-                    onToggleInline={toggleInline}
-                  />
-                  {matchedSubagent && isInlineExpanded && (
-                    <div className={styles.inlineAgentFeed}>
-                      {matchedSubagent.activityFeed?.length ? (
-                        <FeedSegments
-                          feed={matchedSubagent.activityFeed}
-                          roleLabel={roleLabel}
-                          styles={styles}
-                          sessionState={matchedSubagent.state}
-                        />
-                      ) : (
-                        <span className={styles.inlineAgentEmpty}>No activity yet</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-type JumpBtnInfo = { label: string; depth: number } | null;
-
-interface ScrollJumpNavProps {
-  up: JumpBtnInfo;
-  down: JumpBtnInfo;
-  onUp: () => void;
-  onDown: () => void;
-  styles: Record<string, string>;
-}
-
-function ScrollJumpNav({ up, down, onUp, onDown, styles }: ScrollJumpNavProps) {
-  const visible = up !== null || down !== null;
-  return (
-    <div
-      className={`${styles.scrollJumpNav} ${visible ? styles.scrollJumpNavVisible : ''}`}
-      aria-hidden={!visible}
-    >
-      <button
-        type="button"
-        className={styles.scrollJumpBtn}
-        onClick={onUp}
-        disabled={up === null}
-        title={up?.label ?? ''}
-        aria-label={up?.label ?? 'Scroll up'}
-        tabIndex={visible && up ? 0 : -1}
-      >
-        <span className={styles.scrollJumpBtnArrow} aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M3 7.5L6 4.5L9 7.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <span className={styles.scrollJumpBtnDots} aria-hidden="true">
-          {up ? Array.from({ length: up.depth }).map((_, i) => (
-            <span key={i} className={styles.scrollJumpBtnDot} />
-          )) : null}
-        </span>
-      </button>
-      <button
-        type="button"
-        className={styles.scrollJumpBtn}
-        onClick={onDown}
-        disabled={down === null}
-        title={down?.label ?? ''}
-        aria-label={down?.label ?? 'Scroll down'}
-        tabIndex={visible && down ? 0 : -1}
-      >
-        <span className={styles.scrollJumpBtnArrow} aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <span className={styles.scrollJumpBtnDots} aria-hidden="true">
-          {down ? Array.from({ length: down.depth }).map((_, i) => (
-            <span key={i} className={styles.scrollJumpBtnDot} />
-          )) : null}
-        </span>
-      </button>
-    </div>
-  );
-}
-
-interface StickyUserHeaderProps {
-  sticky: StickyUserMessage | null;
-  /** Matches the feed's own role label — "you" in a session, "parent" in a subagent feed. */
-  label: string;
-  onPrev: () => void;
-  onNext: () => void;
-  styles: Record<string, string>;
-}
-
-/** One-line pin of the user message governing the visible stretch of the feed.
- *  Renders nothing while that message is still on screen. The arrows walk the
- *  feed message by message: up lands on the pinned one, down on the one after. */
-function StickyUserHeader({ sticky, label, onPrev, onNext, styles }: StickyUserHeaderProps) {
-  if (!sticky) return null;
-  const hasNext = sticky.hasNext;
-  return (
-    <div className={styles.stickyUserHeader}>
-      <button
-        type="button"
-        className={styles.stickyUserHeaderMain}
-        onClick={onPrev}
-        title={`${sticky.text}\n\nClick to scroll back to this message`}
-      >
-        <span className={styles.stickyUserHeaderLabel}>{label}</span>
-        <span className={styles.stickyUserHeaderText}>{sticky.text}</span>
-      </button>
-      <span className={styles.stickyUserHeaderNav}>
-        <button
-          type="button"
-          className={styles.stickyUserHeaderNavBtn}
-          onClick={onPrev}
-          title="Previous message"
-          aria-label="Scroll to previous message"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M3 7.5L6 4.5L9 7.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className={styles.stickyUserHeaderNavBtn}
-          onClick={onNext}
-          disabled={!hasNext}
-          title={hasNext ? 'Next message' : 'No later message'}
-          aria-label="Scroll to next message"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-      </span>
-    </div>
-  );
+  /** Global voice settings. Absent or disabled hides the per-worker override. */
+  voiceInput?: Partial<VoiceInputConfig>;
+  /** Starts dictation, or sends it when already dictating. Absent hides the
+   *  composer mic button (voice disabled or unsupported). */
+  onVoiceToggle?: () => void;
+  /** Drives the mic button's look and tooltip. */
+  voiceMic?: 'ready' | 'live' | 'muted' | 'blocked';
+  /** Recognizer language in use, the switchable ones, and whether it is this
+   *  session's own override. Absent `onVoiceLangChange` hides the chip. */
+  voiceLang?: string;
+  voiceLangs?: VoiceLanguage[];
+  voiceLangIsSession?: boolean;
+  /** The macOS engine has no on-device model for it: Chrome listens instead. */
+  voiceLangViaChrome?: boolean;
+  onVoiceLangChange?: (code: string) => void;
 }
 
 export function DetailPanel({
@@ -1817,6 +142,7 @@ export function DetailPanel({
   selectedSessionId,
   selectedSubagentId,
   customName,
+  room,
   onRename,
   onClose,
   connected,
@@ -1828,19 +154,28 @@ export function DetailPanel({
   siblingActiveSessions,
   onSelectSession,
   customNames,
-  panelWidth,
-  onPanelWidthChange,
+  dock = 'right',
+  panelSize,
+  onPanelSizeChange,
   bridgePath,
   platform = 'darwin',
+  contextPanel,
   scrollTarget,
   scrollQuery,
   onScrollTargetConsumed,
   onNavigateRoom,
   showStickyUserMessage = true,
-  intentEnabled = true,
+  voiceInput,
+  onVoiceToggle,
+  voiceMic = 'ready',
+  voiceLang,
+  voiceLangs,
+  voiceLangIsSession,
+  voiceLangViaChrome,
+  onVoiceLangChange,
 }: DetailPanelProps) {
   const { sendInput, injectText, resizePty, registerOutputHandler, exitedSessions, getError } = pty;
-  const { onDeleteSession, onResumeSession, onResumeArchived, onCloneArchived, onCloneSession, onDeleteArchived, onOpenInTerminal, onOpenBridged, onFocusBridge } = actions;
+  const { onDeleteSession, onResumeSession, onResumeArchived, onCloneArchived, onCloneSession, onCloseSession, onArchiveSession, onDeleteArchived, onOpenInTerminal, onOpenBridged, onFocusBridge, onFastSession } = actions;
   // Panel is "open" if we have a session OR a pending PTY session ID
   const effectiveSessionId = selectedSession?.sessionId ?? selectedSessionId;
   // selectedSessionId is now an ovrId — use it directly for PTY routing.
@@ -1848,27 +183,34 @@ export function DetailPanel({
   const effectiveOvrId = selectedSessionId ?? selectedSession?.overlordId ?? effectiveSessionId ?? '';
   const isPendingPty = !selectedSession && !!effectiveSessionId && isPtySession(effectiveSessionId);
   const isOpen = selectedSession !== null || isPendingPty;
+  const progressCards = useProgressCards(selectedSession?.sessionId, selectedSession?.backgroundProgress, selectedSession?.backgroundTasks);
+  // Dock: running cards, plus finished ones (the dock shows those for a few minutes).
+  const dockProgressCards = useMemo(
+    () => [...progressCards.values()].filter(c => c.status === 'running' || c.endedAt !== undefined),
+    [progressCards],
+  );
 
-  // Re-render to update running-tool duration and relative times. Only a live
-  // session needs second resolution: the running-duration counter and the
-  // spinner only move while the agent works. An idle, waiting or closed panel
-  // re-rendering this 4k-line tree every second is pure waste — its relative
-  // timestamps ("4m ago") change slowly enough for a 15s beat, and the
-  // transcript poll is 3s anyway, so nothing is missed.
-  const tickMs = !selectedSession ? null
-    : (selectedSession.state === 'working' || selectedSession.state === 'thinking') ? 1000
-    : 15_000;
-  useTick(tickMs);
+  // Re-render every second to update duration / relative times — only when panel is open
+  useTick(selectedSession ? 1000 : null);
 
   const jiraBaseUrl = useJiraBaseUrl();
 
   const [fileEditorTarget, setFileEditorTarget] = useState<{ path: string; line?: number } | null>(null);
+  // `ask:` chips in assistant messages send through the composer's path.
+  const sendTextRef = useRef<(text: string) => boolean>(() => false);
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ path: string; line?: number }>).detail;
       if (detail?.path) setFileEditorTarget({ path: detail.path, line: detail.line });
     };
     const clickHandler = (e: MouseEvent) => {
+      const askPrompt = clickedAskPrompt(e.target);
+      if (askPrompt) {
+        e.preventDefault();
+        e.stopPropagation();
+        sendTextRef.current(askPrompt);
+        return;
+      }
       const copyBtn = (e.target as HTMLElement | null)?.closest('.codeCopyBtn') as HTMLElement | null;
       if (copyBtn) {
         e.preventDefault();
@@ -1918,6 +260,26 @@ export function DetailPanel({
         }
         return;
       }
+      const linkCopyBtn = (e.target as HTMLElement | null)?.closest('.inlineCopyBtn') as HTMLElement | null;
+      if (linkCopyBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const token = linkCopyBtn.closest('[data-pr-ref], [data-jira-key]') as HTMLElement | null;
+        const href = token?.tagName === 'A' ? token.getAttribute('href') : null;
+        const prRef = token?.getAttribute('data-pr-ref');
+        const key = token?.getAttribute('data-jira-key');
+        const prMatch = prRef?.match(/^(.+)#(\d+)$/);
+        const url = href
+          ?? (prMatch ? `https://github.com/${prMatch[1]}/pull/${prMatch[2]}` : null)
+          ?? (key && jiraBaseUrl ? `${jiraBaseUrl.replace(/\/+$/, '')}/browse/${encodeURIComponent(key)}` : null);
+        if (url) {
+          void navigator.clipboard?.writeText(url).then(() => {
+            linkCopyBtn.setAttribute('data-copied', '');
+            setTimeout(() => linkCopyBtn.removeAttribute('data-copied'), 1500);
+          }).catch(() => {});
+        }
+        return;
+      }
       const prToken = (e.target as HTMLElement | null)?.closest('[data-pr-ref]') as HTMLElement | null;
       if (prToken) {
         const ref = prToken.getAttribute('data-pr-ref');
@@ -1926,7 +288,7 @@ export function DetailPanel({
         // Every PR token comes from a URL, so the anchor form is the norm — only
         // the `+` needs the navigation suppressed.
         if (addBtn) e.preventDefault();
-        if (addBtn && selectedSession?.sessionId) {
+        if (addBtn && selectedSession?.sessionId && !prToken.classList.contains('prPinned')) {
           // Optimistic: the chip lands on the next snapshot tick, which then
           // owns the class via the sync effect below.
           prToken.classList.add('prPinned');
@@ -1948,32 +310,32 @@ export function DetailPanel({
         // A tokenized ticket URL is still a real link — only the `+` and the
         // bare-key tokens (which have no href) need the default suppressed.
         if (addBtn || jiraToken.tagName !== 'A') e.preventDefault();
-        if (addBtn && selectedSession?.sessionId) {
-          // Optimistic: the chip lands on the next snapshot tick, which then
-          // owns the class via the sync effect below.
-          jiraToken.classList.add('jiraPinned');
+        if (addBtn && selectedSession?.sessionId && !jiraToken.classList.contains('jiraFront')) {
+          // Optimistic: the POST pins the key at the front of the chips (adds it,
+          // or brings an attached one to the top). The next snapshot tick then
+          // owns the classes via the sync effect below.
+          const wasPinned = jiraToken.classList.contains('jiraPinned');
+          const wasFront = jiraToken.classList.contains('jiraFront');
+          const revert = () => {
+            jiraToken.classList.toggle('jiraPinned', wasPinned);
+            jiraToken.classList.toggle('jiraFront', wasFront);
+          };
+          jiraToken.classList.add('jiraPinned', 'jiraFront');
           void fetch(`/api/sessions/${selectedSession.sessionId}/jira-keys/${encodeURIComponent(key)}`, {
             method: 'POST',
           })
-            .then((r) => { if (!r.ok) jiraToken.classList.remove('jiraPinned'); })
-            .catch(() => { jiraToken.classList.remove('jiraPinned'); });
+            .then((r) => { if (!r.ok) revert(); })
+            .catch(revert);
           return;
         }
+        if (addBtn) return; // a lit pin: already the first ticket
         if (jiraBaseUrl) {
           window.open(`${jiraBaseUrl.replace(/\/+$/, '')}/browse/${encodeURIComponent(key)}`, '_blank', 'noopener,noreferrer');
         }
         return;
       }
-      const target = (e.target as HTMLElement | null)?.closest('[data-file-path]');
-      if (target) {
-        const path = target.getAttribute('data-file-path');
-        if (path) {
-          e.preventDefault();
-          const lineAttr = target.getAttribute('data-file-line');
-          const line = lineAttr ? parseInt(lineAttr, 10) : undefined;
-          setFileEditorTarget({ path, line: Number.isFinite(line) ? line : undefined });
-        }
-      }
+      // `[data-file-path]` clicks belong to FilePathPopover — it resolves the
+      // candidates first and opens directly only when there is exactly one.
     };
     const keyHandler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'o' || e.key === 'O')) {
@@ -1995,81 +357,72 @@ export function DetailPanel({
   // Persist question stage across remounts (snapshot refreshes can unmount/remount QuestionPrompt)
   const questionStageRef = useRef<Map<string, number>>(new Map());
 
-  function setPanelWidth(next: number) {
-    onPanelWidthChange?.(next);
+  function setPanelSize(next: number) {
+    onPanelSizeChange?.(next);
   }
-  const dragStartX = useRef<number | null>(null);
-  const dragStartWidth = useRef<number>(panelWidth);
-  const currentDragWidth = useRef<number>(panelWidth);
+  const dragStartPos = useRef<number | null>(null);
+  const dragStartSize = useRef<number>(panelSize);
+  const currentDragSize = useRef<number>(panelSize);
 
   function onResizeMouseDown(e: React.MouseEvent) {
     e.preventDefault();
-    dragStartX.current = e.clientX;
-    dragStartWidth.current = panelWidth;
-    currentDragWidth.current = panelWidth;
+    // Right dock resizes horizontally, bottom dock vertically.
+    const horizontal = dock !== 'bottom';
+    dragStartPos.current = horizontal ? e.clientX : e.clientY;
+    dragStartSize.current = panelSize;
+    currentDragSize.current = panelSize;
 
     function onMouseMove(ev: MouseEvent) {
-      if (dragStartX.current === null) return;
-      const delta = dragStartX.current - ev.clientX;
-      const maxWidth = Math.max(900, window.innerWidth - 80);
-      const next = Math.max(320, Math.min(maxWidth, dragStartWidth.current + delta));
-      currentDragWidth.current = next;
-      setPanelWidth(next);
+      if (dragStartPos.current === null) return;
+      // Right dock grows leftward; the top-pinned bottom dock grows downward.
+      const delta = horizontal ? dragStartPos.current - ev.clientX : ev.clientY - dragStartPos.current;
+      const min = horizontal ? 320 : 240;
+      const max = horizontal ? Math.max(900, window.innerWidth - 80) : Math.max(240, window.innerHeight - 160);
+      const next = Math.max(min, Math.min(max, dragStartSize.current + delta));
+      currentDragSize.current = next;
+      setPanelSize(next);
     }
 
     function onMouseUp() {
-      dragStartX.current = null;
+      dragStartPos.current = null;
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
-      localStorage.setItem('overlord:panelWidth', String(currentDragWidth.current));
-      onPanelWidthChange?.(currentDragWidth.current);
+      localStorage.setItem(horizontal ? 'overlord:panelWidth' : 'overlord:panelHeight', String(currentDragSize.current));
+      onPanelSizeChange?.(currentDragSize.current);
     }
 
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
   }
 
-  const [activeTab, setActiveTab] = useState<'conversation' | 'details' | 'subagents' | 'terminal' | 'notes' | 'artifacts'>('conversation');
+  const [activeTab, setActiveTab] = useState<'conversation' | 'details' | 'subagents' | 'terminal' | 'notes' | 'files'>('conversation');
   const [subagentActiveTab, setSubagentActiveTab] = useState<'conversation' | 'details'>('conversation');
+  // Presentation mode: the conversation alone fills the window — no app bar,
+  // header, tabs or context column. Esc or the floating × leaves it.
+  const [presenting, setPresenting] = useState(false);
+  useEffect(() => {
+    if (!presenting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setPresenting(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [presenting]);
 
   const [notesContent, setNotesContent] = useState('');
   const notesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notesSessionIdRef = useRef<string | undefined>(undefined);
-  const [notesFirstEditing, setNotesFirstEditing] = useState(false);
-  const [notesFirstDraft, setNotesFirstDraft] = useState('');
-  // Holds the sessionId being refreshed, not a bare boolean — switching sessions
-  // mid-flight must not leave the new session's button spinning.
-  const [refreshingIntent, setRefreshingIntent] = useState<string | null>(null);
-  const [intentError, setIntentError] = useState<string | null>(null);
-
-  const handleRefreshIntent = useCallback(async (sessionId: string) => {
-    setIntentError(null);
-    setRefreshingIntent(sessionId);
-    try {
-      const res = await fetch(`/api/sessions/${sessionId}/intent/refresh`, { method: 'POST' });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({})) as { error?: string };
-        setIntentError(INTENT_REFRESH_ERRORS[body.error ?? ''] ?? `Refresh failed (${res.status})`);
-      }
-      // On success the new intent arrives via the snapshot broadcast — nothing to store here.
-    } catch {
-      setIntentError('Refresh failed — server unreachable');
-    } finally {
-      setRefreshingIntent(prev => (prev === sessionId ? null : prev));
-    }
-  }, []);
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
   const editInputRef = useRef<HTMLInputElement>(null);
-  const [showIdleSubagents, setShowIdleSubagents] = useState(false);
   const [panelSearchQuery, setPanelSearchQuery] = useState('');
-  const [hasMore, setHasMore] = useState(false);
   // Extra feed items loaded from server when scrollTarget is near the top of the trimmed feed,
   // or lazily fetched for closed sessions (server drops their activityFeed from snapshots).
   // Declared up here so useTranscriptScroll can re-fire auto-scroll when extraFeed lands.
-  const [extraFeed, setExtraFeed] = useState<ActivityItem[]>([]);
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const { extraFeed, setExtraFeed, hasMore, setHasMore, loadingOlder, loadOlder, reachedFeedStartRef } = useOlderFeed(selectedSession);
   const [internalScrollTarget, setInternalScrollTarget] = useState<string | undefined>();
+  /** The scroll-target effect is still trying to reach its target. */
+  const scrollPendingRef = useRef(false);
   const [internalScrollQuery, setInternalScrollQuery] = useState<string | undefined>();
   const panelSearchRef = useRef<HTMLInputElement>(null);
   // Effective scroll target: internal (panel search) takes priority over external (global search)
@@ -2080,14 +433,62 @@ export function DetailPanel({
   const sendTimestampMs = useRef<number | null>(null);
   const [sendInput2, setSendInput2] = useState('');
   const [showQuickMenu, setShowQuickMenu] = useState(false);
+  // "Other ▸" in the quick menu: collapsed each time the menu opens.
+  const [showOtherPrompts, setShowOtherPrompts] = useState(false);
+  useEffect(() => { if (showQuickMenu) setShowOtherPrompts(false); }, [showQuickMenu]);
   const quickMenuRef = useRef<HTMLDivElement>(null);
   // Sent-message history: recall text the composer cleared but Claude never received.
   const [sentHistory, setSentHistory] = useState<SentEntry[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
-  const [showHistoryMenu, setShowHistoryMenu] = useState(false);
   const preHistoryDraft = useRef('');
   const [showSkillPicker, setShowSkillPicker] = useState(false);
+  const [skillPickerInitial, setSkillPickerInitial] = useState<string | null>(null);
   const sendTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-grow the composer with its text (2 rows min, ~40% of the viewport
+  // max, then it scrolls). Text set from outside the keyboard — dictation,
+  // draft restore, history recall — used to leave the box scrolled to the top
+  // with the end hidden below the bottom edge; keep the end in view whenever
+  // the caret sits at the end.
+  useLayoutEffect(() => {
+    const el = sendTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const max = Math.round(window.innerHeight * 0.4);
+    const border = el.offsetHeight - el.clientHeight;
+    const full = el.scrollHeight + border;
+    el.style.height = `${Math.min(full, max)}px`;
+    el.style.overflowY = full > max ? 'auto' : 'hidden';
+    if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight;
+  }, [sendInput2, selectedSession?.sessionId]);
+
+  // Focus routing for choice prompts. Focus otherwise sits wherever the last
+  // click landed — often the xterm textarea — so digits/arrows went raw to the
+  // PTY and bypassed the question widget and the 1/2/3 hotkeys (which skip
+  // TEXTAREA targets). Hand the composer focus when the conversation tab is
+  // shown and when a question / permission prompt appears while it is shown.
+  // Only steal from body or the terminal, never from another input the user
+  // is typing in.
+  const hasChoicePrompt = !!selectedSession?.needsPermission
+    || (!!selectedSession?.pendingQuestion && !selectedSession.questionStale);
+  // A new session opens with no session record (composer unmounted) or a
+  // disabled composer; re-run once it mounts / enables, and on session switch,
+  // so the user can type straight away.
+  const hasSelectedSession = !!selectedSession;
+  const composerEnabled = connected && !(selectedSession?.ideName
+    && selectedSession.sessionType !== 'bridge' && selectedSession.sessionType !== 'embedded');
+  useEffect(() => {
+    if (activeTab !== 'conversation' || !hasSelectedSession || !composerEnabled) return;
+    const id = requestAnimationFrame(() => {
+      const ae = document.activeElement as HTMLElement | null;
+      // Steal from body, buttons, the terminal — never from a field being typed in.
+      const typing = ae && !ae.closest('.xterm')
+        && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+      if (typing) return;
+      sendTextareaRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [activeTab, hasChoicePrompt, effectiveOvrId, hasSelectedSession, composerEnabled]);
   const [showConvMenu, setShowConvMenu] = useState(false);
   const [copiedConv, setCopiedConv] = useState(false);
   const convMenuRef = useRef<HTMLDivElement>(null);
@@ -2102,16 +503,6 @@ export function DetailPanel({
     return () => document.removeEventListener('mousedown', handler);
   }, [showQuickMenu]);
   useEffect(() => {
-    if (!showHistoryMenu) return;
-    const handler = (e: MouseEvent) => {
-      if (quickMenuRef.current && !quickMenuRef.current.contains(e.target as Node)) {
-        setShowHistoryMenu(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [showHistoryMenu]);
-  useEffect(() => {
     if (!showConvMenu) return;
     const handler = (e: MouseEvent) => {
       if (convMenuRef.current && !convMenuRef.current.contains(e.target as Node)) {
@@ -2121,22 +512,89 @@ export function DetailPanel({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [showConvMenu]);
+  // Live dictation lands in the composer as it is heard, so the user sees and
+  // can edit the text before the stop word sends it. Only the worker the voice
+  // agent resolved as the target is written to; everyone else is untouched.
+  //
+  // It must never clobber text already in the composer — a typed draft, or an
+  // earlier dictation that closed without a stop word. A new utterance appends
+  // after it instead (that text is the DictationEdit base).
+  //
+  // Dictated text is persistent: releasing the composer (capture closed,
+  // timed out, cancelled) leaves the text in place. Only a send clears it.
+  //
+  // Editing the composer mid-dictation is respected: the edited text becomes
+  // the base and only words heard afterwards are appended (see DictationEdit).
+  const dictationOwnsComposer = useRef(false);
+  const dictationEdit = useRef<DictationEdit | null>(null);
+  const dictationWritten = useRef('');
+  const dictationHeard = useRef('');
+  const composerRef = useRef('');
+  composerRef.current = sendInput2;
+  // The composer differs from what dictation last wrote → the user edited it.
+  const noteComposerEdit = () => {
+    if (composerRef.current !== dictationWritten.current) {
+      dictationEdit.current = { base: composerRef.current, heardAt: dictationHeard.current };
+    }
+  };
+  useEffect(() => subscribeDictation((d) => {
+    if (!d.ovrId || d.ovrId !== effectiveOvrId) {
+      dictationOwnsComposer.current = false;
+      return;
+    }
+    if (!dictationOwnsComposer.current) {
+      dictationOwnsComposer.current = true;
+      // Existing text is the base; everything heard is appended after it.
+      dictationEdit.current = composerRef.current.trim() !== ''
+        ? { base: composerRef.current, heardAt: '' }
+        : null;
+      dictationWritten.current = composerRef.current;
+      dictationHeard.current = '';
+    } else {
+      noteComposerEdit();
+    }
+    const next = mergeDictation(dictationEdit.current, d.text);
+    dictationHeard.current = d.text;
+    if (next === composerRef.current) return;
+    dictationWritten.current = next;
+    composerRef.current = next;   // a second result can land before the re-render
+    setSendInput2(next);
+  }), [effectiveOvrId]);
+
+  // The stop word sends through the composer, so it is indistinguishable from
+  // the user pressing Enter. A ref keeps the subscription off the render path.
+  const handleSendRef = useRef<(text?: string) => void>(() => {});
+  handleSendRef.current = handleSend;
+  sendTextRef.current = sendText;
+  useEffect(() => subscribeDictationSubmit((ovrId, text) => {
+    if (ovrId !== effectiveOvrId) return;
+    // Send what the composer shows, edits included — not the raw transcript.
+    if (dictationOwnsComposer.current) noteComposerEdit();
+    const merged = mergeDictation(dictationEdit.current, text);
+    if (merged.trim() !== '') handleSendRef.current(merged);
+  }), [effectiveOvrId]);
+
   const draftPerSession = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const receiveMerge = (event: Event) => {
+      const id = (event as CustomEvent<{ sessionId: string }>).detail.sessionId;
+      if (id !== effectiveOvrId) return;
+      const next = takeMergeDraft(id, composerRef.current);
+      draftPerSession.current.set(id, next);
+      setSendInput2(next);
+      setActiveTab('conversation');
+    };
+    window.addEventListener(MERGE_DRAFT_EVENT, receiveMerge);
+    return () => window.removeEventListener(MERGE_DRAFT_EVENT, receiveMerge);
+  }, [effectiveOvrId]);
   const localSentPerSession = useRef<Map<string, string[]>>(new Map());
   const realCountPerSession = useRef<Map<string, number | null>>(new Map());
   const sendTsPerSession = useRef<Map<string, number | null>>(new Map());
   const prevSessionIdRef = useRef<string | undefined>(undefined);
   const prevOvrIdRef = useRef<string | undefined>(undefined);
   const [pastedImage, setPastedImage] = useState<{ path: string; previewUrl: string } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeleteArchive, setConfirmDeleteArchive] = useState(false);
-  const [copyIdConfirm, setCopyIdConfirm] = useState(false);
-  const [killing, setKilling] = useState(false);
-  const [confirmKill, setConfirmKill] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [openingTerminal, setOpeningTerminal] = useState(false);
-  const [openingBridged, setOpeningBridged] = useState(false);
-  const [connectMode, setConnectMode] = useState<'overlord' | 'terminal' | 'bridged'>('overlord');
 const currentDisplayName =
     customName ??
     selectedSession?.proposedName ??
@@ -2165,6 +623,10 @@ const currentDisplayName =
     sendCount: localSent.length,
     hasScrollTarget: !!effectiveScrollTarget,
     onReachedBottomWithTarget: () => {
+      // A feed that is still at the bottom while the jump waits for its
+      // render (cold page, older history being prepended) is not the user
+      // scrolling away — cancelling there dropped every first Q&A jump.
+      if (scrollPendingRef.current) return;
       setInternalScrollTarget(undefined);
       setInternalScrollQuery(undefined);
       onScrollTargetConsumed?.();
@@ -2186,13 +648,35 @@ const currentDisplayName =
   useEffect(() => {
     const root = transcriptRef.current;
     if (!root) return;
+    const frontKey = selectedSession?.jiraKeys?.[0];
     root.querySelectorAll<HTMLElement>('[data-jira-key]').forEach((el) => {
-      el.classList.toggle('jiraPinned', jiraKeySet.has(el.getAttribute('data-jira-key') ?? ''));
+      const key = el.getAttribute('data-jira-key') ?? '';
+      const pinned = jiraKeySet.has(key);
+      const front = pinned && key === frontKey;
+      el.classList.toggle('jiraPinned', pinned);
+      el.classList.toggle('jiraFront', front);
+      // Attached but not first: the lit pin moves it to the top.
+      const btn = el.querySelector<HTMLElement>('.jiraAddBtn');
+      if (btn) {
+        const label = !pinned ? `Pin ${key} to this session`
+          : front ? `${key} is in this session`
+          : `Move ${key} to the top of this session's tickets`;
+        btn.setAttribute('title', label);
+        btn.setAttribute('aria-label', label);
+      }
     });
     root.querySelectorAll<HTMLElement>('[data-pr-ref]').forEach((el) => {
-      el.classList.toggle('prPinned', prRefSet.has((el.getAttribute('data-pr-ref') ?? '').toLowerCase()));
+      const ref = el.getAttribute('data-pr-ref') ?? '';
+      const pinned = prRefSet.has(ref.toLowerCase());
+      el.classList.toggle('prPinned', pinned);
+      const btn = el.querySelector<HTMLElement>('.prAddBtn');
+      if (btn) {
+        const label = pinned ? `${ref} is in this session` : `Pin ${ref} to this session`;
+        btn.setAttribute('title', label);
+        btn.setAttribute('aria-label', label);
+      }
     });
-  }, [jiraKeySet, prRefSet, selectedSession?.activityFeed, extraFeed, activeTab, transcriptRef]);
+  }, [jiraKeySet, selectedSession?.jiraKeys, prRefSet, selectedSession?.activityFeed, extraFeed, activeTab, transcriptRef]);
 
   // Recompute jump pill state when transcript tab or target changes
   useEffect(() => {
@@ -2203,30 +687,6 @@ const currentDisplayName =
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSubagentId, subagentActiveTab, activeTab, selectedSession?.sessionId]);
 
-  // Clear extraFeed and reset hasMore when session changes
-  useEffect(() => {
-    setExtraFeed([]);
-    setHasMore(selectedSession?.feedTruncated ?? false);
-  }, [selectedSession?.sessionId, selectedSession?.feedTruncated]);
-
-  // Closed sessions: server drops activityFeed from the snapshot
-  // (stateManager.composeSession), so fetch history once from disk.
-  useEffect(() => {
-    if (!selectedSession || selectedSession.state !== 'closed') return;
-    if ((selectedSession.activityFeed?.length ?? 0) > 0) return;
-    const controller = new AbortController();
-    const sessionId = selectedSession.sessionId;
-    fetch(`/api/sessions/${sessionId}/activity-before?timestamp=${encodeURIComponent(new Date().toISOString())}&limit=100`, {
-      signal: controller.signal,
-    })
-      .then(r => r.json())
-      .then((data: { items?: ActivityItem[]; hasMore?: boolean }) => {
-        setExtraFeed(data.items ?? []);
-        setHasMore(data.hasMore ?? false);
-      })
-      .catch(() => { /* ignore aborts and errors */ });
-    return () => controller.abort();
-  }, [selectedSession?.sessionId, selectedSession?.state]);
 
   // When scrollTarget is set: switch to conversation tab, fetch older messages if needed, then scroll
   useEffect(() => {
@@ -2246,7 +706,9 @@ const currentDisplayName =
     // Target may be in older history that's been trimmed out of activityFeed,
     // or may live inside a subagent's feed rendered inline — either way we
     // need to fetch earlier messages so the scroll handler can find it.
-    const notInFeed = targetIdx === -1;
+    // A target the Q&A jump already paged into extraFeed needs no fetch — the
+    // fetch below would replace extraFeed and drop it again.
+    const notInFeed = targetIdx === -1 && !extraFeed.some(item => item.timestamp === effectiveScrollTarget);
 
     // Load earlier messages if target is near the top of the trimmed feed
     if ((isNearTop || notInFeed) && feed.length > 0 && feed[0].timestamp) {
@@ -2256,6 +718,7 @@ const currentDisplayName =
         .then((data: { items?: ActivityItem[]; hasMore?: boolean }) => {
           if (data.items && data.items.length > 0) setExtraFeed(data.items);
           setHasMore(data.hasMore ?? false);
+          reachedFeedStartRef.current = !data.hasMore;
         })
         .catch(() => { /* ignore */ });
     }
@@ -2319,27 +782,31 @@ const currentDisplayName =
     };
 
     const consumeTarget = () => {
+      scrollPendingRef.current = false;
       setInternalScrollTarget(undefined);
       setInternalScrollQuery(undefined);
       onScrollTargetConsumed?.();
     };
 
-    const tid = setTimeout(() => {
+    // Retry while auto-expand, the older-message fetch and a fresh page's
+    // first feed render settle (a cold Q&A jump needs ~1.5 s), then give up.
+    const RETRY_MS = 200;
+    const MAX_RETRIES = 15;
+    let cancelled = false;
+    scrollPendingRef.current = true;
+    let tid = setTimeout(function tryScroll(attempt = 0) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          if (attemptScroll()) {
+          if (cancelled) return;
+          if (attemptScroll() || attempt >= MAX_RETRIES) {
             consumeTarget();
             return;
           }
-          // Retry after a longer delay to let auto-expand + older-message fetch settle.
-          setTimeout(() => {
-            attemptScroll();
-            consumeTarget();
-          }, 250);
+          tid = setTimeout(() => tryScroll(attempt + 1), RETRY_MS);
         });
       });
     }, 80);
-    return () => clearTimeout(tid);
+    return () => { cancelled = true; scrollPendingRef.current = false; clearTimeout(tid); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveScrollTarget, effectiveScrollQuery]);
 
@@ -2407,16 +874,14 @@ const currentDisplayName =
     // In-memory draft first; fall back to the durable localStorage copy (survives reload).
     const newOvr = effectiveOvrId || undefined;
     migrateDraftKey(newId, newOvr);  // legacy sessionId-keyed drafts
-    setSendInput2(newOvr ? (draftPerSession.current.get(newOvr) ?? loadDraft(newOvr)) : '');
+    const restoredDraft = takeMergeDraft(newOvr, newOvr ? (draftPerSession.current.get(newOvr) ?? loadDraft(newOvr)) : '');
+    if (newOvr) draftPerSession.current.set(newOvr, restoredDraft);
+    setSendInput2(restoredDraft);
     setSentHistory(loadSentHistory(newOvr));
     setHistoryIndex(null);
-    setShowHistoryMenu(false);
     preHistoryDraft.current = '';
-    setConfirmDelete(false);
     setConfirmDeleteArchive(false);
     setPastedImage(null);
-    setKilling(false);
-    setConfirmKill(false);
     setResuming(false);
     setPanelSearchQuery('');
     // Don't reset to conversation tab if a scroll target will switch us there
@@ -2447,34 +912,20 @@ const currentDisplayName =
     setIsEditing(true);
   }
 
-  const roomPrefix = useRoomPrefix(selectedSession?.cwd);
+  // Folder of the room the session is shown in — its own, unless it was moved.
+  const sessionRoomCwd = selectedSession?.roomCwd ?? selectedSession?.cwd;
+  const roomPrefix = useRoomPrefix(sessionRoomCwd);
 
   // Room breadcrumb for the header — the room's basename, same value Room.name
   // carries. Derived, never stored: the session name itself is untouched.
   const roomLabel = useMemo(() => {
-    const cwd = selectedSession?.cwd;
-    if (!cwd) return '';
-    return cwd.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? '';
-  }, [selectedSession?.cwd]);
+    if (!sessionRoomCwd) return '';
+    return sessionRoomCwd.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? '';
+  }, [sessionRoomCwd]);
 
-  // Crumb click = scroll the room into view on the left; double-click = also open
-  // its detail panel. Debounce the single click so it doesn't fire mid-double-click.
-  const crumbClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (crumbClickTimer.current) clearTimeout(crumbClickTimer.current); }, []);
+  // Click opens the room (and scrolls to it).
   const handleCrumbClick = () => {
-    const cwd = selectedSession?.cwd;
-    if (!cwd) return;
-    if (crumbClickTimer.current) clearTimeout(crumbClickTimer.current);
-    crumbClickTimer.current = setTimeout(() => {
-      crumbClickTimer.current = null;
-      onNavigateRoom?.(cwd, false);
-    }, 220);
-  };
-  const handleCrumbDoubleClick = () => {
-    const cwd = selectedSession?.cwd;
-    if (!cwd) return;
-    if (crumbClickTimer.current) { clearTimeout(crumbClickTimer.current); crumbClickTimer.current = null; }
-    onNavigateRoom?.(cwd, true);
+    if (sessionRoomCwd) onNavigateRoom?.(sessionRoomCwd, true);
   };
 
   useEffect(() => {
@@ -2513,9 +964,11 @@ const currentDisplayName =
     return sent;
   }
 
-  function handleSend() {
+  /** `overrideText` is used by voice dictation, which knows the final text
+   *  before the composer's state has caught up. */
+  function handleSend(overrideText?: string) {
     if (!selectedSession) return;
-    const text = sendInput2.trim();
+    const text = (overrideText ?? sendInput2).trim();
     if (!text && !pastedImage) return;
     // During compaction, preserve the draft — injection will be queued but may be swallowed
     if (selectedSession.isCompacting) return;
@@ -2543,9 +996,6 @@ const currentDisplayName =
     }
     wasCompacting.current = now;
   }, [selectedSession?.isCompacting, sendInput2, effectiveOvrId]);
-
-  // Memoized: this panel re-renders on every WebSocket tick.
-  const recentSends = useMemo(() => sentHistory.slice(0, 10), [sentHistory]);
 
   /** Load a history entry into the composer without sending it. */
   function recallEntry(index: number) {
@@ -2586,7 +1036,9 @@ const currentDisplayName =
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const isPty = selectedSession ? isPtySession(effectiveOvrId) : false;
+  // Server truth (ptyAlive) first: the client set only learns of PTYs through
+  // terminal:spawned/linked, which a PTY spawned outside this client can miss.
+  const isPty = selectedSession ? (selectedSession.ptyAlive === true || isPtySession(effectiveOvrId)) : false;
   const isExited = selectedSession ? exitedSessions.has(effectiveOvrId) : false;
   const sessionError = selectedSession ? getError(effectiveOvrId) : undefined;
   // Treat embedded sessions with no live PTY as needing resume even when state
@@ -2642,10 +1094,8 @@ const currentDisplayName =
   const rawFeed = selectedSession?.activityFeed;
   // Stable reference when rawFeed is undefined — prevents downstream memos from busting every render.
   const realFeed = useMemo<ActivityItem[]>(() => rawFeed ?? [], [rawFeed]);
-  const currentUserCount = useMemo(
-    () => realFeed.reduce((n, i) => i.role === 'user' ? n + 1 : n, 0),
-    [realFeed],
-  );
+  const retainedFeed = useRetainedFeed(selectedSession?.sessionId, rawFeed);
+  const currentUserCount = realFeed.filter(i => i.role === 'user').length;
   const prevUserCount = realCountAtFirstSend.current ?? currentUserCount;
   // activityFeed is oldest-first — find the NEWEST user message by searching from the end
   const newestUserTs = [...realFeed].reverse().find(i => i.role === 'user')?.timestamp;
@@ -2679,24 +1129,26 @@ const currentDisplayName =
   // inline and interactive (no floating overlay). Skip if the feed already ends with
   // an unanswered AskUserQuestion (avoid double-showing).
   const lastRealItem = realFeed[realFeed.length - 1];
+  // A screen-read question (it carries the caret row) drives the interactive prompt
+  // even when the transcript already holds the same AskUserQuestion.
+  const liveQuestion = selectedSession?.pendingQuestion?.questions.some(q => q.cursor !== undefined)
+    ? selectedSession.pendingQuestion
+    : undefined;
   const feedTrailsPendingQuestion = lastRealItem?.toolName === 'AskUserQuestion' && !lastRealItem.resultJson;
-  const pendingQuestion = selectedSession?.pendingQuestion;
-  const pendingQuestionItem: ActivityItem | null = useMemo(() => (
-    (pendingQuestion && !feedTrailsPendingQuestion)
-      ? {
-          kind: 'tool',
-          toolName: 'AskUserQuestion',
-          content: pendingQuestion.questions.map(q => q.question).join(' · ').slice(0, 200),
-          inputJson: JSON.stringify({ questions: pendingQuestion.questions, kind: pendingQuestion.kind }),
-        }
-      : null
-  ), [pendingQuestion, feedTrailsPendingQuestion]);
+  const pendingQuestionItem: ActivityItem | null = (selectedSession?.pendingQuestion && !feedTrailsPendingQuestion)
+    ? {
+        kind: 'tool',
+        toolName: 'AskUserQuestion',
+        content: selectedSession.pendingQuestion.questions.map(q => q.question).join(' · ').slice(0, 200),
+        inputJson: JSON.stringify({ questions: selectedSession.pendingQuestion.questions, kind: selectedSession.pendingQuestion.kind, step: selectedSession.pendingQuestion.step }),
+      }
+    : null;
   // The assistant text above the menu. Claude writes nothing of an AskUserQuestion
   // turn to the transcript until it is answered — the text block included — so while
   // the menu is up the screen-scraped preamble is the only copy. Dropped as soon as
   // the transcript catches up (guard below), which is when pendingQuestion clears.
   const questionPreamble = pendingQuestionItem ? selectedSession?.pendingQuestion?.preamble : undefined;
-  const preambleItem: ActivityItem | null = useMemo(() => {
+  const preambleItem: ActivityItem | null = (() => {
     if (!questionPreamble) return null;
     const head = questionPreamble.slice(0, 40);
     for (let i = realFeed.length - 1, seen = 0; i >= 0 && seen < 3; i--) {
@@ -2706,30 +1158,81 @@ const currentDisplayName =
       if (it.role === 'assistant' && it.content?.startsWith(head)) return null;
     }
     return { kind: 'message', role: 'assistant', content: questionPreamble };
-  }, [questionPreamble, realFeed]);
+  })();
 
-  // Memoised so its identity survives the relative-time re-render: buildSegments
-  // downstream is keyed on this array, and an unstable reference rebuilt the whole
-  // segment tree on every tick. In the common case (no pending question) both item
-  // deps are null, so the memo actually hits.
-  const mergedFeed: ActivityItem[] = useMemo(() => [
+  const mergedFeed: ActivityItem[] = [
     ...extraFeed,
+    ...retainedFeed,
     ...realFeed,
     ...(confirmed ? [] : localSent.map(t => ({ kind: 'message' as const, role: 'user' as const, content: t, pending: true }))),
     ...(preambleItem ? [preambleItem] : []),
     ...(pendingQuestionItem ? [pendingQuestionItem] : []),
-  ], [extraFeed, realFeed, confirmed, localSent, preambleItem, pendingQuestionItem]);
+  ];
 
   // Pinned user message atop the Conversation feed. One instance serves the
   // main and subagent feeds — they share `transcriptRef`, and only one is
   // mounted at a time.
+  const [navMode, setNavMode] = useState<StickyNavMode>(readStickyNavMode);
+  const toggleNavMode = useCallback(() => setNavMode(m => {
+    const next: StickyNavMode = m === 'questions' ? 'all' : 'questions';
+    saveStickyNavMode(next);
+    return next;
+  }), []);
+  // Questions mode applies to the session feed; a subagent's feed has no stars.
+  const navSelector = selectedSubagentId ? USER_MSG_SELECTOR.all : USER_MSG_SELECTOR[navMode];
   const { sticky, recomputeSticky, scrollToPrev, scrollToNext } = useStickyUserMessage({
     containerRef: transcriptRef,
     feedKey: mergedFeed.length,
     extraKey: selectedSubagent?.activityFeed?.length,
     viewKey: `${selectedSession?.sessionId ?? ''}/${selectedSubagentId ?? ''}/${activeTab}/${subagentActiveTab}`,
     enabled: showStickyUserMessage,
+    selector: navSelector,
   });
+
+  // Q&A tab → jump to one of your messages. Pages older history in until the
+  // message is loaded (cap JUMP_MAX_PAGES), then hands it to the scroll-target
+  // effect, which scrolls and highlights it.
+  const mergedFeedRef = useRef(mergedFeed);
+  mergedFeedRef.current = mergedFeed;
+  const jumpSessionRef = useRef(selectedSession?.sessionId);
+  jumpSessionRef.current = selectedSession?.sessionId;
+  useEffect(() => {
+    const JUMP_MAX_PAGES = 30;
+    const onJump = (e: Event) => {
+      const d = (e as CustomEvent<JumpToMessageDetail>).detail;
+      const sessionId = jumpSessionRef.current;
+      if (!d || !sessionId || d.sessionId !== sessionId) return;
+      void (async () => {
+        let older: ActivityItem[] = [];
+        let more = true;
+        let oldest = mergedFeedRef.current.find(i => i.timestamp)?.timestamp;
+        const has = (feed: ActivityItem[]) => feed.some(i => i.timestamp === d.id);
+        for (let page = 0; !has(mergedFeedRef.current) && !has(older) && more && oldest && oldest > d.id; page++) {
+          if (page >= JUMP_MAX_PAGES) { console.warn('[jump] message is too far back', d.id); break; }
+          try {
+            const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/activity-before?timestamp=${encodeURIComponent(oldest)}&limit=100`);
+            const data = await r.json() as { items?: ActivityItem[]; hasMore?: boolean };
+            const items = data.items ?? [];
+            if (items.length === 0) break;
+            older = [...items, ...older];
+            more = !!data.hasMore;
+            oldest = items.find(i => i.timestamp)?.timestamp;
+          } catch { break; }
+          if (jumpSessionRef.current !== sessionId) return;
+        }
+        if (jumpSessionRef.current !== sessionId) return;
+        if (older.length > 0) {
+          setExtraFeed(prev => [...older, ...prev]);
+          setHasMore(more);
+          reachedFeedStartRef.current = !more;
+        }
+        setInternalScrollQuery(undefined);
+        setInternalScrollTarget(d.id);
+      })();
+    };
+    window.addEventListener(JUMP_TO_MESSAGE_EVENT, onJump);
+    return () => window.removeEventListener(JUMP_TO_MESSAGE_EVENT, onJump);
+  }, []);
 
   const handleScrollWithSticky = useCallback(() => {
     handleTranscriptScroll();
@@ -2761,7 +1264,7 @@ const currentDisplayName =
     && !stateBarNeedsApproval && !stateBarHasQuestion && !stateBarScheduledAt
     ? selectedSession.backgroundTasks?.[0]
     : undefined;
-  const stateBarLabel = isCompacting ? 'Compacting conversation…'
+  const stateBarLabel = isCompacting ? (selectedSession?.compactIdle ? 'Compacting while idle…' : 'Compacting conversation…')
     : stateBarNeedsApproval ? 'Waiting for approval'
     : stateBarHasQuestion ? 'Question for you'
     : stateBarScheduledAt ? new Date(stateBarScheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -2779,373 +1282,54 @@ const currentDisplayName =
     : selectedSession?.state === 'thinking' ? styles.stateBarThinking
     : styles.stateBarActive;
 
-  return (
+  const contextWidth = useResizableWidth('overlord:contextColumnWidth', 320, 260, 640);
+
+  // Branch badge + session burger: right end of the header's name row, or the
+  // top of the context column when that is shown.
+  const branchBadge = selectedSession ? (
     <>
-      {/* Panel */}
-      <div
-        className={`${styles.panel} ${styles.panelOpen}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Session details"
-        style={{ width: panelWidth }}
-      >
-        <div className={styles.resizeHandle} onMouseDown={onResizeMouseDown} />
-        {!selectedSession && !isPendingPty && (
-          <div className={styles.emptyPanel}>
-            <div className={styles.emptyPanelIcon}>👁</div>
-            <div className={styles.emptyPanelTitle}>No session selected</div>
-            <div className={styles.emptyPanelHint}>Click on a worker to view its conversation, tasks, and terminal</div>
-          </div>
-        )}
-        {isPendingPty && effectiveSessionId && (
-          <>
-            <div className={styles.colorStrip} style={{ background: '#d4af37' }} />
-            <button className={styles.closeButton} onClick={onClose} aria-label="Close panel">&times;</button>
-            <div className={styles.panelHeader}>
-              <div className={styles.headerMain}>
-                <h2 className={styles.sessionName}>Starting session...</h2>
-                <div className={styles.summaryRow}>
-                  <span style={{ color: '#888', fontSize: 13 }}>Waiting for Claude to initialize</span>
-                </div>
-              </div>
-            </div>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-              <XtermTerminal
-                sessionId={effectiveOvrId}
-                onInput={(data) => sendInput(effectiveOvrId, data)}
-                onResize={(cols, rows) => resizePty(effectiveOvrId, cols, rows)}
-                registerOutputHandler={registerOutputHandler}
-                fillHeight
-              />
-            </div>
-          </>
-        )}
-        {selectedSession && (
-          <>
-            {/* Context progress strip */}
-            {selectedSession.inputTokens !== undefined ? (() => {
-              const contextWindow = getContextWindow(selectedSession.model, selectedSession.inputTokens);
-              const pct = Math.min(100, (selectedSession.inputTokens / contextWindow) * 100);
-              const usedK = (selectedSession.inputTokens / 1000).toFixed(0);
-              const totalK = (contextWindow / 1000).toFixed(0);
-              const fillColor = selectedSession.color;
-              const compactCount = selectedSession.compactCount ?? 0;
-              const tooltip = `Context: ${usedK}k / ${totalK}k · ${pct.toFixed(0)}%${compactCount > 0 ? ` · ${compactCount}× compacted` : ''}${selectedSession.isCompacting ? ' · compacting…' : ''}`;
-              return (
-                <div className={styles.contextStrip} title={tooltip}>
-                  <div className={styles.contextStripFill} style={{ width: `${pct}%`, background: fillColor }} />
-                </div>
-              );
-            })() : (
-              <div className={styles.colorStrip} style={{ background: selectedSession.color }} />
-            )}
-
-            {/* Close button */}
-            <button className={styles.closeButton} onClick={onClose} aria-label="Close panel">
-              &times;
-            </button>
-
-            {selectedSubagent ? (
-              /* Subagent view */
-              <>
-                <div className={styles.panelHeader}>
-                  <div className={styles.headerWithAvatar}>
-                    <button
-                      className={styles.backToParentBtn}
-                      onClick={() => {
-                        if (!onSelectSession) return;
-                        const feed = selectedSession.activityFeed ?? [];
-                        const desc = selectedSubagent.description;
-                        let targetTs: string | undefined;
-                        for (let i = feed.length - 1; i >= 0; i--) {
-                          const item = feed[i];
-                          if (item.kind === 'tool' && item.toolName === 'Agent' && item.inputJson) {
-                            try {
-                              const input = JSON.parse(item.inputJson);
-                              if (input.description === desc) {
-                                targetTs = item.timestamp;
-                                break;
-                              }
-                            } catch {}
-                          }
-                        }
-                        onSelectSession(selectedSession, undefined, targetTs);
-                      }}
-                      title="Back to parent — jump to where this agent was called"
-                      aria-label="Back to parent agent"
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="15 18 9 12 15 6" />
-                      </svg>
-                    </button>
-                    <WorkerAvatar
-                      sessionId={selectedSubagent.agentId}
-                      color={selectedSession.color}
-                      size={44}
-                    />
-                    <div className={styles.headerMain}>
-                      <h2 className={styles.sessionName}>{selectedSubagent.description || selectedSubagent.agentType}</h2>
-                      <div className={styles.summaryRow}>
-                        <StateBadge state={selectedSubagent.state} />
-                        <span className={styles.summaryMeta}>{formatRelativeTime(selectedSubagent.lastActivity)}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Subagent tab bar */}
-                <div className={styles.tabBar}>
-                  <button
-                    className={`${styles.tab} ${subagentActiveTab === 'conversation' ? styles.tabActive : ''}`}
-                    onClick={() => setSubagentActiveTab('conversation')}
-                  >
-                    Conversation
-                  </button>
-                  <button
-                    className={`${styles.tab} ${subagentActiveTab === 'details' ? styles.tabActive : ''}`}
-                    onClick={() => setSubagentActiveTab('details')}
-                  >
-                    Details
-                  </button>
-                </div>
-
-                {subagentActiveTab === 'conversation' ? (
-                  <div className={styles.scrollAreaWrap}>
-                    <div className={styles.scrollArea} ref={transcriptRef} onScroll={handleScrollWithSticky}>
-                      <section className={styles.section}>
-                        {selectedSubagent.activityFeed?.length ? (
-                          <div className={styles.transcript}>
-                            <FeedSegments
-                              feed={selectedSubagent.activityFeed}
-                              roleLabel={(role) => role === 'user' ? 'parent' : assistantLabel(selectedSession.provider)}
-                              styles={styles as Record<string, string>}
-                              ideName={selectedSession.ideName}
-                              sessionState={selectedSubagent.state}
-                              cwd={selectedSession.cwd}
-                              markUserMessages
-                            />
-                          </div>
-                        ) : (
-                          <div className={styles.messageBox}>No activity recorded yet.</div>
-                        )}
-                      </section>
-                    </div>
-                    <StickyUserHeader sticky={sticky} label="parent" onPrev={scrollToPrev} onNext={scrollToNext} styles={styles} />
-                    <ScrollJumpNav
-                      up={scrollJumpLabels.up}
-                      down={scrollJumpLabels.down}
-                      onUp={handleScrollJumpUp}
-                      onDown={handleScrollJumpDown}
-                      styles={styles}
-                    />
-                  </div>
-                ) : (
-                  /* Subagent details tab */
-                  <div className={styles.scrollArea}>
-                    <section className={styles.section}>
-                      <div className={styles.detailsExpanded} style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>State</span>
-                          <span className={styles.fieldValue}><StateBadge state={selectedSubagent.state} /></span>
-                        </div>
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Type</span>
-                          <span className={styles.fieldValue}>{selectedSubagent.agentType}</span>
-                        </div>
-                        {selectedSubagent.description && (
-                          <div className={styles.field}>
-                            <span className={styles.fieldLabel}>Description</span>
-                            <span className={styles.fieldValue}>{selectedSubagent.description}</span>
-                          </div>
-                        )}
-                        {selectedSubagent.model && (
-                          <div className={styles.field}>
-                            <span className={styles.fieldLabel}>Model</span>
-                            <span className={styles.fieldValue}>{formatModel(selectedSubagent.model)}</span>
-                          </div>
-                        )}
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Agent ID</span>
-                          <span className={styles.fieldValue}>{selectedSubagent.agentId.slice(0, 8)}</span>
-                        </div>
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Last activity</span>
-                          <span className={styles.fieldValue}>{formatRelativeTime(selectedSubagent.lastActivity)}</span>
-                        </div>
-                      </div>
-                    </section>
-                  </div>
-                )}
-              </>
-            ) : (
-              /* Session view */
-              <>
-                {/* Sticky header */}
-                <div className={styles.panelHeader}>
-                  <div className={styles.headerWithAvatar}>
-                    <ColorPicker
-                      sessionId={selectedSession.sessionId}
-                      color={selectedSession.color}
-                      size={44}
-                      icon={selectedSession.icon}
-                      onChange={(newColor) => {
-                        void fetch(`/api/sessions/${selectedSession.sessionId}/color`, {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ color: newColor }),
-                        }).then(r => {
-                          if (!r.ok) console.warn('[color] PUT failed', r.status, selectedSession.sessionId);
-                        }).catch(e => console.warn('[color] PUT error', e));
-                      }}
-                      onIconChange={(newIcon) => {
-                        void fetch(`/api/sessions/${selectedSession.sessionId}/icon`, {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ icon: newIcon }),
-                        }).then(r => {
-                          if (!r.ok) console.warn('[icon] PUT failed', r.status, selectedSession.sessionId);
-                        }).catch(e => console.warn('[icon] PUT error', e));
-                      }}
-                    />
-                  <div className={styles.headerMain}>
-                  <div className={styles.nameRow}>
-                    {isEditing ? (
-                      <>
-                        <input
-                          ref={editInputRef}
-                          className={styles.nameInput}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onKeyDown={handleEditKeyDown}
-                          onBlur={commitEdit}
-                          autoFocus
-                          maxLength={60}
-                        />
-                        <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={commitEdit} title="Save">✓</button>
-                        <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={() => setIsEditing(false)} title="Cancel">✕</button>
-                      </>
-                    ) : confirmDelete ? (
-                      <>
-                        <span className={styles.deleteConfirmInline}>Remove session?</span>
-                        <button className={styles.deleteConfirmBtn} onClick={() => { onDeleteSession!(selectedSession.sessionId); onClose(); }}>Yes</button>
-                        <button className={styles.deleteCancelBtn} onClick={() => setConfirmDelete(false)}>No</button>
-                      </>
-                    ) : (
-                      <>
-                        {roomLabel && (
-                          <span
-                            className={`${styles.roomCrumb} ${onNavigateRoom ? styles.roomCrumbClickable : ''}`}
-                            title={onNavigateRoom ? `${selectedSession.cwd}\n\nClick: scroll to room · Double-click: open room details` : selectedSession.cwd}
-                            role={onNavigateRoom ? 'button' : undefined}
-                            tabIndex={onNavigateRoom ? 0 : undefined}
-                            onClick={onNavigateRoom ? handleCrumbClick : undefined}
-                            onDoubleClick={onNavigateRoom ? handleCrumbDoubleClick : undefined}
-                            onKeyDown={onNavigateRoom ? (e) => { if (e.key === 'Enter') handleCrumbDoubleClick(); } : undefined}
-                          >
-                            {roomLabel}
-                            <span className={styles.roomCrumbSep} aria-hidden="true">›</span>
-                          </span>
-                        )}
-                        <h2 className={styles.sessionName} onDoubleClick={startEdit} title="Double-click to rename">{currentDisplayName}</h2>
-                        <button
-                          className={styles.nameBtn}
-                          onClick={() => navigator.clipboard.writeText(`name: ${currentDisplayName} id: ${selectedSession.sessionId}${selectedSession.overlordId ? ` ovrId: ${selectedSession.overlordId}` : ''}`)}
-                          title={`Copy name + ID${selectedSession.overlordId ? ' + ovrId' : ''}`}
-                        >
-                          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-                            <path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25z"/>
-                            <path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25z"/>
-                          </svg>
-                        </button>
-                      </>
+                    {room?.gitBranch && (
+                      <GitBranchBadge
+                        branch={room.gitBranch}
+                        cwd={room.cwd}
+                        gitWarning={room.gitWarning}
+                        pullRequest={room.pullRequest}
+                        gitAhead={room.gitAhead}
+                      />
                     )}
-                  </div>
-
-                  {/* Notes line is always rendered (empty shows a click-to-edit placeholder)
-                      so the subtitle can be written without opening the Notes tab. */}
-                  {!selectedSession.isWorker && (!selectedSession.isArchived || notesContent.trim() || selectedSession.intent) && ((() => {
-                    const noteFirst = getFirstLineInfo(notesContent).text;
-                    // Manual regeneration only makes sense for a live session whose
-                    // transcript the server can still read.
-                    const canRefreshIntent = intentEnabled && !selectedSession.isArchived;
-                    const isRefreshing = refreshingIntent === selectedSession.sessionId;
-                    return (
-                    <div className={styles.currentTaskCard}>
-                      {(!selectedSession.isArchived || notesContent.trim()) && (
-                        <div className={styles.currentTaskLine}>
-                          <span className={styles.currentTaskLabel}>Notes:</span>
-                          {notesFirstEditing ? (
-                            <input
-                              className={styles.notesFirstLineInput}
-                              value={notesFirstDraft}
-                              autoFocus
-                              onChange={(e) => setNotesFirstDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  (e.currentTarget as HTMLInputElement).blur();
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setNotesFirstEditing(false);
-                                }
-                              }}
-                              onBlur={() => {
-                                const sessionId = selectedSession.sessionId;
-                                const { index } = getFirstLineInfo(notesContent);
-                                const lines = notesContent.split('\n');
-                                while (lines.length <= index) lines.push('');
-                                lines[index] = notesFirstDraft;
-                                const next = lines.join('\n');
-                                setNotesContent(next);
-                                setNotesFirstEditing(false);
-                                if (notesSaveTimerRef.current) clearTimeout(notesSaveTimerRef.current);
-                                fetch(`/api/sessions/${sessionId}/notes`, {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ notes: next }),
-                                }).then(() => updateNoteFirstLine(sessionId, next)).catch(() => {});
-                              }}
-                            />
-                          ) : (
-                            <span
-                              className={`${styles.currentTaskTitle} ${styles.headerSummaryText} ${styles.notesEditable} ${noteFirst ? '' : styles.notesFirstLineEmpty}`}
-                              onClick={(e) => {
-                                const t = e.target as HTMLElement;
-                                if (t.closest('a')) return;
-                                setNotesFirstDraft(noteFirst);
-                                setNotesFirstEditing(true);
-                              }}
-                              title="Click to edit"
-                            >
-                              {noteFirst ? renderWithLinks(noteFirst, styles.notesFirstLineLink) : 'Add a note…'}
-                              <span className={styles.notesEditIndicator} aria-hidden="true">✎</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {(selectedSession.intent || canRefreshIntent) && (
-                        <span className={styles.currentTaskLine}>
-                          <span className={styles.currentTaskLabel}>Intent:</span>
-                          <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText} ${selectedSession.intent ? '' : styles.intentEmpty}`}>
-                            {selectedSession.intent || 'Not generated yet'}
-                          </span>
-                          {canRefreshIntent && (
-                            <button
-                              className={`${styles.intentRefresh} ${isRefreshing ? styles.intentRefreshSpinning : ''} ${intentError ? styles.intentRefreshError : ''}`}
-                              onClick={() => { void handleRefreshIntent(selectedSession.sessionId); }}
-                              disabled={isRefreshing}
-                              title={intentError ?? 'Regenerate intent now'}
-                              aria-label="Regenerate intent"
-                            >
-                              ⟳
-                            </button>
-                          )}
-                        </span>
-                      )}
-                    </div>
-                    );
-                  })())}
-
+    </>
+  ) : null;
+  const sessionMenu = selectedSession ? (
+    <>
+                    {!selectedSession.isArchived && onDeleteSession && (
+                      <DeskMenu
+                        session={selectedSession}
+                        roomId={room?.id}
+                        roomSessions={room?.sessions}
+                        sessionRef={formatSessionRef({ name: currentDisplayName, sessionId: selectedSession.sessionId, overlordId: selectedSession.overlordId })}
+                        anchorStyle={{ position: 'relative' }}
+                        buttonSize={28}
+                        onDelete={() => { onDeleteSession(selectedSession.sessionId); onClose(); }}
+                        onClone={onCloneSession && selectedSession.hasActivity ? () => onCloneSession(selectedSession.sessionId) : undefined}
+                        onClear={selectedSession.state !== 'closed' && selectedSession.sessionType !== 'note' ? () => {
+                          void fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ text: '/clear\r' }),
+                          }).catch(() => {});
+                        } : undefined}
+                        onClose={onCloseSession && selectedSession.state !== 'closed' ? () => onCloseSession(selectedSession.sessionId) : undefined}
+                        onArchive={onArchiveSession ? () => { onArchiveSession(selectedSession.sessionId); onClose(); } : undefined}
+                        // "New session here" lives in the header toolbar (Fast session), not here.
+                        onNewSession={!contextPanel && onFastSession && room ? () => onFastSession(room) : undefined}
+                        getConversationText={() => conversationText(mergedFeed)}
+                        onPresent={() => { setActiveTab('conversation'); setPresenting(true); }}
+                      />
+                    )}
+    </>
+  ) : null;
+  const headerActions = <>{branchBadge}{sessionMenu}</>;
+  const summaryRow = selectedSession ? (
                   <div className={styles.summaryRow}>
                     {selectedSession.isArchived ? (
                       <>
@@ -3220,135 +1404,321 @@ const currentDisplayName =
                       state={selectedSession.state}
                       activeSubagentCount={selectedSession.subagents.filter(s => s.state === 'working' || s.state === 'thinking').length || undefined}
                       review={selectedSession.review}
-                      parkReason={selectedSession.parkReason}
-                      onSetReview={(review, reason) => {
+                      onSetReview={(review) => {
                         void fetch(`/api/sessions/${selectedSession.sessionId}/review`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ review, reason }),
+                          body: JSON.stringify({ review }),
                         });
                       }}
                     />
-                    {(() => {
-                      const l = getLaunchInfo(selectedSession, isPty);
-                      const canFocus = !!(selectedSession.bridgeTty && platform === 'darwin' && onFocusBridge);
-                      if (canFocus) {
-                        return (
-                          <button
-                            className={`${styles.launchBadge} ${styles.launchBadgeFocusable}`}
-                            data-category={l.category}
-                            data-tooltip="Click to bring terminal window to front"
-                            onClick={() => onFocusBridge!(selectedSession.sessionId)}
-                          >
-                            {l.name} ↗
-                          </button>
-                        );
-                      }
-                      return (
-                        <span className={styles.launchBadge} data-category={l.category} data-tooltip={`Launch: ${l.name}`}>{l.name}</span>
-                      );
-                    })()}
-                    {selectedSession.permissionMode && (() => {
-                      const mode = selectedSession.permissionMode;
-                      const known = mode === 'bypassPermissions' || mode === 'acceptEdits' || mode === 'plan' || mode === 'default';
-                      const label =
-                        mode === 'bypassPermissions' ? 'bypass' :
-                        mode === 'acceptEdits' ? 'accept-edits' :
-                        mode === 'plan' ? 'plan' :
-                        mode === 'default' ? 'ask' :
-                        mode;
-                      const tooltip =
-                        mode === 'bypassPermissions' ? 'Bypass all permissions — click to change' :
-                        mode === 'acceptEdits' ? 'Auto-accept edits — click to change' :
-                        mode === 'plan' ? 'Plan mode only — click to change' :
-                        mode === 'default' ? 'Ask for permissions (default) — click to change' :
-                        `Mode: ${mode} — click to change`;
-                      return (
-                        <button
-                          type="button"
-                          className={`${styles.permissionModeBadge} ${styles.permissionModeBadgeClickable}`}
-                          data-mode={known ? mode : 'custom'}
-                          data-tooltip={tooltip}
-                          onMouseDown={(e) => { e.preventDefault(); }}
-                          onClick={async (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            e.currentTarget.blur();
-                            try {
-                              await fetch(`/api/sessions/${selectedSession.sessionId}/cycle-permission-mode`, {
-                                method: 'POST',
-                              });
-                            } catch { /* ignore */ }
-                          }}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })()}
                     </>)}
-                    <span className={`${styles.summaryMeta} ${styles.summaryMetaAgo}`} data-tooltip={`Last activity: ${new Date(selectedSession.lastActivity).toLocaleString()}`}>{formatRelativeTime(selectedSession.lastActivity)}</span>
-                    {selectedSession.model && <span className={styles.summaryMeta} data-tooltip={`Model: ${selectedSession.model}`}>{formatModel(selectedSession.model)}</span>}
+                    <span
+                      className={`${styles.assistantPill} ${assistantPillClass(selectedSession.provider, styles)}`}
+                      data-tooltip={`Assistant: ${assistantDisplayName(selectedSession.provider)}`}
+                    >
+                      {assistantDisplayName(selectedSession.provider)}
+                    </span>
+                    {(!selectedSession.provider || selectedSession.provider === 'claude') && selectedSession.claudeAuthMode && (
+                      <HeaderTooltip className={styles.modelChip} text={`Claude billing: ${selectedSession.claudeAuthMode === 'api' ? 'API (pay-as-you-go)' : 'Subscription'}`}>
+                        {selectedSession.claudeAuthMode === 'api' ? 'API' : 'Subscription'}
+                      </HeaderTooltip>
+                    )}
+                    {selectedSession.model && <span className={styles.modelChip} data-tooltip={`Model: ${selectedSession.model}`}>{formatModel(selectedSession.model)}</span>}
                   </div>
-                  </div>{/* headerMain */}
-                  </div>{/* headerWithAvatar */}
+  ) : null;
+
+  // No room grid to share the office with: the panel takes the whole area
+  // under the header, right of the room chips.
+  const fillsOffice = !ROOM_GRID_ENABLED && dock !== 'bottom';
+
+  const isPresenting = presenting && !!selectedSession && !selectedSubagent && activeTab === 'conversation';
+
+  return (
+    <>
+      {/* Panel */}
+      <div
+        className={`${styles.panel} ${dock === 'bottom' ? styles.panelBottom : fillsOffice ? styles.panelFill : ''} ${styles.panelOpen} ${isPresenting ? styles.presenting : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Session details"
+        style={isPresenting ? undefined : dock === 'bottom' ? { height: panelSize } : fillsOffice ? undefined : { width: panelSize }}
+      >
+        {isPresenting && (
+          <button
+            className={styles.presentExit}
+            onClick={() => setPresenting(false)}
+            title="Exit presentation (Esc)"
+            aria-label="Exit presentation"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
+              <line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+          </button>
+        )}
+        {!fillsOffice && <div
+          className={`${styles.resizeHandle} ${dock === 'bottom' ? styles.resizeHandleTop : ''}`}
+          onMouseDown={onResizeMouseDown}
+        />}
+        {!selectedSession && !isPendingPty && (
+          <div className={styles.emptyPanel}>
+            <div className={styles.emptyPanelIcon}>👁</div>
+            <div className={styles.emptyPanelTitle}>No session selected</div>
+            <div className={styles.emptyPanelHint}>Click on a worker to view its conversation, tasks, and terminal</div>
+          </div>
+        )}
+        {isPendingPty && effectiveSessionId && (
+          <>
+            <div className={styles.colorStrip} style={{ background: '#d4af37' }} />
+            <div className={styles.panelHeader}>
+              <div className={styles.headerMain}>
+                <h2 className={styles.sessionName}>Starting session...</h2>
+                <div className={styles.summaryRow}>
+                  <span style={{ color: '#888', fontSize: 13 }}>Waiting for Claude to initialize</span>
+                </div>
+              </div>
+            </div>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <XtermTerminal
+                sessionId={effectiveOvrId}
+                onInput={(data) => sendInput(effectiveOvrId, data)}
+                onResize={(cols, rows) => resizePty(effectiveOvrId, cols, rows)}
+                registerOutputHandler={registerOutputHandler}
+                fillHeight
+              />
+            </div>
+          </>
+        )}
+        {selectedSession && (
+          <>
+            {/* Context progress strip */}
+            {selectedSession.inputTokens !== undefined ? (() => {
+              const contextWindow = getContextWindow(selectedSession.model, selectedSession.inputTokens);
+              const pct = Math.min(100, (selectedSession.inputTokens / contextWindow) * 100);
+              const usedK = (selectedSession.inputTokens / 1000).toFixed(0);
+              const totalK = (contextWindow / 1000).toFixed(0);
+              const fillColor = selectedSession.color;
+              const compactCount = selectedSession.compactCount ?? 0;
+              const tooltip = `Context: ${usedK}k / ${totalK}k · ${pct.toFixed(0)}%${compactCount > 0 ? ` · ${compactCount}× compacted` : ''}${selectedSession.isCompacting ? ' · compacting…' : ''}`;
+              return (
+                <div className={styles.contextStrip} title={tooltip}>
+                  <div className={styles.contextStripFill} style={{ width: `${pct}%`, background: fillColor }} />
+                </div>
+              );
+            })() : (
+              <div className={styles.colorStrip} style={{ background: selectedSession.color }} />
+            )}
+
+            {selectedSubagent ? (
+              /* Subagent view */
+              <>
+                <div className={styles.panelHeader}>
+                  <div className={styles.headerWithAvatar}>
+                    <button
+                      className={styles.backToParentBtn}
+                      onClick={() => {
+                        if (!onSelectSession) return;
+                        const feed = selectedSession.activityFeed ?? [];
+                        const desc = selectedSubagent.description;
+                        let targetTs: string | undefined;
+                        for (let i = feed.length - 1; i >= 0; i--) {
+                          const item = feed[i];
+                          if (item.kind === 'tool' && item.toolName === 'Agent' && item.inputJson) {
+                            try {
+                              const input = JSON.parse(item.inputJson);
+                              if (input.description === desc) {
+                                targetTs = item.timestamp;
+                                break;
+                              }
+                            } catch {}
+                          }
+                        }
+                        onSelectSession(selectedSession, undefined, targetTs);
+                      }}
+                      title="Back to parent — jump to where this agent was called"
+                      aria-label="Back to parent agent"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="15 18 9 12 15 6" />
+                      </svg>
+                    </button>
+                    <WorkerAvatar
+                      sessionId={selectedSubagent.agentId}
+                      color={selectedSession.color}
+                      size={44}
+                    />
+                    <div className={styles.headerMain}>
+                      <h2 className={styles.sessionName}>{selectedSubagent.description || selectedSubagent.agentType}</h2>
+                      <div className={styles.summaryRow}>
+                        <StateBadge state={selectedSubagent.state} />
+                        <span className={styles.summaryMeta}>{formatRelativeTime(selectedSubagent.lastActivity)}</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Tab bar */}
+                {/* Subagent tab bar */}
                 <div className={styles.tabBar}>
                   <button
-                    className={`${styles.tab} ${activeTab === 'conversation' ? styles.tabActive : ''}`}
-                    onClick={() => setActiveTab('conversation')}
+                    className={`${styles.tab} ${subagentActiveTab === 'conversation' ? styles.tabActive : ''}`}
+                    onClick={() => setSubagentActiveTab('conversation')}
                   >
                     Conversation
                   </button>
                   <button
-                    className={`${styles.tab} ${activeTab === 'details' ? styles.tabActive : ''}`}
-                    onClick={() => setActiveTab('details')}
+                    className={`${styles.tab} ${subagentActiveTab === 'details' ? styles.tabActive : ''}`}
+                    onClick={() => setSubagentActiveTab('details')}
                   >
                     Details
                   </button>
-                  {!selectedSession.isArchived && (
-                    <button
-                      className={`${styles.tab} ${activeTab === 'notes' ? styles.tabActive : ''}`}
-                      onClick={() => setActiveTab('notes')}
-                    >
-                      Notes{notesContent.trim() && <span className={styles.tabNotesDot}>✱</span>}
-                    </button>
-                  )}
-                  {!selectedSession.isArchived && (
-                    <button
-                      className={`${styles.tab} ${activeTab === 'artifacts' ? styles.tabActive : ''}`}
-                      onClick={() => setActiveTab('artifacts')}
-                    >
-                      Artifacts
-                    </button>
-                  )}
-                  {!selectedSession.isArchived && hasSubagents && (
-                    <button
-                      className={`${styles.tab} ${activeTab === 'subagents' ? styles.tabActive : ''}`}
-                      onClick={() => setActiveTab('subagents')}
-                    >
-                      Subagents
-                    </button>
-                  )}
-                  {!selectedSession.isArchived && (isPty || selectedSession.sessionType === 'embedded' || isBridgeSession?.(effectiveOvrId)) && (
-                    <button
-                      className={`${styles.tab} ${activeTab === 'terminal' ? styles.tabActive : ''}`}
-                      onClick={() => setActiveTab('terminal')}
-                    >
-                      Terminal
-                      {(isPty || isBridgeSession?.(effectiveOvrId)) ? (
-                        <span className={styles.tabPtyBadge}>{isBridgeSession?.(effectiveOvrId) && !isPty ? 'Bridge' : 'PTY'}</span>
-                      ) : (
-                        <>
-                          <span className={styles.tabPtyBadgeEnded}>PTY</span>
-                          <span style={{ fontSize: '10px', color: '#666' }}>(ended)</span>
-                        </>
-                      )}
-                    </button>
-                  )}
+                </div>
+
+                {subagentActiveTab === 'conversation' ? (
+                  <div className={styles.scrollAreaWrap}>
+                    <div className={`${styles.scrollArea} ${styles.transcriptScroll}`} ref={transcriptRef} onScroll={handleScrollWithSticky}>
+                      <section className={styles.section}>
+                        {selectedSubagent.activityFeed?.length ? (
+                          <div className={styles.transcript}>
+                            <FeedSegments
+                              feed={selectedSubagent.activityFeed}
+                              roleLabel={(role) => role === 'user' ? 'parent' : assistantLabel(selectedSession.provider)}
+                              styles={styles as Record<string, string>}
+                              ideName={selectedSession.ideName}
+                              sessionState={selectedSubagent.state}
+                              cwd={selectedSession.cwd}
+                              markUserMessages
+                            />
+                          </div>
+                        ) : (
+                          <div className={styles.messageBox}>No activity recorded yet.</div>
+                        )}
+                      </section>
+                    </div>
+                    <StickyUserHeader sticky={sticky} label="parent" onPrev={scrollToPrev} onNext={scrollToNext} styles={styles} />
+                    <ScrollJumpNav
+                      up={scrollJumpLabels.up}
+                      down={scrollJumpLabels.down}
+                      onUp={handleScrollJumpUp}
+                      onDown={handleScrollJumpDown}
+                      styles={styles}
+                    />
+                  </div>
+                ) : (
+                  /* Subagent details tab */
+                  <div className={styles.scrollArea}>
+                    <section className={styles.section}>
+                      <div className={styles.detailsExpanded} style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>
+                        <div className={styles.field}>
+                          <span className={styles.fieldLabel}>State</span>
+                          <span className={styles.fieldValue}><StateBadge state={selectedSubagent.state} /></span>
+                        </div>
+                        <div className={styles.field}>
+                          <span className={styles.fieldLabel}>Type</span>
+                          <span className={styles.fieldValue}>{selectedSubagent.agentType}</span>
+                        </div>
+                        {selectedSubagent.description && (
+                          <div className={styles.field}>
+                            <span className={styles.fieldLabel}>Description</span>
+                            <span className={styles.fieldValue}>{selectedSubagent.description}</span>
+                          </div>
+                        )}
+                        {selectedSubagent.model && (
+                          <div className={styles.field}>
+                            <span className={styles.fieldLabel}>Model</span>
+                            <span className={styles.fieldValue}>{formatModel(selectedSubagent.model)}</span>
+                          </div>
+                        )}
+                        <div className={styles.field}>
+                          <span className={styles.fieldLabel}>Agent ID</span>
+                          <span className={styles.fieldValue}>{selectedSubagent.agentId.slice(0, 8)}</span>
+                        </div>
+                        <div className={styles.field}>
+                          <span className={styles.fieldLabel}>Last activity</span>
+                          <span className={styles.fieldValue}>{formatRelativeTime(selectedSubagent.lastActivity)}</span>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Session view */
+              <>
+                <div className={styles.tabsWithContext}>
+                <div className={styles.tabsColumn}>
+                {/* Sticky header */}
+                <div className={styles.panelHeader}>
+                  <div className={styles.headerWithAvatar}>
+                    <ColorPicker
+                      sessionId={selectedSession.sessionId}
+                      color={selectedSession.color}
+                      size={44}
+                      icon={selectedSession.icon}
+                      openOn="dblclick"
+                      onChange={(newColor) => putSessionColor(selectedSession.sessionId, newColor)}
+                      onIconChange={(newIcon) => putSessionIcon(selectedSession.sessionId, newIcon)}
+                    />
+                  <div className={styles.headerMain}>
+                  <div className={styles.nameRow}>
+                    {isEditing ? (
+                      <>
+                        <input
+                          ref={editInputRef}
+                          className={styles.nameInput}
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onKeyDown={handleEditKeyDown}
+                          onBlur={commitEdit}
+                          autoFocus
+                          maxLength={60}
+                        />
+                        <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={commitEdit} title="Save">✓</button>
+                        <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={() => setIsEditing(false)} title="Cancel">✕</button>
+                      </>
+                    ) : (
+                      <>
+                        {roomLabel && (
+                          <span
+                            className={`${styles.roomCrumb} ${onNavigateRoom ? styles.roomCrumbClickable : ''}`}
+                            title={onNavigateRoom ? `${sessionRoomCwd}\n\nClick: open room` : sessionRoomCwd}
+                            role={onNavigateRoom ? 'button' : undefined}
+                            tabIndex={onNavigateRoom ? 0 : undefined}
+                            onClick={onNavigateRoom ? handleCrumbClick : undefined}
+                            onKeyDown={onNavigateRoom ? (e) => { if (e.key === 'Enter') handleCrumbClick(); } : undefined}
+                          >
+                            {roomLabel}
+                            <span className={styles.roomCrumbSep} aria-hidden="true">›</span>
+                          </span>
+                        )}
+                        <h2 className={styles.sessionName} onClick={startEdit} title="Click to rename">{currentDisplayName}</h2>
+                        {selectedSession.roomCwd && selectedSession.roomCwd !== selectedSession.cwd && (
+                          <span
+                            className={styles.movedHint}
+                            title={`Moved to this room. The agent still runs in:\n${selectedSession.cwd}\n\nUndo: session menu → Move to room…`}
+                          >
+                            runs in {selectedSession.cwd.split(/[\\/]/).filter(Boolean).pop()}
+                          </span>
+                        )}
+                        <button
+                          className={styles.nameBtn}
+                          onClick={() => navigator.clipboard.writeText(formatSessionRef({ name: currentDisplayName, sessionId: selectedSession.sessionId, overlordId: selectedSession.overlordId }))}
+                          title={`Copy session reference (name + ${selectedSession.overlordId ? 'overlordId + ' : ''}claude sessionId)`}
+                        >
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                            <path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25z"/>
+                            <path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25z"/>
+                          </svg>
+                        </button>
+                      </>
+                    )}
+                  {/* Right end of the name row: the room's branch/PR badge + the session burger */}
+                  {/* Search and the session menu sit up here, at the right end of the name
+                      row. Without the context column the branch badge joins them. */}
+                  <div className={styles.headerActions}>
+                    {!contextPanel && branchBadge}
                   {/* In-panel search */}
-                  <div className={styles.panelSearchWrap} style={{ marginLeft: 'auto' }}>
+                  <div className={styles.panelSearchWrap} >
                     <div className={styles.panelSearchInputWrap}>
                       <svg className={styles.panelSearchIcon} width="14" height="14" viewBox="0 0 16 16" fill="none">
                         <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" strokeWidth="1.5" />
@@ -3379,7 +1749,107 @@ const currentDisplayName =
                       )}
                     </div>
                   </div>
-                  {/* Conversation menu */}
+                    {sessionMenu}
+                  </div>
+                  </div>
+
+                  {!selectedSession.isWorker && selectedSession.intent && (
+                    <div className={styles.currentTaskCard}>
+                      <span className={styles.currentTaskLine}>
+                        <span className={styles.currentTaskLabel}>Intent:</span>
+                        <span className={`${styles.currentTaskTitle} ${styles.headerSummaryText}`}>{selectedSession.intent}</span>
+                      </span>
+                    </div>
+                  )}
+
+                  {/* State / assistant / model: in the context column when it is shown
+                      (archived sessions keep the row here — it holds Resume). */}
+                  {(!contextPanel || selectedSession.isArchived) && summaryRow}
+                  {/* Tickets, PRs and pins live in the context column when it is shown. */}
+                  {!contextPanel && selectedSession.jiraKeys?.[0] && (
+                    <ActiveTicket
+                      ticketKey={selectedSession.jiraKeys[0]}
+                      baseUrl={jiraBaseUrl}
+                      sessionId={selectedSession.sessionId}
+                      onRename={(name) => onRename(selectedSession.sessionId, name)}
+                    />
+                  )}
+                  {!contextPanel && (
+                  <WorkBar
+                    prRefs={selectedSession.prRefs}
+                    prRefsAuthored={selectedSession.prRefsAuthored}
+                    branches={selectedSession.branches}
+                    jiraKeys={selectedSession.jiraKeys}
+                    jiraBaseUrl={jiraBaseUrl}
+                    pins={selectedSession.pins}
+                    roomPrUrl={room?.pullRequest?.url}
+                    sessionId={selectedSession.sessionId}
+                    overlordId={selectedSession.overlordId}
+                  />
+                  )}
+                  </div>{/* headerMain */}
+                  </div>{/* headerWithAvatar */}
+                </div>
+
+                {/* Tab bar */}
+                <div className={styles.tabBar}>
+                  <button
+                    className={`${styles.tab} ${activeTab === 'conversation' ? styles.tabActive : ''}`}
+                    onClick={() => setActiveTab('conversation')}
+                  >
+                    Conversation
+                  </button>
+                  {/* With a context column its Notes tab edits the same notes, so this
+                      one would only duplicate it. */}
+                  {!selectedSession.isArchived && !contextPanel && (
+                    <button
+                      className={`${styles.tab} ${activeTab === 'notes' ? styles.tabActive : ''}`}
+                      onClick={() => setActiveTab('notes')}
+                    >
+                      Notes{notesContent.trim() && <span className={styles.tabNotesDot}>✱</span>}
+                    </button>
+                  )}
+                  {/* The room's file browser, same as the room panel's Files tab. */}
+                  {room && (
+                    <button
+                      className={`${styles.tab} ${activeTab === 'files' ? styles.tabActive : ''}`}
+                      onClick={() => setActiveTab('files')}
+                    >
+                      Files
+                    </button>
+                  )}
+                  <button
+                    className={`${styles.tab} ${activeTab === 'details' ? styles.tabActive : ''}`}
+                    onClick={() => setActiveTab('details')}
+                  >
+                    Details
+                  </button>
+                  {!selectedSession.isArchived && hasSubagents && (
+                    <button
+                      className={`${styles.tab} ${activeTab === 'subagents' ? styles.tabActive : ''}`}
+                      onClick={() => setActiveTab('subagents')}
+                    >
+                      Subagents
+                    </button>
+                  )}
+                  {!selectedSession.isArchived && (isPty || selectedSession.sessionType === 'embedded' || isBridgeSession?.(effectiveOvrId)) && (
+                    <button
+                      className={`${styles.tab} ${activeTab === 'terminal' ? styles.tabActive : ''}`}
+                      onClick={() => setActiveTab('terminal')}
+                    >
+                      Terminal
+                      {(isPty || isBridgeSession?.(effectiveOvrId)) ? (
+                        <span className={styles.tabPtyBadge}>{isBridgeSession?.(effectiveOvrId) && !isPty ? 'Bridge' : 'PTY'}</span>
+                      ) : (
+                        <>
+                          <span className={styles.tabPtyBadgeEnded}>PTY</span>
+                          <span style={{ fontSize: '10px', color: '#666' }}>(ended)</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {/* Conversation menu — archived sessions only; live ones use the header burger */}
+                  {selectedSession.isArchived && (
                   <div className={styles.convMenuAnchor} ref={convMenuRef}>
                     <button
                       className={styles.convMenuTrigger}
@@ -3390,35 +1860,24 @@ const currentDisplayName =
                     </button>
                     {showConvMenu && (
                       <div className={styles.convMenu}>
+                        <button className={styles.quickMenuItem}
+                          onClick={() => { setShowConvMenu(false); setActiveTab('conversation'); setPresenting(true); }}>
+                          Presentation mode
+                        </button>
                         <button
                           className={styles.quickMenuItem}
                           onClick={() => {
-                            const text = mergedFeed
-                              .filter(i => i.kind === 'message' && (i.role === 'user' || i.role === 'assistant'))
-                              .map(i => `[${i.role?.toUpperCase()}]\n${i.content ?? ''}`)
-                              .join('\n\n---\n\n');
-                            navigator.clipboard.writeText(text);
+                            navigator.clipboard.writeText(conversationText(mergedFeed));
                             setCopiedConv(true);
                             setTimeout(() => { setCopiedConv(false); setShowConvMenu(false); }, 1200);
                           }}
                         >
                           {copiedConv ? '✓ Copied' : 'Copy conversation'}
                         </button>
-                        {onCloneSession && !selectedSession.isArchived && mergedFeed.length > 0 && (
-                          <button
-                            className={styles.quickMenuItem}
-                            title="Spawn a new session forked from this conversation"
-                            onClick={() => {
-                              onCloneSession(selectedSession.sessionId);
-                              setShowConvMenu(false);
-                            }}
-                          >
-                            Clone conversation
-                          </button>
-                        )}
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
 
                 {/* Panel search results dropdown */}
@@ -3490,7 +1949,7 @@ const currentDisplayName =
                   <>
                     {/* Non-PTY: transcript + state bar + send input */}
                       <div className={styles.scrollAreaWrap}>
-                        <div className={styles.scrollArea} ref={transcriptRef} onScroll={handleScrollWithSticky}>
+                        <div className={`${styles.scrollArea} ${styles.transcriptScroll}`} ref={transcriptRef} onScroll={handleScrollWithSticky}>
                           {selectedSession.activeMonitors && selectedSession.activeMonitors.length > 0 && (
                             <div className={styles.watchingSection}>
                               <span className={styles.watchingHeader}>
@@ -3508,31 +1967,6 @@ const currentDisplayName =
                               </ul>
                             </div>
                           )}
-                          {selectedSession.review === 'parked' && (
-                            <div className={styles.parkedBanner}>
-                              <span>⏸ Parked{selectedSession.parkedAt ? ` ${formatParkedAge(selectedSession.parkedAt)}` : ''}</span>
-                              {selectedSession.parkReason && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className={styles.parkedBannerReason} title={selectedSession.parkReason}>
-                                    {selectedSession.parkReason}
-                                  </span>
-                                </>
-                              )}
-                              <button
-                                className={styles.parkedBannerBtn}
-                                onClick={() => {
-                                  void fetch(`/api/sessions/${selectedSession.sessionId}/review`, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ review: null }),
-                                  });
-                                }}
-                              >
-                                Un-park
-                              </button>
-                            </div>
-                          )}
                           {(mergedFeed.length > 0 || selectedSession.lastMessage) ? (
                             <section className={styles.section}>
                               {mergedFeed.length > 0 ? (
@@ -3542,21 +1976,7 @@ const currentDisplayName =
                                       <button
                                         className={styles.loadOlderBtn}
                                         disabled={loadingOlder}
-                                        onClick={() => {
-                                          const oldest = mergedFeed[0]?.timestamp;
-                                          if (!oldest || loadingOlder) return;
-                                          setLoadingOlder(true);
-                                          fetch(`/api/sessions/${selectedSession.sessionId}/activity-before?timestamp=${encodeURIComponent(oldest)}&limit=100`)
-                                            .then(r => r.json())
-                                            .then((data: { items?: ActivityItem[]; hasMore?: boolean }) => {
-                                              if (data.items && data.items.length > 0) {
-                                                setExtraFeed(prev => [...data.items!, ...prev]);
-                                              }
-                                              setHasMore(data.hasMore ?? false);
-                                            })
-                                            .catch(() => { /* ignore */ })
-                                            .finally(() => setLoadingOlder(false));
-                                        }}
+                                        onClick={() => loadOlder(mergedFeed[0]?.timestamp)}
                                       >
                                         {loadingOlder ? '…' : '· · ·'}
                                       </button>
@@ -3577,7 +1997,11 @@ const currentDisplayName =
                                     questionStageRef={questionStageRef}
                                     onQuestionDismissedToChat={() => sendTextareaRef.current?.focus()}
                                     questionStale={selectedSession.questionStale}
+                                    liveQuestion={liveQuestion}
                                     markUserMessages
+                                    starSessionId={selectedSession.sessionId}
+                                    progressCards={progressCards}
+                                    progressSessionId={selectedSession.sessionId}
                                   />
                                 </div>
                               ) : (
@@ -3600,7 +2024,8 @@ const currentDisplayName =
                             </div>
                           ) : null}
                         </div>
-                        <StickyUserHeader sticky={sticky} label="you" onPrev={scrollToPrev} onNext={scrollToNext} styles={styles} />
+                        <StickyUserHeader sticky={sticky} label="you" onPrev={scrollToPrev} onNext={scrollToNext} styles={styles} navMode={navMode} onToggleNavMode={toggleNavMode} />
+                        {showStickyUserMessage && <FeedQuestionTicks containerRef={transcriptRef} feedKey={mergedFeed.length} />}
                         <ScrollJumpNav
                           up={scrollJumpLabels.up}
                           down={scrollJumpLabels.down}
@@ -3609,6 +2034,8 @@ const currentDisplayName =
                           styles={styles}
                         />
                       </div>
+                      <ProgressDock cards={dockProgressCards} sessionId={selectedSession.sessionId} />
+                      {selectedSession.sideTask && <SideTaskLine sessionId={selectedSession.sessionId} task={selectedSession.sideTask} />}
                       {selectedSession.sessionType !== 'bridge' && (
                         <ConsolePreview
                           sessionId={selectedSession.sessionId}
@@ -3642,7 +2069,7 @@ const currentDisplayName =
                                   className={styles.stateBarReason}
                                   title={stateBarBackgroundTask.outputFile ?? stateBarBackgroundTask.taskId}
                                 >
-                                  {stateBarBackgroundTask.description ?? stateBarBackgroundTask.taskId}
+                                  {stateBarBackgroundTask.description ?? ''}
                                 </span>
                                 {stateBarBackgroundTask.startedAt && (
                                   <span className={styles.stateBarElapsed}>
@@ -3674,7 +2101,8 @@ const currentDisplayName =
                               <>
                                 <button
                                   className={styles.interruptBtnSmall}
-                                  data-tooltip="Interrupt (Esc)"
+                                  data-tooltip="Stop (Esc)"
+                                  aria-label="Stop"
                                   onClick={async () => {
                                     try {
                                       await fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
@@ -3688,23 +2116,6 @@ const currentDisplayName =
                                   }}
                                 >
                                   ■
-                                </button>
-                                <button
-                                  className={styles.forceStopBtnSmall}
-                                  data-tooltip="Force Stop (Ctrl+C)"
-                                  onClick={async () => {
-                                    try {
-                                      await fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ text: '\x03', raw: true }),
-                                      });
-                                    } catch (err) {
-                                      console.error('Force stop failed:', err);
-                                    }
-                                  }}
-                                >
-                                  ✕
                                 </button>
                               </>
                             )}
@@ -3740,18 +2151,78 @@ const currentDisplayName =
                             <button className={styles.imageRemoveBtn} onClick={() => setPastedImage(null)}>✕</button>
                           </div>
                         )}
-                        <div className={styles.sendInputWrapper}>
+                        <div className={`${styles.sendInputWrapper} ${onVoiceToggle ? styles.withMic : ''} ${onVoiceToggle && onVoiceLangChange && voiceLang ? styles.withLang : ''}`}>
+                          {onVoiceToggle && onVoiceLangChange && voiceLang && voiceLangs && (
+                            <VoiceLangChip lang={voiceLang} langs={voiceLangs} perSession={!!voiceLangIsSession} viaChrome={!!voiceLangViaChrome} onChange={onVoiceLangChange} />
+                          )}
+                          {onVoiceToggle && (
+                            <button
+                              className={`${styles.micButton} ${voiceMic === 'live' ? styles.micButtonLive : ''} ${voiceMic === 'blocked' || voiceMic === 'muted' ? styles.micButtonOff : ''}`}
+                              onClick={() => {
+                                // Same deal as the composer: a closed session resumes on
+                                // interaction. Dictation still starts, so the user can talk
+                                // while the PTY comes back and send once it is alive.
+                                if (needsResume && onResumeSession && !resuming) {
+                                  setResuming(true);
+                                  onResumeSession(selectedSession.sessionId, selectedSession.cwd);
+                                }
+                                onVoiceToggle();
+                              }}
+                              // Keep focus in the textarea so Enter still reaches the send path.
+                              onMouseDown={(e) => e.preventDefault()}
+                              title={voiceMic === 'live' ? 'Send dictation (Enter)'
+                                : voiceMic === 'blocked' ? 'Microphone blocked by Chrome — click to ask again, or allow it in site settings'
+                                : voiceMic === 'muted' ? 'Microphone muted — click to unmute (Alt+M)'
+                                : needsResume ? 'Session exited — click to resume & dictate'
+                                : 'Dictate (Alt+V)'}
+                              aria-pressed={voiceMic === 'live'}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
+                                <rect x="4.5" y="1.5" width="5" height="7.5" rx="2.5" stroke="currentColor" strokeWidth="1.4"/>
+                                <path d="M2.5 7a4.5 4.5 0 0 0 9 0M7 11.5V13" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+                              </svg>
+                            </button>
+                          )}
                           <div className={styles.quickMenuAnchor} ref={quickMenuRef}>
                             <button
                               className={styles.quickMenuTrigger}
-                              title="Quick prompts"
+                              title="Quick prompts and session actions"
+                              aria-label="Quick prompts and session actions"
+                              aria-expanded={showQuickMenu}
                               onClick={() => setShowQuickMenu(v => !v)}
                             >
                               <span className={styles.burgerIcon} />
                             </button>
                             {showQuickMenu && (
                               <div className={styles.quickMenu}>
-                                {QUICK_PROMPTS.map(p => (
+                                {/* Summary and title run aside (hidden worker) — first, with a hint. */}
+                                {QUICK_PROMPTS.filter(p => p.side).map(p => (
+                                  <button
+                                    key={p.id}
+                                    className={styles.quickMenuItem}
+                                    title="Runs aside — the session keeps working"
+                                    onMouseDown={e => {
+                                      e.preventDefault();
+                                      setShowQuickMenu(false);
+                                      startSideTask(selectedSession.sessionId, p.side!);
+                                    }}
+                                  >
+                                    {p.label}
+                                    <span className={styles.quickMenuHint}>runs aside</span>
+                                  </button>
+                                ))}
+                                <div className={styles.quickMenuDivider} />
+                                <button
+                                  type="button"
+                                  className={`${styles.quickMenuItem} ${styles.quickMenuGroup}`}
+                                  aria-expanded={showOtherPrompts}
+                                  onMouseDown={e => { e.preventDefault(); setShowOtherPrompts(v => !v); }}
+                                >
+                                  Other
+                                  <span aria-hidden className={styles.quickMenuChevron}>{showOtherPrompts ? '▾' : '▸'}</span>
+                                </button>
+                                {showOtherPrompts && <div className={styles.quickMenuSub}>
+                                {QUICK_PROMPTS.filter(p => !p.side).map(p => (
                                   <button
                                     key={p.id}
                                     className={styles.quickMenuItem}
@@ -3764,7 +2235,6 @@ const currentDisplayName =
                                     {p.label}
                                   </button>
                                 ))}
-                                <div className={styles.quickMenuDivider} />
                                 <button
                                   className={styles.quickMenuItem}
                                   onMouseDown={e => {
@@ -3775,37 +2245,25 @@ const currentDisplayName =
                                 >
                                   Skill…
                                 </button>
+                                </div>}
+                                <div className={styles.quickMenuDivider} />
                                 <button
-                                  className={styles.quickMenuItem}
-                                  disabled={sentHistory.length === 0}
-                                  onMouseDown={e => {
-                                    e.preventDefault();
-                                    if (sentHistory.length === 0) return;
+                                  type="button"
+                                  className={`${styles.quickMenuItem} ${styles.quickMenuDanger}`}
+                                  disabled={!connected || needsResume}
+                                  title="Send Ctrl+C to interrupt the session"
+                                  onMouseDown={e => e.preventDefault()}
+                                  onClick={() => {
                                     setShowQuickMenu(false);
-                                    setShowHistoryMenu(true);
+                                    void fetch(`/api/sessions/${selectedSession.sessionId}/inject`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ text: '\x03', raw: true }),
+                                    }).catch(err => console.error('Force stop failed:', err));
                                   }}
                                 >
-                                  Recent sends…
+                                  Force stop (Ctrl+C)
                                 </button>
-                              </div>
-                            )}
-                            {showHistoryMenu && (
-                              <div className={`${styles.quickMenu} ${styles.historyMenu}`}>
-                                {recentSends.map((entry, i) => (
-                                  <button
-                                    key={`${entry.ts}-${i}`}
-                                    className={`${styles.quickMenuItem} ${styles.historyItem}`}
-                                    title={entry.text}
-                                    onMouseDown={e => {
-                                      e.preventDefault();
-                                      setShowHistoryMenu(false);
-                                      recallEntry(i);
-                                    }}
-                                  >
-                                    <span className={styles.historyItemText}>{entry.text.replace(/\s+/g, ' ').trim()}</span>
-                                    <span className={styles.historyItemTime}>{formatParkedAge(entry.ts)}</span>
-                                  </button>
-                                ))}
                               </div>
                             )}
                           </div>
@@ -3955,6 +2413,7 @@ const currentDisplayName =
                       }
                       fillHeight
                       isBridge={isBridgeSession?.(effectiveOvrId)}
+                      active={activeTab === 'terminal'}
                     />
                   </div>
                 )}
@@ -3974,16 +2433,18 @@ const currentDisplayName =
                   </div>
                 )}
 
-                {/* Tab: Notes — free-form session description. First line also renders
-                    inline in the header and on the worker card. */}
+                {activeTab === 'files' && room && (
+                  <div className={styles.filesTab}>
+                    <RoomFilesPanel cwd={room.cwd} hasPr={!!room.pullRequest} />
+                  </div>
+                )}
+
+                {/* Notes editor for layouts without the context column. */}
                 {activeTab === 'notes' && (
                   <div className={styles.notesTab}>
-                    <textarea
-                      className={styles.notesTextarea}
+                    <SessionNotesEditor
                       value={notesContent}
-                      placeholder="Describe this session…"
-                      onChange={e => {
-                        const value = e.target.value;
+                      onChange={value => {
                         setNotesContent(value);
                         if (notesSaveTimerRef.current) clearTimeout(notesSaveTimerRef.current);
                         const sessionId = selectedSession.sessionId;
@@ -4003,414 +2464,42 @@ const currentDisplayName =
 
                 {/* Tab: Details */}
                 {activeTab === 'details' && (
-                  <div className={styles.scrollArea}>
-                    {selectedSession.scheduledWakeupAt != null && (
-                      <section className={styles.section}>
-                        <ScheduledWakeupsStats
-                          sessionId={selectedSession.sessionId}
-                          nextFireAt={selectedSession.scheduledWakeupAt}
-                          reason={selectedSession.scheduledWakeupReason}
-                        />
-                      </section>
-                    )}
-                    <section className={styles.section}>
-                      <div className={styles.field}>
-                        <span className={styles.fieldLabel}>ID</span>
-                        <span className={styles.fieldValue} title={selectedSession.sessionId}>
-                          {selectedSession.sessionId.slice(0, 8)}
-                          <span className={styles.compactInline}> · PID {selectedSession.pid}</span>
-                          <button
-                            className={styles.copyIdButton}
-                            style={copyIdConfirm ? { color: '#22c55e', opacity: 1 } : undefined}
-                            title="Copy full session ID"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(selectedSession.sessionId);
-                              setCopyIdConfirm(true);
-                              setTimeout(() => setCopyIdConfirm(false), 2000);
-                            }}
-                          >
-                            {copyIdConfirm ? (
-                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                                <path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                              </svg>
-                            ) : (
-                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                                <rect x="4.5" y="1.5" width="6" height="7.5" rx="1" stroke="currentColor" strokeWidth="1.2"/>
-                                <path d="M7.5 1.5V1a.5.5 0 0 0-.5-.5H2A1 1 0 0 0 1 1.5V9a.5.5 0 0 0 .5.5H3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                              </svg>
-                            )}
-                          </button>
-                          {selectedSession.state !== 'closed' && (
-                            <button
-                              className={styles.killPidButton}
-                              title={`Kill process (PID ${selectedSession.pid})`}
-                              disabled={killing}
-                              onClick={() => {
-                                setKilling(true);
-                                fetch(`/api/sessions/${selectedSession.sessionId}/kill-process`, { method: 'POST' })
-                                  .catch(console.error)
-                                  .finally(() => setKilling(false));
-                              }}
-                            >
-                              {killing ? '…' : '✕'}
-                            </button>
-                          )}
-                        </span>
-                      </div>
-                      {selectedSession.overlordId && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Ovr ID</span>
-                          <span className={styles.fieldValue} title={selectedSession.overlordId} style={{ fontFamily: 'monospace', fontSize: '0.8em', opacity: 0.7 }}>
-                            {selectedSession.overlordId}
-                            <button
-                              className={styles.copyIdButton}
-                              title="Copy overlord ID"
-                              onClick={() => { void navigator.clipboard.writeText(selectedSession.overlordId!); }}
-                            >
-                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                                <rect x="4.5" y="1.5" width="6" height="7.5" rx="1" stroke="currentColor" strokeWidth="1.2"/>
-                                <path d="M7.5 1.5V1a.5.5 0 0 0-.5-.5H2A1 1 0 0 0 1 1.5V9a.5.5 0 0 0 .5.5H3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                              </svg>
-                            </button>
-                          </span>
-                        </div>
-                      )}
-                      {selectedSession.sessionHistory && selectedSession.sessionHistory.length > 0 && (
-                        <div className={styles.field} style={{ alignItems: 'flex-start' }}>
-                          <span className={styles.fieldLabel} style={{ paddingTop: '2px' }}>Lineage</span>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', flex: 1 }}>
-                            {selectedSession.sessionHistory.map((entry, i) => {
-                              const d = new Date(entry.attachedAt);
-                              const ts = `${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
-                              const isCurrent = entry.sessionId === selectedSession.sessionId;
-                              return (
-                                <div key={entry.sessionId} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '0.75em' }}>
-                                  <span style={{ opacity: 0.4, width: '80px', flexShrink: 0 }}>{ts}</span>
-                                  <span style={{ opacity: isCurrent ? 1 : 0.5, color: isCurrent ? 'var(--color-accent, #a78bfa)' : undefined }}>
-                                    {entry.sessionId.slice(0, 8)}
-                                  </span>
-                                  {i === selectedSession.sessionHistory!.length - 1 && (
-                                    <span style={{ opacity: 0.4, fontSize: '0.9em' }}>← current</span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                      <div className={styles.field}>
-                        <span className={styles.fieldLabel}>Workspace</span>
-                        <span className={`${styles.fieldValue} ${styles.cwd}`}>{selectedSession.cwd}</span>
-                      </div>
-                      <div className={styles.field}>
-                        <span className={styles.fieldLabel}>Duration</span>
-                        <span className={styles.fieldValue}>{formatDuration(selectedSession.startedAt)}</span>
-                      </div>
-                      <div className={styles.field}>
-                        <span className={styles.fieldLabel}>Started</span>
-                        <span className={styles.fieldValue}>{formatStartedAt(selectedSession.startedAt)}</span>
-                      </div>
-                      {(() => {
-                        const launch = getLaunchInfo(selectedSession, isPty);
-                        return (
-                          <div className={styles.field}>
-                            <span className={styles.fieldLabel}>Launched from</span>
-                            {launch.category === 'pty' ? (
-                              <span className={isPty ? styles.overlordPill : styles.overlordPillEnded}>
-                                <span className={`${styles.statusDot} ${isPty ? styles.statusDotActive : styles.statusDotEnded}`} />
-                                Overlord {isPty ? '(active)' : '(ended)'}
-                              </span>
-                            ) : (
-                              <span className={styles.fieldValue}>{launch.name}</span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {selectedSession.provider && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Assistant</span>
-                          <span
-                            className={`${styles.assistantPill} ${assistantPillClass(selectedSession.provider, styles)}`}
-                          >
-                            {assistantDisplayName(selectedSession.provider)}
-                          </span>
-                        </div>
-                      )}
-                      {selectedSession.resumedFrom && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Resumed from</span>
-                          <span
-                            className={styles.detailLink}
-                            title={selectedSession.resumedFrom}
-                          >
-                            {customNames?.[selectedSession.resumedFrom] ?? selectedSession.resumedFrom.slice(0, 8)}
-                          </span>
-                        </div>
-                      )}
-                      {selectedSession.model && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Model</span>
-                          <span className={styles.fieldValue}>{formatModel(selectedSession.model)}</span>
-                        </div>
-                      )}
-                      {selectedSession.inputTokens !== undefined && (() => {
-                        const contextWindow = getContextWindow(selectedSession.model, selectedSession.inputTokens);
-                        const pct = Math.min(100, (selectedSession.inputTokens / contextWindow) * 100);
-                        const usedK = (selectedSession.inputTokens / 1000).toFixed(0);
-                        const totalK = (contextWindow / 1000).toFixed(0);
-                        const barColor = selectedSession.color;
-                        const compactCount = selectedSession.compactCount ?? 0;
-                        return (
-                          <div className={styles.field}>
-                            <span className={styles.fieldLabel}>Context</span>
-                            <span className={`${styles.fieldValue} ${styles.contextFieldValue}`}>
-                              <span>
-                                <span className={styles.contextText}>{usedK}k / {totalK}k</span> · {pct.toFixed(0)}%
-                                {compactCount > 0 && (
-                                  <span className={styles.compactInline}> · {compactCount}× compacted</span>
-                                )}
-                                {selectedSession.isCompacting && (
-                                  <span className={styles.compactingBadge}> ● compacting</span>
-                                )}
-                              </span>
-                              <div className={styles.contextBar}>
-                                <div className={styles.contextBarFill} style={{ width: `${pct}%`, background: barColor }} />
-                              </div>
-                            </span>
-                          </div>
-                        );
-                      })()}
-                      {selectedSession.jiraKeys && selectedSession.jiraKeys.length > 0 && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Tickets</span>
-                          <span className={styles.fieldValue}>
-                            <JiraChips
-                              keys={selectedSession.jiraKeys}
-                              baseUrl={jiraBaseUrl}
-                              sessionId={selectedSession.sessionId}
-                              onRename={(name) => onRename(selectedSession.sessionId, name)}
-                            />
-                          </span>
-                        </div>
-                      )}
-                      {selectedSession.prRefs && selectedSession.prRefs.length > 0 && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Pull requests</span>
-                          <span className={styles.fieldValue}>
-                            <PrChips
-                              refs={selectedSession.prRefs}
-                              sessionId={selectedSession.sessionId}
-                            />
-                          </span>
-                        </div>
-                      )}
-
-                      {selectedSession.skillsUsed && selectedSession.skillsUsed.length > 0 && (
-                        <div className={styles.field}>
-                          <span className={styles.fieldLabel}>Skills</span>
-                          <span className={styles.fieldValue}>
-                            <SkillChips skills={selectedSession.skillsUsed} />
-                          </span>
-                        </div>
-                      )}
-
-
-                      {/* Resume / Connect section */}
-                      {(() => {
-                        const supportsExternalConnect = selectedSession.provider !== 'opencode';
-                        const availableModes = [
-                          onResumeSession ? 'overlord' : null,
-                          supportsExternalConnect && onOpenInTerminal ? 'terminal' : null,
-                          supportsExternalConnect && onOpenBridged ? 'bridged' : null,
-                        ].filter(Boolean) as ('overlord' | 'terminal' | 'bridged')[];
-                        const effectiveMode = availableModes.includes(connectMode) ? connectMode : (availableModes[0] ?? 'overlord');
-                        const isClosed = selectedSession.state === 'closed';
-                        const sid = selectedSession.sessionId;
-                        const marker = sid.slice(0, 8);
-                        const safeName = currentDisplayName.replace(/"/g, '-');
-                        const bridgeBin = bridgePath ? `"${bridgePath}"` : 'overlord-bridge';
-                        const directCmd = `cd "${selectedSession.cwd}" && claude --resume ${sid} --name "${currentDisplayName}"`;
-                        const bridgeCmd = `cd "${selectedSession.cwd}" && ${bridgeBin} --pipe overlord-${marker} -- claude --resume ${sid} --name "${safeName}___BRG:${marker}"`;
-
-                        const modeRows: { key: 'overlord' | 'terminal' | 'bridged'; label: string; cmd: string | null; available: boolean }[] = [
-                          { key: 'overlord', label: 'Overlord', cmd: null,       available: !!onResumeSession },
-                          { key: 'terminal', label: 'Terminal', cmd: directCmd,  available: !!onOpenInTerminal },
-                          { key: 'bridged',  label: 'Bridge',   cmd: bridgeCmd,  available: !!onOpenBridged },
-                        ];
-
-                        return (
-                          <div className={styles.resumeSection}>
-                            {/* Mode rows — type label left, command right */}
-                            <div className={styles.resumeModeRows}>
-                              {modeRows.filter(r => r.available).map(({ key, label, cmd }) => {
-                                const active = effectiveMode === key;
-                                return (
-                                  <div
-                                    key={key}
-                                    className={`${styles.resumeModeRow} ${active ? styles.resumeModeRowActive : ''}`}
-                                    onClick={() => setConnectMode(key)}
-                                  >
-                                    <span className={`${styles.resumeModeRowLabel} ${active ? styles.resumeModeRowLabelActive : ''}`}>{label}</span>
-                                    {cmd ? (
-                                      <>
-                                        <code className={`${styles.resumeModeRowCmd} ${active ? styles.resumeModeRowCmdActive : ''}`}>{cmd}</code>
-                                        <button
-                                          className={styles.resumeCopyBtn}
-                                          onClick={e => { e.stopPropagation(); navigator.clipboard.writeText(cmd); }}
-                                          title="Copy"
-                                        >
-                                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                                        </button>
-                                      </>
-                                    ) : (
-                                      <span className={styles.resumeModeRowHint}>Spawns a PTY session managed inside Overlord</span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            {/* Action row */}
-                            <div className={styles.resumeActions}>
-                              {effectiveMode === 'overlord' && onResumeSession && (
-                                <button
-                                  className={`${styles.resumeActionBtn} ${resuming ? styles.resumeButtonPending : ''}`}
-                                  disabled={resuming}
-                                  onClick={() => { setResuming(true); onResumeSession(sid, selectedSession.cwd); }}
-                                >
-                                  {resuming ? 'Starting…' : isClosed ? 'Resume in Overlord' : 'Attach in Overlord'}
-                                </button>
-                              )}
-                              {effectiveMode === 'terminal' && onOpenInTerminal && (
-                                <button
-                                  className={`${styles.resumeActionBtn} ${openingTerminal ? styles.resumeButtonPending : ''}`}
-                                  disabled={openingTerminal}
-                                  onClick={() => { setOpeningTerminal(true); onOpenInTerminal(sid, selectedSession.cwd); setTimeout(() => setOpeningTerminal(false), 2000); }}
-                                >
-                                  {openingTerminal ? 'Opening…' : isClosed ? 'Open in Terminal' : 'Attach in Terminal'}
-                                </button>
-                              )}
-                              {effectiveMode === 'bridged' && onOpenBridged && (
-                                <button
-                                  className={`${styles.resumeActionBtn} ${openingBridged ? styles.resumeButtonPending : ''}`}
-                                  disabled={openingBridged}
-                                  onClick={() => { setOpeningBridged(true); onOpenBridged(sid, selectedSession.cwd); setTimeout(() => setOpeningBridged(false), 3000); }}
-                                >
-                                  {openingBridged ? 'Opening…' : isClosed ? 'Open in Bridge' : 'Attach in Bridge'}
-                                </button>
-                              )}
-                              {selectedSession.state !== 'closed' && (
-                                confirmKill ? (
-                                  <div className={styles.killConfirmInline}>
-                                    <span>Kill session?</span>
-                                    <button
-                                      className={styles.killConfirmYes}
-                                      onClick={() => {
-                                        setConfirmKill(false);
-                                        setKilling(true);
-                                        fetch(`/api/sessions/${sid}/kill-process`, { method: 'POST' })
-                                          .catch(console.error)
-                                          .finally(() => setKilling(false));
-                                      }}
-                                    >Kill</button>
-                                    <button className={styles.killConfirmNo} onClick={() => setConfirmKill(false)}>Cancel</button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    className={`${styles.resumeKillBtn} ${killing ? styles.resumeButtonPending : ''}`}
-                                    disabled={killing}
-                                    onClick={() => setConfirmKill(true)}
-                                  >
-                                    {killing ? 'Killing…' : 'Kill Session'}
-                                  </button>
-                                )
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </section>
-                  </div>
+                <DetailsTab selectedSession={selectedSession} isPty={isPty} voiceInput={voiceInput} platform={platform} onFocusBridge={onFocusBridge} customNames={customNames} contextPanel={contextPanel} jiraBaseUrl={jiraBaseUrl} onRename={onRename} setShowSkillPicker={setShowSkillPicker} setSkillPickerInitial={setSkillPickerInitial} bridgePath={bridgePath} onResumeSession={onResumeSession} onOpenInTerminal={onOpenInTerminal} onOpenBridged={onOpenBridged} resuming={resuming} setResuming={setResuming} currentDisplayName={currentDisplayName} />
                 )}
 
                 {/* Tab: Artifacts */}
-                {activeTab === 'artifacts' && (
-                  <ArtifactsTab overlordId={selectedSession.overlordId ?? effectiveOvrId ?? undefined} />
-                )}
-
                 {/* Tab: Subagents */}
                 {activeTab === 'subagents' && hasSubagents && (
-                  <div className={styles.scrollArea}>
-                    <section className={styles.section}>
-                      {(() => {
-                        const activeSubagents = selectedSession.subagents.filter(s => s.state === 'working' || s.state === 'thinking');
-                        const idleSubagents = selectedSession.subagents.filter(s => s.state === 'closed' || s.state === 'waiting');
-                        const RECENT_MS = 60 * 60 * 1000;
-                        const now = Date.now();
-                        const recentIdle = idleSubagents.filter(s => {
-                          const t = Date.parse(s.lastActivity);
-                          return Number.isFinite(t) && now - t <= RECENT_MS;
-                        });
-                        const olderIdle = idleSubagents.filter(s => !recentIdle.includes(s));
-                        const renderIdleItem = (sub: Subagent) => (
-                          <li
-                            key={sub.agentId}
-                            className={`${styles.subagentItem} ${sub.agentId === selectedSubagentId ? styles.subagentItemSelected : ''}`}
-                            style={{ cursor: 'pointer' }}
-                            onClick={() => onSelectSession?.(selectedSession, sub.agentId)}
-                          >
-                            <span className={styles.subagentTreeNub} />
-                            <WorkerAvatar sessionId={sub.agentId} color={selectedSession.color} size={28} />
-                            <span className={styles.subagentDot} style={{ background: STATE_COLORS[sub.state] }} />
-                            <div className={styles.subagentInfo}>
-                              <span className={styles.subagentType}>{sub.agentType}</span>
-                              <span className={styles.subagentDesc}>{sub.description}</span>
-                            </div>
-                            <span className={styles.summaryMeta}>{formatRelativeTime(sub.lastActivity)}</span>
-                            <StateBadge state={sub.state} />
-                            <span className={styles.subagentDoneLabel}>done</span>
-                          </li>
-                        );
-                        return (
-                          <>
-                            <ul className={styles.subagentList}>
-                              {activeSubagents.map((sub) => (
-                                <li
-                                  key={sub.agentId}
-                                  className={`${styles.subagentItem} ${sub.agentId === selectedSubagentId ? styles.subagentItemSelected : ''}`}
-                                  style={{ cursor: 'pointer' }}
-                                  onClick={() => onSelectSession?.(selectedSession, sub.agentId)}
-                                >
-                                  <span className={styles.subagentTreeNub} />
-                                  <WorkerAvatar sessionId={sub.agentId} color={selectedSession.color} size={28} />
-                                  <span className={styles.subagentDot} style={{ background: STATE_COLORS[sub.state] }} />
-                                  <div className={styles.subagentInfo}>
-                                    <span className={styles.subagentType}>{sub.agentType}</span>
-                                    <span className={styles.subagentDesc}>{sub.description}</span>
-                                  </div>
-                                  <StateBadge state={sub.state} />
-                                </li>
-                              ))}
-                              {recentIdle.map(renderIdleItem)}
-                            </ul>
-                            {olderIdle.length > 0 && (
-                              <>
-                                <button className={styles.collapseBtn} onClick={() => setShowIdleSubagents(!showIdleSubagents)}>
-                                  {showIdleSubagents ? '▾' : '▸'} {olderIdle.length} older
-                                </button>
-                                {showIdleSubagents && (
-                                  <ul className={styles.subagentList}>
-                                    {olderIdle.map(renderIdleItem)}
-                                  </ul>
-                                )}
-                              </>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </section>
-                  </div>
+                  <SubagentsTab session={selectedSession} selectedSubagentId={selectedSubagentId} onSelectSession={onSelectSession} />
                 )}
+                </div>{/* tabsColumn */}
+                {contextPanel && (
+                  <aside className={styles.contextColumn} style={{ flexBasis: contextWidth.width }}>
+                    {/* Drag to resize; the width is remembered. */}
+                    <div
+                      className={styles.contextResize}
+                      onPointerDown={contextWidth.onPointerDown}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Resize session context"
+                      title="Drag to resize"
+                    />
+                    {!selectedSession?.isArchived && <div className={styles.contextChips}>{summaryRow}</div>}
+                    <div className={styles.contextTop}>
+                      {room?.gitBranch && (
+                        <div className={styles.contextBranch}>
+                          <div className={styles.contextBranchRow}>
+                            <span className={styles.contextLabel}>Branch</span>
+                            {branchBadge}
+                            <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {contextPanel}
+                  </aside>
+                )}
+                </div>{/* tabsWithContext */}
 
               </>
             )}
@@ -4418,6 +2507,11 @@ const currentDisplayName =
           </>
         )}
       </div>
+      <FilePathPopover cwd={selectedSession?.cwd} platform={platform} onOpen={setFileEditorTarget} />
+      {/* Hover a link in the feed → pin it to this session (text: SelectionMenu). */}
+      {selectedSession?.overlordId && !selectedSubagent && !selectedSession.isArchived && activeTab === 'conversation' && (
+        <ConversationPinner containerRef={transcriptRef} overlordId={selectedSession.overlordId} />
+      )}
       {fileEditorTarget && (
         <FileEditorOverlay
           path={fileEditorTarget.path}
@@ -4429,10 +2523,13 @@ const currentDisplayName =
       {showSkillPicker && selectedSession && (
         <SkillPickerPopup
           cwd={selectedSession.cwd}
-          onClose={() => setShowSkillPicker(false)}
+          initialSkill={skillPickerInitial ?? undefined}
+          mode={skillPickerInitial ? 'view' : 'insert'}
+          onClose={() => { setShowSkillPicker(false); setSkillPickerInitial(null); }}
           onPick={cmd => {
             setSendInput2(cmd);
             setShowSkillPicker(false);
+            setSkillPickerInitial(null);
             requestAnimationFrame(() => {
               const el = sendTextareaRef.current;
               if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -4440,7 +2537,13 @@ const currentDisplayName =
           }}
         />
       )}
-      <SelectionMenu containerRef={transcriptRef} onExplain={handleExplain} />
+      <SelectionMenu
+        containerRef={transcriptRef}
+        onExplain={handleExplain}
+        onPin={selectedSession?.overlordId && !selectedSubagent && !selectedSession.isArchived
+          ? (text) => pinToSession(selectedSession.overlordId!, { text })
+          : undefined}
+      />
     </>
   );
 }

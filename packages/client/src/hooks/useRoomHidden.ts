@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { isLocalOrigin } from '../lib/syncedLayoutStore';
 
 const STORAGE_KEY = 'overlord:roomHidden';
 
@@ -50,6 +51,9 @@ let hiddenMap: RoomHiddenMap = readStorage();
  *  (hydration still running), so rooms that surface a few ticks later must
  *  still get their persisted `hidden` applied. */
 const seededRooms = new Set<string>();
+/** The server's `hidden` per room as last seen. A change between two
+ *  snapshots is another device hiding or showing the room. */
+const lastServerHidden = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -107,9 +111,35 @@ export function unhideAll(rooms?: ReadonlyArray<{ id: string; cwd: string }>): v
  * that the local store is authoritative and syncs back via syncToServer, so a
  * locally-unhidden room never gets re-hidden by a later snapshot.
  */
-export function seedFromServer(rooms: ReadonlyArray<{ id: string; hidden?: boolean }>): void {
+export function seedFromServer(rooms: ReadonlyArray<{ id: string; hidden?: boolean; cwd?: string }>): void {
   const additions = rooms.filter(r => !seededRooms.has(r.id) && r.hidden === true && !hiddenMap[r.id]);
+  // The other direction: hidden here, not on the server. The POST in hideRoom is
+  // fire-and-forget and older hides predate it, so the server can lack rooms
+  // this browser hides — and a phone, which has only the server's copy, would
+  // show them. Backfill once per room, from the server's own machine only: a
+  // remote device's stale store must not re-hide what the laptop unhid.
+  if (isLocalOrigin()) {
+    for (const room of rooms) {
+      if (!seededRooms.has(room.id) && hiddenMap[room.id] && room.hidden !== true && room.cwd) {
+        syncToServer(room.cwd, true);
+      }
+    }
+  }
   for (const room of rooms) seededRooms.add(room.id);
+
+  // After the first sighting, follow the server: a flip there is a hide or
+  // show from another device (the phone). An echo of this browser's own click
+  // finds the local store already in that state and changes nothing.
+  let flipped = hiddenMap;
+  for (const room of rooms) {
+    const now = room.hidden === true;
+    const before = lastServerHidden.get(room.id);
+    lastServerHidden.set(room.id, now);
+    if (before === undefined || before === now) continue;
+    if (now && !flipped[room.id]) flipped = { ...flipped, [room.id]: true };
+    else if (!now && flipped[room.id]) { flipped = { ...flipped }; delete flipped[room.id]; }
+  }
+  if (flipped !== hiddenMap) commit(flipped);
   if (additions.length === 0) return;
   const next = { ...hiddenMap };
   for (const room of additions) next[room.id] = true;

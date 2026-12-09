@@ -2,26 +2,30 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
-import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, SessionReview } from '../types.js';
+import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
 import { PrCache } from '../git/prCache.js';
 import { PrHistoryStore } from '../git/prHistoryStore.js';
 import { PrMetaCache } from '../git/prMetaCache.js';
 import { prRefKey, splitPrRef } from '../git/prRef.js';
+import { branchRefKey } from '../git/pushRef.js';
 import { readGitAhead } from '../git/gitStatus.js';
+import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
+export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
-import { readRoomConfig, listConfiguredRoomSlugs, slugForCwd } from './roomConfig.js';
+import { readRoomConfig, writeRoomConfig, listConfiguredRoomSlugs, slugForCwd, matchRoom, type RoomRef } from './roomConfig.js';
 import { sessionStore, scrubReplacedBy } from './sessionStore.js';
 import { migrateKnownSessions } from './migrateKnownSessions.js';
 import { migratePendingResumes } from './migratePendingResumes.js';
 import { migrateDeletedSessions } from './migrateDeletedSessions.js';
-import { globalSettingsStore } from './globalSettingsStore.js';
-import { getCachedJiraMeta } from './jiraTitleCache.js';
+import { globalSettingsStore, type VoiceInputConfig } from './globalSettingsStore.js';
+import { getCachedJiraMeta, invalidateJiraKeys } from './jiraTitleCache.js';
+import { jiraKeyOfPin, prRefOfPin, pinnedJiraKeys, pinnedPrRefs, withoutPinsFor, frontPin, classifyPinUrl, upsertPin } from './pins.js';
 import { ClearLifecycleManager } from './clearLifecycleManager.js';
 import { PtyResumeTracker } from './ptyResumeTracker.js';
 import { OvrIdReservation } from './ovrIdReservation.js';
-import { PendingSpawnIcons } from './pendingSpawnIcons.js';
+import { PendingSpawnIcons, PendingSpawnNames, PendingSpawnValues } from './pendingSpawnIcons.js';
 import { normalizePath } from './pathNormalize.js';
 import { log } from '../logger.js';
 
@@ -84,21 +88,23 @@ function getAllProcessInfo(): Map<number, { parentPid: number; name: string }> {
 }
 
 /**
- * Pure selection for the hourly archived-PR refresh. Given the set of currently
- * active room cwds, the universe of known cwds, and a per-cwd PR-history lookup,
- * returns the (cwd, branch) worklist to refresh: archived/closed rooms only
- * (active excluded — they already poll on the live TTL) and only entries whose
- * last-known state is not MERGED (terminal). Deduped by cwd+branch. Extracted
- * from StateManager so it can be unit-tested without booting the server.
+ * Pure selection for the hourly PR-history refresh. Given each active room's
+ * live-polled branch, the universe of known cwds, and a per-cwd PR-history
+ * lookup, returns the (cwd, branch) worklist to refresh: every room, active or
+ * archived, and only entries whose last-known state is not MERGED (terminal).
+ * The one branch skipped is an active room's checked-out branch — the live TTL
+ * already polls it; older branches in that room are polled by nothing else.
+ * Deduped by cwd+branch. Extracted from StateManager so it can be unit-tested
+ * without booting the server.
  */
 export function selectArchivedPrTargets(
-  activeCwds: Set<string>,
+  livePolledBranches: Map<string, string | undefined>,
   allCwds: Iterable<string>,
   historyFor: (cwd: string) => Array<{ state: string; branch: string }>,
 ): Array<{ cwd: string; branch: string }> {
-  const candidateCwds = new Set<string>();
+  const candidateCwds = new Set<string>(livePolledBranches.keys());
   for (const cwd of allCwds) {
-    if (cwd && !activeCwds.has(cwd)) candidateCwds.add(cwd);
+    if (cwd) candidateCwds.add(cwd);
   }
   const seen = new Set<string>();
   const targets: Array<{ cwd: string; branch: string }> = [];
@@ -106,6 +112,7 @@ export function selectArchivedPrTargets(
     for (const entry of historyFor(cwd)) {
       if (entry.state === 'MERGED') continue; // terminal — never re-poll
       if (!entry.branch) continue;
+      if (livePolledBranches.get(cwd) === entry.branch) continue; // live TTL covers it
       const key = `${cwd}\n${entry.branch}`; // newline: safe vs spaces in mac paths
       if (seen.has(key)) continue;
       seen.add(key);
@@ -121,15 +128,26 @@ import {
   readSubagents,
   readSlug,
   readProposedName,
+  readTeammate,
   clearSessionCaches,
 } from './transcriptReader.js';
+import { syncSession as syncProgress, getProgressCards } from './progressStore.js';
 import { ensureShadow } from './transcriptShadow.js';
+import { findCodexRolloutBySessionId } from './codexSession.js';
 import type { RawSession } from './sessionWatcher.js';
-import { saveReview, loadReview, readReview, normalizeParkReason, type ReviewState } from '../ai/taskStorage.js';
+import { saveReview, loadReview, readReview, reviewAfterMessages, type ReviewState } from '../ai/taskStorage.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
 // Safe edge: archiveManager imports only sessionStore + types, never stateManager.
 import { archiveManager } from '../archive/archiveManager.js';
 import type { ArtifactStatus } from '../artifacts/types.js';
+import { isManagedProvider, type ManagedProvider } from '../types.js';
+import { antigravityTranscriptPath } from './antigravitySession.js';
+import { COMPACT_STICKY_TTL_MS, isIdleCompaction } from '../pty/compactDetect.js';
+import { nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
+// Re-exported: these lived here before; callers import them from stateManager.
+export { ADOPT_COOLDOWN_MS, nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
+import { JIRA_DISMISSED_MAX, JIRA_KEYS_MAX, MUTED_SPEECH_MAX, PR_DISMISSED_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs, overlayFeed, sideItemsFromRecord, trimActivityFeed, trimSubagentFeeds } from './feedMerge.js';
+export { MUTED_SPEECH_MAX, PR_REFS_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs } from './feedMerge.js';
 
 function planStatusFromClaude(status: 'approved' | 'rejected' | 'pending'): ArtifactStatus {
   if (status === 'approved') return 'active';
@@ -143,226 +161,6 @@ function derivePlanTitle(plan: string): string {
   return stripped.length > 80 ? stripped.slice(0, 77) + '…' : stripped;
 }
 
-const TITLE_SENTINEL_RE = /<<overlord:title>>([\s\S]+?)<<\/overlord:title>>/;
-
-/** Extract the body of a `<<overlord:title>>…<</overlord:title>>` block, trimmed
- *  and capped at 80 chars. Returns undefined when absent or empty. */
-export function parseTitleSentinel(text: string | undefined): string | undefined {
-  if (!text) return undefined;
-  const m = text.match(TITLE_SENTINEL_RE);
-  const title = m?.[1].trim().slice(0, 80);
-  return title || undefined;
-}
-
-/** Name a sentinel rename should produce. Preserves a short uppercase prefix the
- *  user added to group sessions (e.g. "OV", "PS-B"); only the topic is replaced. */
-export function nextNameForTitle(proposedName: string | undefined, title: string): string {
-  const prefixMatch = proposedName?.match(/^([A-Z][A-Z0-9-]{0,5})\s+/);
-  return prefixMatch ? `${prefixMatch[1]} ${title}` : title;
-}
-
-/** Whether the insert path (addOrUpdate) should run the sentinel rename.
- *
- *  refreshTranscript only applies the sentinel inside its `changed` branch, so a
- *  session inserted against a transcript that will never be written again
- *  (restore / unarchive / lineage adoption / boot hydration) would keep its
- *  spawn-pool name forever. `titleSentinel` makes this one-shot per record — and
- *  setSessionName stamps it too, so a manual rename is never revived. */
-export function shouldApplyTitleOnInsert(
-  rec: { titleSentinel?: string } | undefined,
-  lastMessage: string | undefined,
-): boolean {
-  if (!rec || rec.titleSentinel) return false;
-  return parseTitleSentinel(lastMessage) !== undefined;
-}
-
-/** Patch fragment that marks a still-unapplied sentinel as consumed, so a manual
- *  rename wins over the sentinel sitting in the record's transcript. */
-export function titleStampForRename(
-  rec: { titleSentinel?: string; lastMessage?: string },
-): { titleSentinel: string } | undefined {
-  const staleTitle = parseTitleSentinel(rec.lastMessage);
-  if (!staleTitle || rec.titleSentinel === staleTitle) return undefined;
-  return { titleSentinel: staleTitle };
-}
-
-/** Cooldown before a live pid may revive the session it just archived.
- *  Archive kills the process subtree, but the kill is deferred to a
- *  `setImmediate` in deleteSession while SessionWatcher keeps polling — without
- *  this, a dying process re-reporting its sid would instantly undo the archive.
- *  Deliberately outlives DELETED_SID_TTL_MS (60s) so the two windows overlap. */
-export const ADOPT_COOLDOWN_MS = 120_000;
-
-/** Whether a live process reporting `sid` should revive the archived record that
- *  still owns it, instead of minting a twin ovrId.
- *
- *  Requires a real pid: only a process reporting through `{pid}.json` counts.
- *  Transcript-scan paths carry no pid and must never revive anything. */
-export function shouldAdoptArchived(
-  rec: { archive?: { archivedAt: string } } | undefined,
-  pid: number,
-  now: number,
-): boolean {
-  if (!pid || pid <= 0) return false;
-  if (!rec?.archive) return false;
-  const archivedAt = Date.parse(rec.archive.archivedAt);
-  // Unparseable archivedAt fails open — such records predate the field and are
-  // far older than any cooldown would cover.
-  if (Number.isFinite(archivedAt) && now - archivedAt < ADOPT_COOLDOWN_MS) return false;
-  return true;
-}
-
-/** Tail length for activityFeed in WS snapshots. DetailPanel lazy-loads older
- *  items via REST (`/api/sessions/:id/activity-before`) when the user scrolls
- *  past this boundary.
- *
- *  History: 200 → 30 (first snapshot was 2.4MB at N=26) → 100 max when the tail
- *  was stretched back to the last user message → **10 / 24 now**. At N=83 live
- *  sessions the 30/100 pair produced a 1.4MB snapshot that cost 900–3000ms to
- *  build and 2000–5000ms to serialize, re-sent at up to 5Hz — the server spent
- *  most of its time re-serializing a payload whose bytes were often identical.
- *  The feed is per-session, so this multiplies by session count; it is the one
- *  snapshot field that grows without bound. 10 covers the visible tail. */
-const SNAPSHOT_FEED_TAIL = 10;
-/** Hard ceiling when the tail is stretched back to the last user message.
- *  A long tool run can put hundreds of items between the prompt and now;
- *  past this the panel falls back to the "load older" button. Kept above TAIL so
- *  the pinned-prompt header still finds its message in the common case. */
-const SNAPSHOT_FEED_MAX = 24;
-
-/** Tail the feed, but never cut off the user's own last message: during a long
- *  agent run the 30-item tail is all tool calls, so the panel would show work
- *  with no visible prompt behind it. Stretching back to that message costs
- *  nothing for the many sessions whose last prompt is already in the tail. */
-function trimActivityFeed<T extends { kind?: string; role?: string }>(feed: T[] | undefined): T[] | undefined {
-  if (!feed || feed.length <= SNAPSHOT_FEED_TAIL) return feed;
-  let start = feed.length - SNAPSHOT_FEED_TAIL;
-  const floor = Math.max(0, feed.length - SNAPSHOT_FEED_MAX);
-  for (let i = start - 1; i >= floor; i--) {
-    const item = feed[i];
-    if (item.kind === 'message' && item.role === 'user') {
-      start = i;
-      break;
-    }
-  }
-  return start === 0 ? feed : feed.slice(start);
-}
-
-function trimSubagentFeeds(subs: Subagent[] | undefined): Subagent[] | undefined {
-  if (!subs || subs.length === 0) return subs;
-  let changed = false;
-  const out: Subagent[] = [];
-  for (const s of subs) {
-    const trimmed = trimActivityFeed(s.activityFeed);
-    if (trimmed !== s.activityFeed) {
-      changed = true;
-      out.push({ ...s, activityFeed: trimmed });
-    } else {
-      out.push(s);
-    }
-  }
-  return changed ? out : subs;
-}
-
-const JIRA_KEYS_MAX = 5;
-const JIRA_DISMISSED_MAX = 50;
-/** Union-merge ordered key lists (pinned first, then existing, then new),
- *  de-duplicated, capped, and with any user-dismissed keys filtered out.
- *  Pinned keys are user-added and exempt from the dismissed filter — pinning a
- *  key IS the un-dismiss — and are placed first so the scanner can never evict
- *  them by filling the cap. */
-export function mergeJiraKeys(
-  existing: string[] | undefined,
-  fresh: string[] | undefined,
-  dismissed?: string[],
-  pinned?: string[],
-): string[] | undefined {
-  if (!existing?.length && !fresh?.length && !pinned?.length) return undefined;
-  const blocked = dismissed && dismissed.length > 0 ? new Set(dismissed) : null;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const k of pinned ?? []) {
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(k);
-    if (out.length >= JIRA_KEYS_MAX) return out;
-  }
-  for (const k of existing ?? []) {
-    if (seen.has(k) || (blocked && blocked.has(k))) continue;
-    seen.add(k);
-    out.push(k);
-    if (out.length >= JIRA_KEYS_MAX) return out;
-  }
-  for (const k of fresh ?? []) {
-    if (seen.has(k) || (blocked && blocked.has(k))) continue;
-    seen.add(k);
-    out.push(k);
-    if (out.length >= JIRA_KEYS_MAX) break;
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-export const PR_REFS_MAX = 5;
-const PR_DISMISSED_MAX = 50;
-/** Union-merge for `owner/repo#number` refs. Same rules as mergeJiraKeys —
- *  pinned first and exempt from the dismissed filter — but deduplication is
- *  case-insensitive, since GitHub owner/repo names are, while the casing as
- *  written is what gets stored and shown. */
-export function mergePrRefs(
-  existing: string[] | undefined,
-  fresh: string[] | undefined,
-  dismissed?: string[],
-  pinned?: string[],
-): string[] | undefined {
-  if (!existing?.length && !fresh?.length && !pinned?.length) return undefined;
-  const blocked = dismissed && dismissed.length > 0
-    ? new Set(dismissed.map(prRefKey))
-    : null;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const r of pinned ?? []) {
-    const key = prRefKey(r);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= PR_REFS_MAX) return out;
-  }
-  for (const r of existing ?? []) {
-    const key = prRefKey(r);
-    if (seen.has(key) || (blocked && blocked.has(key))) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= PR_REFS_MAX) return out;
-  }
-  for (const r of fresh ?? []) {
-    const key = prRefKey(r);
-    if (seen.has(key) || (blocked && blocked.has(key))) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= PR_REFS_MAX) break;
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-const SKILLS_USED_MAX = 12;
-/** Union-merge for skill/command names — same shape as mergeJiraKeys, no dismissed list. */
-export function mergeSkillsUsed(
-  existing: string[] | undefined,
-  fresh: string[] | undefined,
-): string[] | undefined {
-  if (!existing?.length && !fresh?.length) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const k of [...(existing ?? []), ...(fresh ?? [])]) {
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(k);
-    if (out.length >= SKILLS_USED_MAX) break;
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-/** Shallow array equality — avoids JSON.stringify which allocates large temp strings on every 3s poll. */
 function shallowArrayEquals(a: unknown[] | undefined, b: unknown[] | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -376,6 +174,17 @@ function shallowArrayEquals(a: unknown[] | undefined, b: unknown[] | undefined):
 /** Membership-only comparison of pending background tasks. `lastOutputAt` moves
  *  every time the command writes a byte — comparing it would broadcast a snapshot
  *  on every poll for any session tailing a chatty background job. */
+// Stable reference per source array: unfocused snapshots re-filter every tick,
+// and a fresh array each time would defeat the client's memoized Worker.
+const runningProgressCache = new WeakMap<BackgroundProgress[], BackgroundProgress[] | undefined>();
+function runningProgressOnly(cards: BackgroundProgress[]): BackgroundProgress[] | undefined {
+  if (runningProgressCache.has(cards)) return runningProgressCache.get(cards);
+  const running = cards.filter(p => p.status === 'running');
+  const out = running.length > 0 ? running : undefined;
+  runningProgressCache.set(cards, out);
+  return out;
+}
+
 function backgroundTasksEqual(a: BackgroundTask[] | undefined, b: BackgroundTask[] | undefined): boolean {
   if (a === b) return true;
   if ((a?.length ?? 0) !== (b?.length ?? 0)) return false;
@@ -386,16 +195,50 @@ function backgroundTasksEqual(a: BackgroundTask[] | undefined, b: BackgroundTask
   return true;
 }
 
-function resolveTranscriptPath(session: {
+/**
+ * Transcript for a codex/opencode session. A stored path under
+ * ~/.claude/projects is a stray hard link to the rollout — reading through it
+ * picks the Claude parser and yields an empty feed — so codex falls back to
+ * looking the rollout up by its own session id.
+ */
+function managedProviderTranscript(
+  provider: Session['provider'],
+  storedPath: string | undefined,
+  providerSessionId: string | undefined,
+): string | undefined {
+  const isStrayClaudeLink = (p: string) => p.replace(/\\/g, '/').includes('/.claude/projects/');
+  if (storedPath && !isStrayClaudeLink(storedPath) && fs.existsSync(storedPath)) return storedPath;
+  if (provider === 'codex' && providerSessionId) {
+    return findCodexRolloutBySessionId(providerSessionId)?.transcriptPath;
+  }
+  if (provider === 'antigravity' && providerSessionId && /^[0-9a-f-]{36}$/i.test(providerSessionId)) {
+    const p = antigravityTranscriptPath(providerSessionId);
+    return fs.existsSync(p) ? p : undefined;
+  }
+  return undefined;
+}
+
+export function resolveTranscriptPath(session: {
   cwd: string;
   sessionId: string;
   resumedFrom?: string;
   transcriptPath?: string;
+  provider?: Session['provider'];
+  providerSessionId?: string;
 }): string | null {
   // Canonical sessionId-derived path always wins when it exists. A cached
   // transcriptPath may point to the parent file from --fork-session, set
   // before the new fork's jsonl was written; canonical must override it
   // once the fork file appears.
+  //
+  // Not for codex/opencode: their linked rollout is the only truth. A
+  // `~/.claude/projects/<slug>/<sid>.jsonl` under their sid is a stray hard link
+  // (shadow restore) to the same bytes, and the reader picks its parser by
+  // path — read via the .claude path, a codex rollout parses as an empty feed.
+  if (isManagedProvider(session.provider)) {
+    const managed = managedProviderTranscript(session.provider, session.transcriptPath, session.providerSessionId);
+    if (managed) return managed;
+  }
   const canonical = findTranscriptPath(session.cwd, session.sessionId);
   if (canonical) return canonical;
   if (session.transcriptPath && fs.existsSync(session.transcriptPath)) {
@@ -407,6 +250,18 @@ function resolveTranscriptPath(session: {
     return findTranscriptPath(session.cwd, session.resumedFrom) ?? findTranscriptPathAnywhere(session.resumedFrom);
   }
   return null;
+}
+
+/** A long agent message for the list's hover card: its opening paragraph(s)
+ *  and closing ones, cut on blank lines so a table, list or code fence is
+ *  never split (the card renders markdown). Falls back to a plain cut. */
+export function headAndTail(text: string, headMax = 400, tailMax = 1200): string {
+  if (text.length <= headMax + tailMax) return text;
+  const headBreak = text.lastIndexOf('\n\n', headMax);
+  const head = text.slice(0, headBreak > 0 ? headBreak : 150).trimEnd();
+  const tailStart = text.indexOf('\n\n', text.length - tailMax);
+  const tail = text.slice(tailStart !== -1 && text.length - tailStart > 60 ? tailStart : text.length - tailMax).trimStart();
+  return `${head}\n…\n${tail}`;
 }
 
 export class StateManager {
@@ -467,7 +322,7 @@ export class StateManager {
   private prCache: PrCache;
   private prHistoryStore: PrHistoryStore;
   private prMetaCache: PrMetaCache;
-  private gitAheadCache = new Map<string, { ahead: number; cachedAt: number }>();
+  private gitAheadCache = new Map<string, { ahead: number; behind: number; upstream: string | null; dirty: number; cachedAt: number }>();
   private gitAheadTimer: ReturnType<typeof setInterval> | null = null;
   private archivePrTimer: ReturnType<typeof setInterval> | null = null;
   private archivePrBootTimer: ReturnType<typeof setTimeout> | null = null;
@@ -480,6 +335,14 @@ export class StateManager {
 
   private generateOvrId(): string { return this.ovrIdReservation.generate(); }
   mintReservedOvrId(marker: string): string { return this.ovrIdReservation.mint(marker); }
+
+  /** Re-read progress cards after an out-of-band change (POST /api/progress). */
+  refreshProgressCards(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    session.backgroundProgress = getProgressCards(sessionId);
+    this.onChange();
+  }
   reserveOvrIdForMarker(marker: string, ovrId: string): void { this.ovrIdReservation.reserveForMarker(marker, ovrId); }
   consumeReservedOvrIdForMarker(marker: string): string | undefined { return this.ovrIdReservation.consumeByMarker(marker); }
   reserveOvrIdForPid(pid: number, ovrId: string): void { this.ovrIdReservation.reserveForPid(pid, ovrId); }
@@ -530,8 +393,8 @@ export class StateManager {
     // 30s, not 15s: the sweep is now one cheap spawn per room, and the ahead-count
     // is an advisory badge. Halving the cadence halves what is left of its cost.
     this.gitAheadTimer = setInterval(() => { void this.refreshGitAheadCache(); }, 30_000);
-    // Hourly background refresh of PR state for archived/closed rooms (live
-    // rooms already poll on the 15-min HIT TTL). Non-destructive + REST-only +
+    // Hourly background refresh of non-merged pr-history entries (a live room's
+    // checked-out branch is skipped — it polls on the 15-min HIT TTL). Non-destructive + REST-only +
     // gated by env, so default-ON is acceptable. First run is delayed off boot.
     if (process.env.OVERLORD_ARCHIVE_PR_REFRESH !== '0' && process.env.OVERLORD_ARCHIVE_PR_REFRESH !== 'false') {
       this.archivePrBootTimer = setTimeout(() => { void this.refreshArchivedPrs(); }, 90_000);
@@ -604,7 +467,7 @@ export class StateManager {
           // warm-up that came with readGitStatus costs nothing.
           const status = await readGitAhead(cwd);
           if (status) {
-            this.gitAheadCache.set(cwd, { ahead: status.ahead, cachedAt: Date.now() });
+            this.gitAheadCache.set(cwd, { ahead: status.ahead, behind: status.behind, upstream: status.upstream, dirty: status.dirty, cachedAt: Date.now() });
           }
         } catch {
           // ignore — stale cache entry stays
@@ -615,35 +478,35 @@ export class StateManager {
     }
   }
 
-  /** Distinct cwds with a live/hydrated session — i.e. the rooms the snapshot
-   *  surfaces and `prCache` keeps fresh on the 15-min TTL. Used to exclude
-   *  active rooms from the archived-PR refresh so we never double-poll. */
-  private activeRoomCwds(): Set<string> {
-    const out = new Set<string>();
+  /** Each cwd with a live/hydrated session, mapped to its checked-out branch —
+   *  the one branch per room that `prCache` keeps fresh on the 15-min TTL.
+   *  Used to skip exactly that branch in the hourly refresh (no double-poll). */
+  private liveRoomBranches(): Map<string, string | undefined> {
+    const out = new Map<string, string | undefined>();
     for (const session of this.sessions.values()) {
-      if (session.cwd) out.add(session.cwd);
+      if (session.cwd) out.set(session.cwd, this.gitWatcher.getBranch(session.cwd));
     }
     return out;
   }
 
-  /** Build the archived-PR refresh worklist: every (cwd, branch) from
-   *  pr-history whose room is NOT currently active and whose last-known state
-   *  is not yet MERGED (terminal). Deduped by cwd+branch. Pure — no I/O beyond
-   *  the in-memory/disk-backed stores it reads. Extracted for unit testing. */
+  /** Build the hourly PR-history refresh worklist: every (cwd, branch) from
+   *  pr-history whose last-known state is not yet MERGED (terminal), minus the
+   *  branch an active room live-polls. Deduped by cwd+branch. Pure — no I/O
+   *  beyond the in-memory/disk-backed stores it reads. Extracted for unit testing. */
   computeArchivedPrRefreshTargets(): Array<{ cwd: string; branch: string }> {
     const allCwds = new Set<string>();
     for (const rec of sessionStore.listAll()) {
       if (rec.cwd) allCwds.add(rec.cwd);
     }
     return selectArchivedPrTargets(
-      this.activeRoomCwds(),
+      this.liveRoomBranches(),
       allCwds,
       cwd => this.prHistoryStore.list(cwd),
     );
   }
 
-  /** Hourly job: refresh PR state for archived/closed rooms whose PR is not yet
-   *  merged. Sequenced with a small gap so we never burst `gh` forks on a
+  /** Hourly job: refresh PR state for every pr-history entry not yet merged
+   *  (archived rooms and older branches of active rooms). Sequenced with a small gap so we never burst `gh` forks on a
    *  loaded machine. Each refresh records fresh state into prHistoryStore. */
   private async refreshArchivedPrs(): Promise<void> {
     const targets = this.computeArchivedPrRefreshTargets();
@@ -835,6 +698,27 @@ export class StateManager {
     this.pendingSpawnIcons.clear(ovrId);
   }
 
+  // `--name` given at spawn, keyed like the icon. claude's first `{pid}.json`
+  // can lack `name` (or never appear), which used to leave the record nameless.
+  private pendingSpawnNames = new PendingSpawnNames();
+  private pendingSpawnMetadata = new PendingSpawnValues<Partial<OverlordSession>>();
+
+  trackPendingSpawnMetadata(ovrId: string, metadata: Partial<OverlordSession>): void {
+    this.pendingSpawnMetadata.track(ovrId, metadata);
+  }
+
+  clearPendingSpawnMetadata(ovrId: string): void {
+    this.pendingSpawnMetadata.clear(ovrId);
+  }
+
+  trackPendingSpawnName(ovrId: string, name: string): void {
+    this.pendingSpawnNames.track(ovrId, name);
+  }
+
+  clearPendingSpawnName(ovrId: string): void {
+    this.pendingSpawnNames.clear(ovrId);
+  }
+
   hasPendingResume(cwd: string): boolean {
     return this.resumeTracker.hasResume(cwd);
   }
@@ -932,12 +816,20 @@ export class StateManager {
       sessionId,
       resumedFrom,
       transcriptPath: existingSession?.transcriptPath,
+      provider: existingSession?.provider ?? raw.provider,
     });
 
     const transcript = transcriptPath ? readTranscriptState(transcriptPath) : undefined;
     const slug = transcriptPath ? readSlug(transcriptPath) : undefined;
 
-    const transcriptState = transcript?.state ?? existingSession?.state ?? 'waiting';
+    let transcriptState = transcript?.state ?? existingSession?.state ?? 'waiting';
+    // An open turn belongs to the process that was running it. One killed
+    // mid-turn (a restart) leaves the turn open in the transcript for good; the
+    // resumed process starts idle and must not show as working.
+    const turnOpenSince = (transcript as { turnOpenSince?: number } | undefined)?.turnOpenSince;
+    if (transcriptState === 'working' && turnOpenSince !== undefined && raw.startedAt && turnOpenSince < raw.startedAt - 5000) {
+      transcriptState = 'waiting';
+    }
     // If transcript says 'waiting' but PTY was active within the last 5s, the session is still
     // working — transcript just hasn't been updated yet (e.g. between tool calls).
     // Only apply this override when a transcript exists; new sessions with no transcript
@@ -998,7 +890,21 @@ export class StateManager {
       // when claude --resume drops the --name marker on the floor and we
       // need a way to re-attach the new sid to its lineage.
       ?? (raw.pid ? this.consumeReservedOvrIdForPid(raw.pid) : undefined);
-    const stored = resolvedOverlordId ? sessionStore.getByOverlordId(resolvedOverlordId) : undefined;
+    // A managed-provider record (codex/opencode) owns exactly the ids its own
+    // spawn minted. Every resolution step above is a heuristic — cwd, pid, name
+    // marker — and a Claude sid landing on one of them would attach itself to
+    // the codex lineage as a 'clear', hijacking the record and blanking its
+    // conversation. Reject unless the sid is already part of that lineage.
+    const resolvedRecord = resolvedOverlordId ? sessionStore.getByOverlordId(resolvedOverlordId) : undefined;
+    const hijacksManagedProvider = resolvedRecord
+      && isManagedProvider(resolvedRecord.provider)
+      && raw.provider !== resolvedRecord.provider
+      && !resolvedRecord.lineage.history.some(h => h.sessionId === sessionId);
+    if (hijacksManagedProvider) {
+      console.warn(`[stateManager] refusing to attach ${sessionId.slice(0, 8)} to ${resolvedRecord.provider} record ${resolvedOverlordId}`);
+    }
+    const ovrIdForSession = hijacksManagedProvider ? undefined : resolvedOverlordId;
+    const stored = ovrIdForSession ? sessionStore.getByOverlordId(ovrIdForSession) : undefined;
     const storedName = stored?.proposedName?.startsWith('<local-command-caveat')
       ? undefined
       : stored?.proposedName;
@@ -1016,13 +922,19 @@ export class StateManager {
     const resumedFromName = resumedFrom
       ? (this.sessions.get(resumedFrom)?.proposedName ?? sessionStore.getBySessionId(resumedFrom)?.proposedName)
       : undefined;
+    // Peeked, not consumed — cleared below once persisted (same as spawnIcon).
+    const spawnName = ovrIdForSession ? this.pendingSpawnNames.peek(ovrIdForSession) : undefined;
     const resolvedName = storedName
       ?? existingName
+      ?? spawnName
       ?? resumedFromName
       ?? (rawName || undefined)
       ?? (transcriptPath ? readProposedName(sessionId, transcriptPath) : undefined);
     // Strip <local-command-caveat> prefix — treat it as no name so transferName can override
     const proposedName = resolvedName?.startsWith('<local-command-caveat') ? undefined : resolvedName;
+
+    // Cached head-read — a Map lookup after the first tick.
+    const teammate = transcriptPath ? readTeammate(sessionId, transcriptPath) : undefined;
 
     const subagents = readSubagents(cwd, sessionId, transcriptPath);
     // Color resolution deferred until after overlordId is computed below
@@ -1085,7 +997,7 @@ export class StateManager {
         // Re-check if this process is still Overlord-spawned; if not, correct the label.
         // But never downgrade while a live PTY is still linked — the PTY link is the
         // authoritative signal that this is an embedded session.
-        const hasLivePty = resolvedOverlordId ? this.hasLivePtyFn(resolvedOverlordId) : false;
+        const hasLivePty = ovrIdForSession ? this.hasLivePtyFn(ovrIdForSession) : false;
         const stillOverlord = hasLivePty || (raw.pid > 0 && this.isSpawnedByOverlord(raw.pid));
         if (!stillOverlord) {
           sessionType = isIdeSession ? 'ide' : 'plain';
@@ -1101,7 +1013,7 @@ export class StateManager {
     // On resume, inherit the parent's ovrId so the new sessionId attaches to the
     // existing lineage rather than minting a duplicate OverlordSession record.
     // resolvedOverlordId was computed above for storedName lookup; reuse it.
-    const overlordId = resolvedOverlordId
+    const overlordId = ovrIdForSession
       ?? this.adoptArchivedOvrId(sessionId, raw.pid)
       ?? this.generateOvrId();
     color = this.sessionColorByOvrId(overlordId);
@@ -1111,6 +1023,7 @@ export class StateManager {
     const spawnIcon = this.pendingSpawnIcons.peek(overlordId);
 
     // Pin startedAt to the lineage's first-observed value, not just this sid's.
+    const sideItems = existingSession?.sideItems ?? sideItemsFromRecord(sessionStore.getByOverlordId(overlordId)?.sideSummaries);
     // Auto-resume / /clear creates a fresh sid for the same lineage; matching
     // only by sessionId loses the link and lets raw.startedAt (= recent boot
     // time) win, which reorders rooms by recency on every restart. Sources, in
@@ -1132,16 +1045,16 @@ export class StateManager {
     const sessionHistory: Array<{ sessionId: string; attachedAt: number }> =
       existingSession?.sessionHistory ?? [{ sessionId, attachedAt: Date.now() }];
 
-    // Review marker. 'parked' is sticky — it must survive every state, or the
-    // "stays parked when it starts working again" guarantee breaks on the next
-    // tick. 'read' keeps its waiting-only scope (the leave-waiting path below
-    // is what persists the clear).
+    // Read follows conversation content, not process/TUI state. A resumed
+    // terminal briefly reports working while repainting an already-read turn.
     const reviewState: ReviewState = (() => {
-      const carried: ReviewState = existingSession?.review
-        ? { review: existingSession.review, parkReason: existingSession.parkReason, parkedAt: existingSession.parkedAt }
-        : (isNew ? loadReview(sessionId) : {});
-      if (carried.review === 'read' && state !== 'waiting') return {};
-      return carried;
+      const record = sessionStore.getByOverlordId(overlordId);
+      const carried: ReviewState = record ? readReview(record) : existingSession?.review ? { review: existingSession.review } : loadReview(sessionId);
+      const next = reviewAfterMessages(carried, transcript?.activityFeed);
+      if (next.review !== carried.review || next.reviewMessageKey !== carried.reviewMessageKey) {
+        saveReview(record?.lineage.currentSessionId ?? sessionId, next);
+      }
+      return next;
     })();
 
     const session: Session = {
@@ -1158,13 +1071,27 @@ export class StateManager {
       state,
       lastActivity,
       lastMessage: transcript?.lastMessage,
-      activityFeed: transcript?.activityFeed,
+      // Muted `say` lines live only on the Session object — carry them across a
+      // rebuild. Side summaries too, seeded from the record after a restart.
+      activityFeed: overlayFeed(transcript?.activityFeed, existingSession?.mutedSpeechItems, sideItems),
+      mutedSpeechItems: existingSession?.mutedSpeechItems,
+      sideItems,
+      sideTask: existingSession?.sideTask,
       model: transcript?.model,
       inputTokens: transcript?.inputTokens,
       compactCount: transcript?.compactCount,
-      isCompacting: transcript?.isCompacting,
+      // A PTY-detected compaction is live-only state. Claude rewrites its pid
+      // file when it goes busy, which rebuilds this session mid-compaction —
+      // carry the sticky flag, or the compaction shows as "Working".
+      isCompacting: transcript?.isCompacting || (existingSession?.ptyCompactBaseline !== undefined && existingSession?.isCompacting) || undefined,
+      compactIdle: existingSession?.compactIdle,
+      ptyCompactBaseline: existingSession?.ptyCompactBaseline,
+      ptyCompactBaselineAt: existingSession?.ptyCompactBaselineAt,
+      ptyCompactBoundarySeen: existingSession?.ptyCompactBoundarySeen,
+      ptyCompactItems: existingSession?.ptyCompactItems,
       ideName,
       sessionType,
+      ...teammate,
       color,
       icon: spawnIcon ?? existingSession?.icon,
       subagents,
@@ -1205,24 +1132,39 @@ export class StateManager {
       screenQuestionAbsent: existingSession?.screenQuestionAbsent,
       activeMonitors: transcript?.activeMonitors,
       scheduledWakeupAt: transcript?.scheduledWakeupAt,
+      scheduledWakeupSetAt: transcript?.scheduledWakeupSetAt,
       scheduledWakeupReason: transcript?.scheduledWakeupReason,
       backgroundTasks: transcript?.backgroundTasks,
-      jiraKeys: mergeJiraKeys(
+      // Selection and cap first (pinned lead), then the user's ↑/↓ order.
+      jiraKeys: orderJiraKeys(mergeJiraKeys(
         existingSession?.jiraKeys ?? sessionStore.getByOverlordId(overlordId)?.jiraKeys,
         transcript?.jiraKeys,
         sessionStore.getByOverlordId(overlordId)?.jiraKeysDismissed,
-        sessionStore.getByOverlordId(overlordId)?.jiraKeysPinned,
+        pinnedJiraKeys(sessionStore.getByOverlordId(overlordId)),
+      ), sanitizeTicketOrder(sessionStore.getByOverlordId(overlordId)?.ticketOrder)),
+      prRefsAuthored: mergeWorkRefs(
+        existingSession?.prRefsAuthored ?? sessionStore.getByOverlordId(overlordId)?.prRefsAuthored,
+        transcript?.prRefsAuthored,
+        prRefKey,
+        sessionStore.getByOverlordId(overlordId)?.prRefsDismissed,
+      ),
+      branches: mergeWorkRefs(
+        existingSession?.branches ?? sessionStore.getByOverlordId(overlordId)?.branches,
+        transcript?.branches,
+        branchRefKey,
       ),
       prRefs: mergePrRefs(
         existingSession?.prRefs ?? sessionStore.getByOverlordId(overlordId)?.prRefs,
         transcript?.prRefs,
         sessionStore.getByOverlordId(overlordId)?.prRefsDismissed,
-        sessionStore.getByOverlordId(overlordId)?.prRefsPinned,
+        pinnedPrRefs(sessionStore.getByOverlordId(overlordId)),
+        transcript?.prRefsAuthored,
       ),
       skillsUsed: mergeSkillsUsed(
         existingSession?.skillsUsed ?? sessionStore.getByOverlordId(overlordId)?.skillsUsed,
         transcript?.skillsUsed,
       ),
+      voiceOverride: sessionStore.getByOverlordId(overlordId)?.voiceOverride,
       ...reviewState,
       isWorker: raw.kind === 'haiku-worker',
       bridgePipeName: existingSession?.bridgePipeName,
@@ -1250,12 +1192,23 @@ export class StateManager {
       && !existingSession;
     if (!isPhantom) {
       const rec = sessionStore.ensureFromLive(session);
+      const spawnMetadata = this.pendingSpawnMetadata.peek(overlordId);
+      if (spawnMetadata) {
+        sessionStore.patch(overlordId, spawnMetadata);
+        session.group = spawnMetadata.group ?? session.group;
+        session.roomCwd = spawnMetadata.roomCwd ?? session.roomCwd;
+        this.pendingSpawnMetadata.clear(overlordId);
+      }
       // ensureFromLive seeds `icon` only when it creates the record. If the
       // record already existed (e.g. a resume adopting this lineage), patch it —
       // then drop the queue entry now that it's durable.
       if (spawnIcon) {
         if (rec.icon !== spawnIcon) sessionStore.patch(overlordId, { icon: spawnIcon });
         this.pendingSpawnIcons.clear(overlordId);
+      }
+      if (spawnName) {
+        if (!rec.proposedName) sessionStore.patch(overlordId, { proposedName: spawnName });
+        this.pendingSpawnNames.clear(overlordId);
       }
     }
 
@@ -1450,11 +1403,52 @@ export class StateManager {
     return session;
   }
 
+  /**
+   * Register a notepad session — a markdown note in the room, no process,
+   * no transcript. Content lives in noteStore; the record here only carries
+   * name / color / icon / room. Always 'waiting', never closed.
+   */
+  addNoteSession(sessionId: string, cwd: string, proposedName?: string): Session {
+    const now = Date.now();
+    const session: Session = {
+      sessionId,
+      overlordId: sessionId,
+      sessionHistory: [{ sessionId, attachedAt: now }],
+      provider: undefined,
+      providerSessionId: undefined,
+      proposedName,
+      pid: 0,
+      startedAt: now,
+      cwd,
+      state: 'waiting',
+      lastActivity: new Date(now).toISOString(),
+      sessionType: 'note',
+      color: this.sessionColorByOvrId(sessionId),
+      icon: 'notes',
+      subagents: [],
+    };
+    this.sessions.set(sessionId, session);
+    this.sessionsByOvrId.set(sessionId, sessionId);
+    sessionStore.ensureFromLive(session);
+    this.onChange();
+    return session;
+  }
+
+  /** Note saved — refresh the worker's preview line and freshness. */
+  touchNote(sessionId: string, preview: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.sessionType !== 'note') return;
+    const lastActivity = new Date().toISOString();
+    this.sessions.set(sessionId, { ...session, state: 'waiting', lastMessage: preview, lastActivity });
+    sessionStore.patch(sessionId, { lastMessage: preview, lastActivity, noteClosed: undefined });
+    this.onChange();
+  }
+
   addManagedProviderSession(
     sessionId: string,
     cwd: string,
     pid: number,
-    provider: 'opencode' | 'codex',
+    provider: ManagedProvider,
     proposedName?: string,
     providerSessionId?: string,
   ): Session {
@@ -1527,6 +1521,7 @@ export class StateManager {
     const session = this.sessions.get(sessionId);
     if (session && session.state !== 'closed') {
       session.state = 'closed';
+      if (session.sessionType === 'note') sessionStore.patch(sessionId, { noteClosed: true });
       this.onChange();
     }
   }
@@ -1808,11 +1803,44 @@ export class StateManager {
   attachProviderTranscript(sessionId: string, transcriptPath: string, providerSessionId?: string): void {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    if (session.transcriptPath === transcriptPath && session.providerSessionId === providerSessionId) return;
+    // Re-attaching the same path is not a no-op when the session has no feed
+    // yet — a closed session hydrated at boot needs its conversation seeded.
+    const samePath = session.transcriptPath === transcriptPath
+      && session.providerSessionId === providerSessionId
+      && (session.activityFeed?.length ?? 0) > 0;
+    if (samePath) return;
     session.transcriptPath = transcriptPath;
     if (providerSessionId) session.providerSessionId = providerSessionId;
-    sessionStore.ensureFromLive(session);
-    this.refreshTranscript(sessionId);
+    // ensureFromLive is a no-op once the record exists with this sessionId as
+    // current, so write the path onto the lineage entry directly — otherwise
+    // the link is in-memory only and a restart loses the conversation.
+    const ovrId = session.overlordId;
+    if (ovrId) {
+      const rec = sessionStore.getByOverlordId(ovrId);
+      if (rec) {
+        const history = rec.lineage.history.map(h =>
+          h.sessionId === sessionId ? { ...h, transcriptPath } : h,
+        );
+        sessionStore.patch(ovrId, {
+          lineage: { ...rec.lineage, history },
+          providerSessionId: providerSessionId ?? rec.providerSessionId,
+        });
+      }
+    }
+    // refreshTranscript bails on closed sessions, and a codex worker links most
+    // often exactly when it is closed (relink at boot, before a resume). Seed
+    // the feed straight from the transcript so the panel isn't blank.
+    if (session.state === 'closed') {
+      try {
+        const st = readTranscriptState(transcriptPath);
+        if (st.activityFeed) session.activityFeed = st.activityFeed;
+        if (st.lastMessage) session.lastMessage = st.lastMessage;
+        if (st.lastActivity) session.lastActivity = st.lastActivity;
+        if (st.model) session.model = st.model;
+      } catch { /* unreadable transcript — leave the session as-is */ }
+    } else {
+      this.refreshTranscript(sessionId);
+    }
     this.onChange();
   }
 
@@ -1854,29 +1882,33 @@ export class StateManager {
       session.activityFeed = undefined;
       session.lastMessage = undefined;
       session.ptyCompactItems = undefined;
+      session.mutedSpeechItems = undefined;
+      if (session.sideItems?.length) {
+        session.sideItems = undefined;
+        if (session.overlordId) sessionStore.patch(session.overlordId, { sideSummaries: undefined });
+      }
       session.ptyCompactBaseline = undefined;
       session.ptyCompactBaselineAt = undefined;
       session.ptyCompactBoundarySeen = undefined;
       session.compactCount = undefined;
       session.isCompacting = undefined;
+      session.compactIdle = undefined;
       session.needsPermission = undefined;
       session.permissionPromptText = undefined;
       session.isLimitPrompt = undefined;
-      // A cleared session is a fresh start — both read and park go with it.
+      // A cleared session is a fresh start — the read marker goes with it.
       session.review = undefined;
-      session.parkReason = undefined;
-      session.parkedAt = undefined;
       saveReview(sessionId, {});
-      session.jiraKeys = undefined;
       session.skillsUsed = undefined;
-      // PR refs collapse to the hand-pinned ones: the scanner's history died with
-      // the transcript, but a pinned PR is a statement about the work, not about
-      // the conversation, so it survives the clear.
-      const clearedPrPins = session.overlordId
-        ? sessionStore.getByOverlordId(session.overlordId)?.prRefsPinned
-        : undefined;
-      session.prRefs = mergePrRefs(undefined, undefined, undefined, clearedPrPins);
-      if (session.overlordId) sessionStore.patch(session.overlordId, { jiraKeys: undefined, jiraKeysPinned: undefined, skillsUsed: undefined, prRefs: session.prRefs });
+      // Tickets and PR refs collapse to the pinned ones: the scanner's history
+      // died with the transcript, but a pin is a statement about the work, not
+      // about the conversation, so it survives the clear.
+      const clearedRec = session.overlordId ? sessionStore.getByOverlordId(session.overlordId) : undefined;
+      session.jiraKeys = orderJiraKeys(mergeJiraKeys(undefined, undefined, undefined, pinnedJiraKeys(clearedRec)), sanitizeTicketOrder(clearedRec?.ticketOrder));
+      session.prRefs = mergePrRefs(undefined, undefined, undefined, pinnedPrRefs(clearedRec));
+      session.prRefsAuthored = undefined;
+      session.branches = undefined;
+      if (session.overlordId) sessionStore.patch(session.overlordId, { jiraKeys: session.jiraKeys, skillsUsed: undefined, prRefs: session.prRefs, prRefsAuthored: undefined, branches: undefined });
       log('clear:detected', 'In-place transcript truncation', {
         sessionId,
         sessionName: session.proposedName ?? sessionId.slice(0, 8),
@@ -1887,19 +1919,36 @@ export class StateManager {
     const dismissedKeys = jiraRec?.jiraKeysDismissed;
     // Truncation drops the scanner's history, but user-pinned keys are not
     // transcript-derived — they survive it.
-    const pinnedKeys = jiraRec?.jiraKeysPinned;
-    const mergedJiraKeys = result.transcriptTruncated
+    const pinnedKeys = pinnedJiraKeys(jiraRec);
+    const pinnedRefs = pinnedPrRefs(jiraRec);
+    // The user's ↑/↓ order applies after every merge (merge puts pins first).
+    const ticketOrder = sanitizeTicketOrder(jiraRec?.ticketOrder);
+    const mergedJiraKeys = orderJiraKeys(result.transcriptTruncated
       ? mergeJiraKeys(undefined, result.jiraKeys, dismissedKeys, pinnedKeys)
-      : mergeJiraKeys(session.jiraKeys, result.jiraKeys, dismissedKeys, pinnedKeys);
+      : mergeJiraKeys(session.jiraKeys, result.jiraKeys, dismissedKeys, pinnedKeys), ticketOrder);
     const mergedSkillsUsed = result.transcriptTruncated
       ? (result.skillsUsed && result.skillsUsed.length > 0 ? result.skillsUsed : undefined)
       : mergeSkillsUsed(session.skillsUsed, result.skillsUsed);
     // Same shape for PR refs: truncation wipes the scanner's history, pins stay.
+    const mergedAuthored = mergeWorkRefs(
+      result.transcriptTruncated ? undefined : session.prRefsAuthored,
+      result.prRefsAuthored, prRefKey, jiraRec?.prRefsDismissed,
+    );
+    const mergedBranches = mergeWorkRefs(
+      result.transcriptTruncated ? undefined : session.branches,
+      result.branches, branchRefKey,
+    );
     const mergedPrRefs = result.transcriptTruncated
-      ? mergePrRefs(undefined, result.prRefs, jiraRec?.prRefsDismissed, jiraRec?.prRefsPinned)
-      : mergePrRefs(session.prRefs, result.prRefs, jiraRec?.prRefsDismissed, jiraRec?.prRefsPinned);
+      ? mergePrRefs(undefined, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored)
+      : mergePrRefs(session.prRefs, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored);
 
-    let changed =
+    const previousReview = loadReview(sessionId);
+    const nextReview = reviewAfterMessages(previousReview, result.activityFeed);
+    const reviewChanged = nextReview.review !== previousReview.review || nextReview.reviewMessageKey !== previousReview.reviewMessageKey;
+    if (reviewChanged) saveReview(sessionId, nextReview);
+    session.review = nextReview.review;
+
+    let changed = reviewChanged ||
       session.state !== result.state ||
       session.lastActivity !== result.lastActivity ||
       session.lastMessage !== result.lastMessage ||
@@ -1911,11 +1960,14 @@ export class StateManager {
       session.needsPermission !== result.needsPermission ||
       !shallowArrayEquals(session.activeMonitors, result.activeMonitors) ||
       session.scheduledWakeupAt !== result.scheduledWakeupAt ||
+      session.scheduledWakeupSetAt !== result.scheduledWakeupSetAt ||
       !backgroundTasksEqual(session.backgroundTasks, result.backgroundTasks) ||
       session.slug !== slug ||
       session.proposedName !== proposedName ||
       !shallowArrayEquals(session.jiraKeys, mergedJiraKeys) ||
       !shallowArrayEquals(session.prRefs, mergedPrRefs) ||
+      !shallowArrayEquals(session.prRefsAuthored, mergedAuthored) ||
+      !shallowArrayEquals(session.branches, mergedBranches) ||
       !shallowArrayEquals(session.skillsUsed, mergedSkillsUsed) ||
       !shallowArrayEquals(session.subagents, subagents);
 
@@ -1923,11 +1975,6 @@ export class StateManager {
       if (prevState === 'waiting' && result.state !== 'waiting') {
         // Leaving waiting = a real turn started; drop any stale unknown-command bubble.
         session.unknownCommand = undefined;
-        // 'read' is a per-turn silencer; 'parked' is deliberate and survives.
-        if (session.review === 'read') {
-          session.review = undefined;
-          saveReview(sessionId, {});
-        }
       }
       // Log state transition
       if (prevState !== result.state) {
@@ -1965,6 +2012,8 @@ export class StateManager {
           });
         }
       }
+      if (session.mutedSpeechItems?.length) mergedFeed = mergeByTime(mergedFeed, session.mutedSpeechItems);
+      if (session.sideItems?.length) mergedFeed = mergeByTime(mergedFeed, session.sideItems);
       session.activityFeed = mergedFeed.length > 0 ? mergedFeed : undefined;
       session.feedTruncated = (result as { feedTruncated?: boolean }).feedTruncated;
       if (session.model !== result.model) {
@@ -1988,7 +2037,7 @@ export class StateManager {
       const baselineAgeMs = session.ptyCompactBaselineAt ? Date.now() - session.ptyCompactBaselineAt : 0;
       const countAdvanced = baseline !== undefined && (result.compactCount ?? 0) > baseline;
       const boundaryObserved = baseline !== undefined && session.ptyCompactBoundarySeen === true && !result.isCompacting;
-      const ttlExpired = baseline !== undefined && baselineAgeMs > 90_000;
+      const ttlExpired = baseline !== undefined && baselineAgeMs > COMPACT_STICKY_TTL_MS;
       const boundaryLanded = countAdvanced || boundaryObserved || ttlExpired;
       if (boundaryLanded) {
         session.ptyCompactBaseline = undefined;
@@ -1997,6 +2046,7 @@ export class StateManager {
       }
       const stickyCompacting = baseline !== undefined && !boundaryLanded;
       session.isCompacting = result.isCompacting || stickyCompacting;
+      if (!stickyCompacting) session.compactIdle = undefined;
       // Only overwrite permissionMode from transcript if screen hasn't locked it recently
       // and the value actually differs (avoids gratuitous onChange churn).
       if (result.permissionMode
@@ -2006,9 +2056,16 @@ export class StateManager {
       }
       // Detect rate-limit text in the activity feed (for plain/bridge sessions where
       // permissionChecker can't read the screen). Check last 8 feed items.
-      const RATE_LIMIT_RE = /you'?ve hit your (daily )?limit|rate.?limit/i;
-      const feedHasRateLimit = result.state === 'waiting' &&
-        mergedFeed.slice(0, 8).some(item => item.content && RATE_LIMIT_RE.test(item.content));
+      // Match only Claude Code's own limit notice. A generic /rate.?limit/ also
+      // matched ordinary prose ("rate limits to agree" in a meeting summary) and
+      // surfaced the whole 8 KB message as a fake limit prompt.
+      const RATE_LIMIT_RE = /you'?ve hit your (?:daily |usage )?limit|usage limit reached/i;
+      // Feed is oldest-first — the notice, if any, is among the newest items.
+      const recentMessages = mergedFeed.slice(-8).filter(item => item.kind === 'message' && item.content);
+      const rateLimitItem = result.state === 'waiting'
+        ? recentMessages.find(item => RATE_LIMIT_RE.test(item.content))
+        : undefined;
+      const feedHasRateLimit = rateLimitItem !== undefined;
       // Only update needsPermission from transcript when it clears (goes false).
       // Setting it true is owned by transcriptReader/addOrUpdate; clearing is also
       // done here when the session advances (transcript no longer shows stale tool_use).
@@ -2024,11 +2081,9 @@ export class StateManager {
           session.needsPermission = true;
           session.isLimitPrompt = true;
           if (!session.permissionPromptText) {
-            // Extract rate-limit text from the matching feed item
-            const limitItem = mergedFeed.slice(0, 8).find(item =>
-              item.content && RATE_LIMIT_RE.test(item.content)
-            );
-            session.permissionPromptText = limitItem?.content ?? 'Rate limit reached';
+            // Show only the line carrying the notice, never the whole message.
+            const line = rateLimitItem.content.split('\n').find(l => RATE_LIMIT_RE.test(l))?.trim();
+            session.permissionPromptText = line ? line.slice(0, 300) : 'Rate limit reached';
           }
         }
       } else if (!session.needsPermission) {
@@ -2047,6 +2102,7 @@ export class StateManager {
       session.pendingQuestion = result.pendingQuestion ?? undefined;
       session.activeMonitors = result.activeMonitors;
       session.scheduledWakeupAt = result.scheduledWakeupAt;
+      session.scheduledWakeupSetAt = result.scheduledWakeupSetAt;
       session.scheduledWakeupReason = result.scheduledWakeupReason;
       session.backgroundTasks = result.backgroundTasks;
       if (session.slug !== slug) {
@@ -2075,6 +2131,14 @@ export class StateManager {
         session.prRefs = mergedPrRefs;
         if (session.overlordId) sessionStore.patch(session.overlordId, { prRefs: mergedPrRefs });
       }
+      if (!shallowArrayEquals(session.prRefsAuthored, mergedAuthored)) {
+        session.prRefsAuthored = mergedAuthored;
+        if (session.overlordId) sessionStore.patch(session.overlordId, { prRefsAuthored: mergedAuthored });
+      }
+      if (!shallowArrayEquals(session.branches, mergedBranches)) {
+        session.branches = mergedBranches;
+        if (session.overlordId) sessionStore.patch(session.overlordId, { branches: mergedBranches });
+      }
       if (!shallowArrayEquals(session.skillsUsed, mergedSkillsUsed)) {
         session.skillsUsed = mergedSkillsUsed;
         if (session.overlordId) sessionStore.patch(session.overlordId, { skillsUsed: mergedSkillsUsed });
@@ -2082,6 +2146,11 @@ export class StateManager {
     }
 
     if (changed) {
+      this.onChange();
+    }
+    // Kept out of `changed`: output-file progress must not reset the stale-transcript counter.
+    if (syncProgress(sessionId, session.backgroundTasks, result.backgroundTaskStatuses)) {
+      session.backgroundProgress = getProgressCards(sessionId);
       this.onChange();
     }
 
@@ -2124,34 +2193,60 @@ export class StateManager {
     // on the next transcript read (pinned is exempt from the dismissed filter).
     const prevPinned = rec.jiraKeysPinned ?? [];
     const nextPinned = prevPinned.filter(k => k !== key);
+    const nextPins = withoutPinsFor(rec.pins, { jiraKey: key });
     session.jiraKeys = nextKeys.length > 0 ? nextKeys : undefined;
     sessionStore.patch(session.overlordId, {
       jiraKeys: nextKeys.length > 0 ? nextKeys : undefined,
       jiraKeysDismissed: nextDismissed,
       jiraKeysPinned: nextPinned.length > 0 ? nextPinned : undefined,
+      ...(nextPins ? { pins: nextPins.length > 0 ? nextPins : undefined } : {}),
     });
     this.onChange();
     return true;
   }
 
-  /** User clicked + on an inline Jira key in the conversation feed. Pins the key
-   *  so it leads jiraKeys and survives every later transcript scan, and clears
-   *  any earlier dismissal. Idempotent; returns false only for unknown sessions. */
+  /** User moved a ticket up/down in the context column: store the order and
+   *  apply it to the live jiraKeys right away. Returns false for unknown sessions. */
+  setTicketOrder(sessionId: string, keys: string[]): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session || !session.overlordId) return false;
+    const rec = sessionStore.getByOverlordId(session.overlordId);
+    if (!rec) return false;
+    const order = sanitizeTicketOrder(keys);
+    const nextKeys = orderJiraKeys(session.jiraKeys, order);
+    session.jiraKeys = nextKeys;
+    sessionStore.patch(session.overlordId, { ticketOrder: order, jiraKeys: nextKeys });
+    this.onChange();
+    return true;
+  }
+
+  /** User clicked + (or bring-to-front) on an inline Jira key in the
+   *  conversation feed. Pins the key at the front of jiraKeys so it survives
+   *  every later transcript scan, and clears any earlier dismissal. Idempotent;
+   *  returns false only for unknown sessions. */
   pinJiraKey(sessionId: string, key: string): boolean {
     const session = this.sessions.get(sessionId);
     if (!session || !session.overlordId) return false;
     const rec = sessionStore.getByOverlordId(session.overlordId);
     if (!rec) return false;
-    const prevPinned = rec.jiraKeysPinned ?? [];
-    const nextPinned = prevPinned.includes(key)
-      ? prevPinned
-      : [...prevPinned, key].slice(-JIRA_KEYS_MAX);
     const nextDismissed = (rec.jiraKeysDismissed ?? []).filter(k => k !== key);
-    const nextKeys = mergeJiraKeys(session.jiraKeys, undefined, nextDismissed, nextPinned);
+    // The key becomes a ticket pin at the front. Without a Jira base URL there
+    // is no link to pin, so it falls back to the legacy key-only list.
+    const base = globalSettingsStore.get().jiraBaseUrl?.replace(/\/+$/, '');
+    let nextPins = rec.pins;
+    let nextLegacy = (rec.jiraKeysPinned ?? []).filter(k => k !== key);
+    if (base) {
+      nextPins = frontPin(rec.pins, { url: `${base}/browse/${key}`, title: key, kind: 'ticket' });
+    } else {
+      nextLegacy = [key, ...nextLegacy].slice(0, JIRA_KEYS_MAX);
+    }
+    const pinned = pinnedJiraKeys({ pins: nextPins, jiraKeysPinned: nextLegacy });
+    const nextKeys = orderJiraKeys(mergeJiraKeys(session.jiraKeys, undefined, nextDismissed, pinned), sanitizeTicketOrder(rec.ticketOrder));
     session.jiraKeys = nextKeys;
     sessionStore.patch(session.overlordId, {
       jiraKeys: nextKeys,
-      jiraKeysPinned: nextPinned,
+      pins: nextPins,
+      jiraKeysPinned: nextLegacy.length > 0 ? nextLegacy : undefined,
       jiraKeysDismissed: nextDismissed.length > 0 ? nextDismissed : undefined,
     });
     this.onChange();
@@ -2174,11 +2269,16 @@ export class StateManager {
       ? prevDismissed
       : [ref, ...prevDismissed].slice(0, PR_DISMISSED_MAX);
     const nextPinned = (rec.prRefsPinned ?? []).filter(r => prRefKey(r) !== key);
+    const nextAuthored = (session.prRefsAuthored ?? []).filter(r => prRefKey(r) !== key);
+    const nextPins = withoutPinsFor(rec.pins, { prRef: ref });
     session.prRefs = nextRefs.length > 0 ? nextRefs : undefined;
+    session.prRefsAuthored = nextAuthored.length > 0 ? nextAuthored : undefined;
     sessionStore.patch(session.overlordId, {
       prRefs: nextRefs.length > 0 ? nextRefs : undefined,
+      prRefsAuthored: session.prRefsAuthored,
       prRefsDismissed: nextDismissed,
       prRefsPinned: nextPinned.length > 0 ? nextPinned : undefined,
+      ...(nextPins ? { pins: nextPins.length > 0 ? nextPins : undefined } : {}),
     });
     this.onChange();
     return true;
@@ -2193,66 +2293,67 @@ export class StateManager {
     const rec = sessionStore.getByOverlordId(session.overlordId);
     if (!rec) return false;
     const key = prRefKey(ref);
-    const prevPinned = rec.prRefsPinned ?? [];
-    const nextPinned = prevPinned.some(r => prRefKey(r) === key)
-      ? prevPinned
-      : [...prevPinned, ref].slice(-PR_REFS_MAX);
     const nextDismissed = (rec.prRefsDismissed ?? []).filter(r => prRefKey(r) !== key);
-    const nextRefs = mergePrRefs(session.prRefs, undefined, nextDismissed, nextPinned);
+    // The ref becomes a PR pin, unless one already points at it.
+    const hasPin = (rec.pins ?? []).some(p => { const r = prRefOfPin(p); return r !== undefined && prRefKey(r) === key; });
+    let nextPins = rec.pins;
+    if (!hasPin) {
+      const i = ref.lastIndexOf('#');
+      const url = `https://github.com/${ref.slice(0, i)}/pull/${ref.slice(i + 1)}`;
+      const added = upsertPin(rec.pins, { url, ...classifyPinUrl(url) });
+      if ('error' in added) return false;
+      nextPins = added.pins;
+    }
+    const nextRefs = mergePrRefs(session.prRefs, undefined, nextDismissed, pinnedPrRefs({ pins: nextPins, prRefsPinned: rec.prRefsPinned }));
     session.prRefs = nextRefs;
     sessionStore.patch(session.overlordId, {
       prRefs: nextRefs,
-      prRefsPinned: nextPinned,
+      pins: nextPins,
       prRefsDismissed: nextDismissed.length > 0 ? nextDismissed : undefined,
     });
     this.onChange();
     return true;
   }
 
+  /** User asked for fresh ticket + PR statuses on one session. Drops the cached
+   *  entries for its keys/refs; the next getSnapshot tick sees the miss and
+   *  schedules the refetch on the existing background paths, so nothing here
+   *  blocks or fetches. Returns how many of each were dropped, or null for an
+   *  unknown session. */
+  refreshSessionMeta(sessionId: string): { keys: number; refs: number } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const keys = session.jiraKeys ?? [];
+    const refs = session.prRefs ?? [];
+    invalidateJiraKeys(keys);
+    this.prMetaCache.invalidate(refs);
+    this.onChange();
+    return { keys: keys.length, refs: refs.length };
+  }
+
   /**
    * Set (or clear, with `undefined`) the user's review marker.
    *
    * 'read' silences the pulsing WAITING bubble and auto-clears on the next turn.
-   * 'parked' is deliberate: it survives new activity and is only cleared here.
-   * `reason` applies to 'parked' only; re-parking an already-parked session
-   * keeps its original `parkedAt` so the "parked 4h" label doesn't reset when
-   * the user just edits the reason.
    *
    * Returns the resulting state, or null when the session is unknown/closed.
    */
-  setReviewByUser(sessionId: string, review: SessionReview | undefined, reason?: string): ReviewState | null {
+  setReviewByUser(sessionId: string, review: SessionReview | undefined): ReviewState | null {
     const session = this.sessions.get(sessionId);
     if (!session || session.state === 'closed') return null;
 
-    let next: ReviewState;
-    if (review === 'parked') {
-      next = {
-        review: 'parked',
-        parkReason: normalizeParkReason(reason),
-        parkedAt: session.review === 'parked' && session.parkedAt ? session.parkedAt : Date.now(),
-      };
-    } else if (review === 'read') {
-      next = { review: 'read' };
-    } else {
-      next = {};
-    }
+    const next: ReviewState = review === 'read' ? reviewAfterMessages({ review: 'read' }, session.activityFeed) : {};
 
     session.review = next.review;
-    session.parkReason = next.parkReason;
-    session.parkedAt = next.parkedAt;
     saveReview(sessionId, next);
     this.onChange();
     return next;
   }
 
-  /** Convenience toggle behind the rail's ✓ button — 'read' ⇄ cleared. A parked
-   *  session is left alone: un-parking is an explicit action, never a side effect. */
+  /** Convenience toggle behind the rail's ✓ button — 'read' ⇄ cleared. */
   toggleReadByUser(sessionId: string): ReviewState | null {
     const session = this.sessions.get(sessionId);
     if (!session || session.state === 'closed') return null;
-    if (session.review === 'parked') {
-      return { review: 'parked', parkReason: session.parkReason, parkedAt: session.parkedAt };
-    }
     return this.setReviewByUser(sessionId, session.review === 'read' ? undefined : 'read');
   }
 
@@ -2260,12 +2361,8 @@ export class StateManager {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     let changed = false;
-    // Typing clears 'read' only — a parked session stays parked until un-parked.
-    if (session.review === 'read') {
-      session.review = undefined;
-      saveReview(sessionId, {});
-      changed = true;
-    }
+    // Terminal input includes automatic status replies during startup. Wait
+    // for an actual conversation message before clearing the read marker.
     // Only promote to 'working' if the session has prior activity — otherwise a
     // brand-new embedded session (which may emit spurious terminal input during
     // startup) would flip to 'working' before the user has actually typed anything.
@@ -2391,6 +2488,60 @@ export class StateManager {
     this.onChange();
   }
 
+  /** A `say` call swallowed while agents' voice is muted: show its text in the
+   *  session's conversation. Returns false when no live session matches. */
+  addMutedSpeech(sessionIdOrOvr: string, text: string, now = Date.now(), muted = true): boolean {
+    const session = this.sessions.get(sessionIdOrOvr) ?? this.getActiveClaudeByOvr(sessionIdOrOvr);
+    if (!session) return false;
+    const item: import('../types.js').ActivityItem = {
+      kind: 'speech', content: text, timestamp: new Date(now).toISOString(), speechMuted: muted,
+    };
+    session.mutedSpeechItems = [...(session.mutedSpeechItems ?? []), item].slice(-MUTED_SPEECH_MAX);
+    // Oldest-first feed; the next transcript refresh re-merges by time.
+    session.activityFeed = [...(session.activityFeed ?? []), item];
+    this.onChange();
+    return true;
+  }
+
+  /** Checked-out branch of a folder (already watched for its room). */
+  gitBranchFor(cwd: string): string | undefined {
+    return this.gitWatcher.watch(cwd) || undefined;
+  }
+
+  /** Mark a title/summary as running in the hidden worker (or failed / done). */
+  setSideTask(sessionId: string, task: Session['sideTask']): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    session.sideTask = task;
+    this.onChange();
+  }
+
+  /** Rename from a title generated aside — same path as the title sentinel. */
+  applySideTitle(sessionId: string, title: string): boolean {
+    const rec = sessionStore.getBySessionId(sessionId);
+    if (!rec) return false;
+    const nextName = nextNameForTitle(rec.proposedName, title);
+    sessionStore.patch(rec.overlordId, { proposedName: nextName });
+    const live = this.sessions.get(sessionId);
+    if (live) live.proposedName = nextName;
+    this.onChange();
+    log('info', 'Title set aside', { sessionId, sessionName: nextName });
+    return true;
+  }
+
+  /** Show a summary generated aside in the conversation, and persist it. */
+  addSideSummary(sessionId: string, text: string, now = Date.now()): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    const item: ActivityItem = { kind: 'summary', content: text, timestamp: new Date(now).toISOString() };
+    session.sideItems = [...(session.sideItems ?? []), item];
+    session.activityFeed = [...(session.activityFeed ?? []), item];
+    const ovr = session.overlordId;
+    if (ovr) sessionStore.patch(ovr, { sideSummaries: session.sideItems.map(i => ({ content: i.content, timestamp: i.timestamp! })) });
+    this.onChange();
+    return true;
+  }
+
   addPtyCompact(sessionIdOrOvr: string, text: string): void {
     // Callers pass either a Claude sessionId or an overlordId — resolve to the active session.
     const session = this.sessions.get(sessionIdOrOvr) ?? this.getActiveClaudeByOvr(sessionIdOrOvr);
@@ -2404,6 +2555,8 @@ export class StateManager {
       now - new Date(i.timestamp).getTime() < 30_000
     );
     if (recentTranscriptBoundary) return;
+    // Spinner redraws can re-trigger the detector; one compaction = one feed item.
+    if (session.isCompacting && session.ptyCompactBaseline !== undefined) return;
     const item: import('../types.js').ActivityItem = {
       kind: 'compact',
       content: text,
@@ -2416,6 +2569,7 @@ export class StateManager {
     if (!session.activityFeed) session.activityFeed = [];
     session.activityFeed.push(item);
     session.isCompacting = true;
+    session.compactIdle = isIdleCompaction(session.lastActivity, now) || undefined;
     // Snapshot the current compactCount — refreshTranscript will keep
     // isCompacting sticky until compactCount advances past this baseline,
     // i.e. a real compact_boundary lands in the transcript.
@@ -2532,7 +2686,7 @@ export class StateManager {
       // exactly like opencode (PTY activity drives state, no transcript).
       if (session.pid <= 0) continue;
       if (session.sessionType === 'raw') continue;
-      if ((session.provider === 'opencode' || session.provider === 'codex') && !session.transcriptPath && session.state !== 'closed') {
+      if (isManagedProvider(session.provider) && !session.transcriptPath && session.state !== 'closed') {
         const lastPtyAt = this.lastPtyActivityAt.get(session.sessionId);
         const shouldBeWorking = lastPtyAt != null && Date.now() - lastPtyAt < 5000;
         const nextState: WorkerState = shouldBeWorking ? 'working' : 'waiting';
@@ -2659,9 +2813,10 @@ export class StateManager {
     return current;
   }
 
-  getPtySessionsToResume(): Array<{ sessionId: string; cwd: string; provider?: Session['provider']; providerSessionId?: string }> {
+  getPtySessionsToResume(capturedIds?: ReadonlySet<string>): Array<{ sessionId: string; cwd: string; provider?: Session['provider']; providerSessionId?: string }> {
     return [...this.sessions.values()]
-      .filter(s => s.sessionType === 'embedded' && s.state === 'closed')
+      .filter(s => s.state === 'closed' && s.sessionType !== 'raw' && s.sessionType !== 'note'
+        && (s.sessionType === 'embedded' || capturedIds?.has(s.overlordId) || capturedIds?.has(s.sessionId)))
       .map(s => ({ sessionId: s.sessionId, cwd: s.cwd, provider: s.provider, providerSessionId: s.providerSessionId }));
   }
 
@@ -2694,7 +2849,11 @@ export class StateManager {
     // is a known stale-state pattern (see composeSession :2238) — ignore.
     const liveSidByOvr = new Map<string, string>();
     const replacedOvrIds = new Set<string>();
+    // Sessions moved to another room (`roomCwd` override) — collected in the
+    // same walk, so grouping costs no extra store lookup per session.
+    const roomCwdByOvr = new Map<string, string>();
     for (const rec of sessionStore.listActive()) {
+      if (rec.roomCwd) roomCwdByOvr.set(rec.overlordId, rec.roomCwd);
       if (rec.lineage?.currentSessionId) liveSidByOvr.set(rec.overlordId, rec.lineage.currentSessionId);
       if (rec.replacedBy && rec.replacedBy !== rec.lineage?.currentSessionId) {
         replacedOvrIds.add(rec.overlordId);
@@ -2707,7 +2866,8 @@ export class StateManager {
       if (liveSid && liveSid !== session.sessionId) continue;
       // Color is lineage-scoped; `setSessionColor` updates every live session
       // in the lineage at write time. No re-derivation needed here.
-      const { cwd } = session;
+      // The room is the override when the session was moved, else where it runs.
+      const cwd = (session.overlordId && roomCwdByOvr.get(session.overlordId)) || session.cwd;
       if (!roomMap.has(cwd)) {
         const slug = cwd.replace(/[\\:/]/g, '-').replace(/^-+/, '');
         roomMap.set(cwd, {
@@ -2771,12 +2931,21 @@ export class StateManager {
         if (pr) room.pullRequest = pr;
         const prErr = this.prCache.getError(room.cwd, branch);
         if (prErr) room.gitWarning = `PR lookup: ${prErr}`;
+        const repo = this.prCache.getRepo(room.cwd);
+        if (repo) room.repo = repo;
         const aheadEntry = this.gitAheadCache.get(room.cwd);
-        if (aheadEntry && aheadEntry.ahead > 0) room.gitAhead = aheadEntry.ahead;
+        if (aheadEntry) {
+          if (aheadEntry.ahead > 0) room.gitAhead = aheadEntry.ahead;
+          if (aheadEntry.behind > 0) room.gitBehind = aheadEntry.behind;
+          if (aheadEntry.dirty > 0) room.gitDirty = aheadEntry.dirty;
+          // null = known to track nothing; absent = not read yet.
+          room.gitUpstream = aheadEntry.upstream;
+        }
       }
       const cfg = readRoomConfig(room.cwd);
       if (cfg.description) room.description = cfg.description;
       if (cfg.hidden) room.hidden = true;
+      if (cfg.pins) room.pins = cfg.pins;
     }
     this.gitWatcher.retain(activeCwds);
     this.prCache.retain(activeCwds);
@@ -2788,12 +2957,17 @@ export class StateManager {
     // Value = "hot": at least one live (non-closed) session references the key.
     // Hot keys with a still-moving status refresh on a 5m TTL instead of 1h.
     const allKeys = new Map<string, boolean>();
+    const addKey = (k: string, live: boolean) => allKeys.set(k, (allKeys.get(k) ?? false) || live);
     for (const room of rooms) {
+      let roomLive = false;
       for (const s of room.sessions) {
-        if (!s.jiraKeys) continue;
         const live = s.state !== 'closed';
-        for (const k of s.jiraKeys) allKeys.set(k, (allKeys.get(k) ?? false) || live);
+        roomLive ||= live;
+        if (s.jiraKeys) for (const k of s.jiraKeys) addKey(k, live);
+        // Ticket pins get the same title/type/status as the session's Jira chips.
+        if (s.pins) for (const p of s.pins) { const k = jiraKeyOfPin(p); if (k) addKey(k, live); }
       }
+      if (room.pins) for (const p of room.pins) { const k = jiraKeyOfPin(p); if (k) addKey(k, roomLive); }
     }
     let jiraMeta: Record<string, JiraIssueMeta> | undefined;
     if (allKeys.size > 0) {
@@ -2814,6 +2988,8 @@ export class StateManager {
         if (!s.prRefs) continue;
         for (const r of s.prRefs) if (!allRefs.has(r)) allRefs.set(r, room.cwd);
       }
+      // Room PR pins are not in any session's prRefs; their cards need meta too.
+      if (room.pins) for (const p of room.pins) { const r = prRefOfPin(p); if (r && !allRefs.has(r)) allRefs.set(r, room.cwd); }
     }
     let prMeta: Record<string, PrRefMeta> | undefined;
     if (allRefs.size > 0) {
@@ -2908,6 +3084,16 @@ export class StateManager {
     return [...out];
   }
 
+  /** A live `git status` (the branch hover card) refreshes the room's cached
+   *  ahead/behind/dirty at once, so the line beside the branch agrees with the
+   *  card instead of lagging up to one 30 s sweep. */
+  noteLiveGitStatus(cwd: string, s: { ahead: number; behind: number; upstream: string | null; dirty: number }): void {
+    const prev = this.gitAheadCache.get(cwd);
+    if (prev && prev.ahead === s.ahead && prev.behind === s.behind && prev.upstream === s.upstream && prev.dirty === s.dirty) return;
+    this.gitAheadCache.set(cwd, { ...s, cachedAt: Date.now() });
+    this.onChange();
+  }
+
   isKnownRoomCwd(cwd: string): boolean {
     for (const s of this.sessions.values()) {
       if (this.isReplacedOvr(s)) continue;
@@ -2956,7 +3142,7 @@ export class StateManager {
    *  Persistent fields routed through sessionStore: proposedName, color, slug,
    *  model, intent, sessionType, provider, providerSessionId,
    *  resumedFrom, replacedBy, bridgePipeName, bridgeMarker, historyOnly,
-   *  review/parkReason/parkedAt. (lastActivity / lastMessage stay live —
+   *  review. (lastActivity / lastMessage stay live —
    *  transcript-derived.)
    *
    *  Also folds in latestPlan (per-snapshot memo), PTY-liveness, and trims
@@ -2993,11 +3179,16 @@ export class StateManager {
       out.proposedName = overlord.proposedName ?? session.proposedName;
       out.color = overlord.color ?? session.color;
       out.icon = overlord.icon ?? session.icon;
+      out.deskSpan = overlord.deskSpan;
+      out.group = overlord.group;
+      if (overlord.starred) out.starred = true;
+      out.pins = overlord.pins;
       out.slug = overlord.slug ?? session.slug;
       out.model = overlord.model ?? session.model;
       out.intent = overlord.intent ?? session.intent;
       out.sessionType = overlord.sessionType ?? session.sessionType;
       out.provider = overlord.provider ?? session.provider;
+      out.claudeAuthMode = overlord.claudeAuthMode ?? session.claudeAuthMode;
       out.providerSessionId = overlord.providerSessionId ?? session.providerSessionId;
       out.resumedFrom = overlord.resumedFrom ?? session.resumedFrom;
       // Strip self-referential replacedBy (record claims it was replaced by
@@ -3008,27 +3199,35 @@ export class StateManager {
       out.bridgePipeName = overlord.bridgePipeName ?? session.bridgePipeName;
       out.bridgeMarker = overlord.bridgeMarker ?? session.bridgeMarker;
       out.historyOnly = overlord.historyOnly ?? session.historyOnly;
+      out.roomCwd = overlord.roomCwd && overlord.roomCwd !== session.cwd ? overlord.roomCwd : undefined;
       // Review is read through readReview so legacy `acknowledged: true` records
       // still surface as 'read'. A record with no marker must not resurrect a
       // live one, so fall back only when the record carries nothing.
       const persistedReview = readReview(overlord);
       if (persistedReview.review) {
         out.review = persistedReview.review;
-        out.parkReason = persistedReview.parkReason;
-        out.parkedAt = persistedReview.parkedAt;
       }
       out.jiraKeys = overlord.jiraKeys ?? session.jiraKeys;
       out.prRefs = overlord.prRefs ?? session.prRefs;
+      out.prRefsAuthored = overlord.prRefsAuthored ?? session.prRefsAuthored;
+      out.branches = overlord.branches ?? session.branches;
       out.skillsUsed = overlord.skillsUsed ?? session.skillsUsed;
     }
     if (latestPlan) out.latestPlan = latestPlan;
+    // Finished cards render only in the detail panel; the worker pill needs the running ones.
+    if (!focused && session.backgroundProgress?.some(p => p.status !== 'running')) {
+      out.backgroundProgress = runningProgressOnly(session.backgroundProgress);
+    }
     if (needsPty) out.ptyAlive = this.hasLivePtyFn(session.overlordId);
     // The transcript lacks pending AskUserQuestion tool_uses until they're
     // answered (Claude writes the tool_use + answer together), so a live
     // TUI question only exists in screenQuestion (set by permissionChecker).
     // Surface it as pendingQuestion here — addOrUpdate's fallback never
     // re-runs for embedded sessions with no raw record to poll.
-    if (!out.pendingQuestion && session.screenQuestion) {
+    // When both exist the screen wins: it alone knows the caret row and what is
+    // already ticked or typed. Answering from the transcript copy assumes a fresh
+    // menu, so arrows land on the wrong row and typed text ends up queued.
+    if (session.screenQuestion) {
       out.pendingQuestion = session.screenQuestion;
     }
     // A transcript-derived question the screen says is no longer on the menu: the
@@ -3037,7 +3236,9 @@ export class StateManager {
     // Not gated on out.pendingQuestion: the interactive prompt is also rendered from a
     // trailing unanswered AskUserQuestion in the activity feed, which outlives
     // pendingQuestion. The flag means "screen shows no menu", full stop.
-    if (!session.screenQuestion && session.screenQuestionAbsent === true) {
+    // Not for Antigravity: the screen reader knows only Claude's menu, and agy's
+    // question comes from its transcript, which clears it once answered.
+    if (!session.screenQuestion && session.screenQuestionAbsent === true && session.provider !== 'antigravity') {
       out.questionStale = true;
     }
     // Newest user-message timestamp from the UNTRIMMED feed. The client confirms
@@ -3048,6 +3249,27 @@ export class StateManager {
       for (let i = session.activityFeed.length - 1; i >= 0; i--) {
         const item = session.activityFeed[i];
         if (item.role === 'user' && item.timestamp) { out.lastUserMessageTs = item.timestamp; break; }
+      }
+      // For the list's hover card: your newest message and who spoke last.
+      // Harness lines (`<…>`, tool results) are not you; empty ones are skipped.
+      for (let i = session.activityFeed.length - 1; i >= 0; i--) {
+        const item = session.activityFeed[i];
+        if (item.kind !== 'message' || !item.content?.trim()) continue;
+        if (item.role === 'assistant') {
+          out.lastSpeaker ??= 'agent';
+          // The agent's newest message for the card: a short head and a longer
+          // tail — the end (result, question) matters more than the start.
+          if (out.lastAgentText === undefined) {
+            const text = item.content.trim();
+            out.lastAgentText = headAndTail(text);
+          }
+          continue;
+        }
+        if (item.role === 'user' && !item.content.trimStart().startsWith('<')) {
+          out.lastSpeaker ??= 'user';
+          out.lastUserText = item.content.trim().slice(0, 300);
+          break;
+        }
       }
     }
     if (feedChanged) {
@@ -3067,6 +3289,14 @@ export class StateManager {
     }
     // Never read by the client (verified: zero references outside types).
     out.transcriptPath = undefined;
+    // The Summary tab keeps the full history even when the feed tail is trimmed.
+    // Send history only for the focused session, not every room on every tick.
+    out.summaryHistory = focused
+      ? session.sideItems?.map(i => ({ content: i.content, timestamp: i.timestamp! })).reverse()
+      : undefined;
+    const lastSide = session.sideItems?.at(-1);
+    out.lastSummary = lastSide ? { content: lastSide.content, timestamp: lastSide.timestamp! } : undefined;
+    out.sideItems = undefined;
     return out;
   }
 
@@ -3140,6 +3370,142 @@ export class StateManager {
 
   /** Set the avatar icon for a session (keyed by its ovrId) and persist to
    *  OverlordSession. Pass 'user' to reset — stored as undefined (the default). */
+  /** Per-session voice override. An empty object clears it, so the session
+   *  falls back to the global voiceInput settings. */
+  setSessionVoiceOverride(sessionId: string, override: Partial<VoiceInputConfig>): boolean {
+    let rec = sessionStore.getBySessionId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    const next = Object.keys(override).length > 0 ? override : undefined;
+    sessionStore.patch(rec.overlordId, { voiceOverride: next });
+    for (const s of this.sessions.values()) {
+      if (s.overlordId === rec.overlordId) s.voiceOverride = next;
+    }
+    this.onChange();
+    return true;
+  }
+
+  /** Set the desk card's grid size, or `null` to go back to auto-sizing (the
+   *  card takes the rows its content needs). An explicit 1×1 is kept — it is
+   *  a user choice, not the default. Lives on the OverlordSession record, so it
+   *  survives restart and archive. */
+  setDeskSpan(sessionId: string, span: DeskSpan | null): boolean {
+    let rec = sessionStore.getBySessionId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    const next = span ? { w: span.w, h: span.h } : undefined;
+    sessionStore.patch(rec.overlordId, { deskSpan: next });
+    this.onChange();
+    return true;
+  }
+
+  /** File a session under a group in the side room list, or `null` to ungroup.
+   *  Lives on the OverlordSession record, so it survives restart and archive. */
+  setSessionGroup(sessionId: string, group: string | null): boolean {
+    let rec = sessionStore.getBySessionId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    sessionStore.patch(rec.overlordId, { group: group ?? undefined });
+    this.onChange();
+    return true;
+  }
+
+  /** Star or unstar a session. On the OverlordSession record, like `group`, so
+   *  it follows the lineage across /clear, resume and restart. */
+  setSessionStarred(sessionId: string, starred: boolean): boolean {
+    let rec = sessionStore.getBySessionId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    sessionStore.patch(rec.overlordId, { starred: starred || undefined });
+    this.onChange();
+    return true;
+  }
+
+  /** Replace a session's pinned links (OverlordSession record, survives restart). */
+  setSessionPins(ovrId: string, pins: Pin[]): boolean {
+    const prev = sessionStore.getByOverlordId(ovrId);
+    if (!prev) return false;
+    // Ticket and PR pins are the session's hand-picked tickets / PRs: they lead
+    // jiraKeys / prRefs. A removed pin takes its key along — the next transcript
+    // scan re-adds it if the conversation itself names it.
+    const removedKeys = new Set(pinnedJiraKeys({ pins: prev.pins }) ?? []);
+    for (const k of pinnedJiraKeys({ pins }) ?? []) removedKeys.delete(k);
+    const removedRefs = new Set((pinnedPrRefs({ pins: prev.pins }) ?? []).map(prRefKey));
+    for (const r of pinnedPrRefs({ pins }) ?? []) removedRefs.delete(prRefKey(r));
+    const next = { pins: pins.length ? pins : undefined, jiraKeysPinned: prev.jiraKeysPinned, prRefsPinned: prev.prRefsPinned };
+    const live = [...this.sessions.values()].find(s => s.overlordId === ovrId);
+    const baseKeys = (live?.jiraKeys ?? prev.jiraKeys)?.filter(k => !removedKeys.has(k));
+    const baseRefs = (live?.prRefs ?? prev.prRefs)?.filter(r => !removedRefs.has(prRefKey(r)));
+    const jiraKeys = orderJiraKeys(mergeJiraKeys(baseKeys, undefined, prev.jiraKeysDismissed, pinnedJiraKeys(next)), sanitizeTicketOrder(prev.ticketOrder));
+    const prRefs = mergePrRefs(baseRefs, undefined, prev.prRefsDismissed, pinnedPrRefs(next));
+    sessionStore.patch(ovrId, { pins: next.pins, jiraKeys, prRefs });
+    if (live) { live.jiraKeys = jiraKeys; live.prRefs = prRefs; }
+    this.onChange();
+    return true;
+  }
+
+  /** Replace a room's pinned links (room-config file). */
+  /** Rooms a session can be moved to — the ones in the office right now. */
+  listRooms(): Array<RoomRef & { sessionCount: number; repo?: string; gitBranch?: string; groups: string[] }> {
+    return this.getSnapshot().rooms.map(r => ({ id: r.id, name: r.name, cwd: r.cwd, sessionCount: r.sessions.length, repo: r.repo, gitBranch: r.gitBranch, groups: [...new Set(r.sessions.flatMap(s => s.group ? [s.group] : []))] }));
+  }
+
+  /**
+   * Show a session in another room (`room`: id, folder or name), or back in its
+   * own (`null`). Logical only: the process keeps running in its `cwd`; only
+   * the `roomCwd` override on the overlord record changes, so it survives
+   * /clear, resume and restart.
+   */
+  moveSessionToRoom(ovrId: string, room: string | null, group?: string | null):
+    | { ok: true; overlordId: string; room: RoomRef; home: boolean }
+    | { ok: false; status: 404 | 409; error: string; candidates?: RoomRef[] } {
+    const rec = sessionStore.getByOverlordId(ovrId);
+    if (!rec || rec.archive) return { ok: false, status: 404, error: 'session not found' };
+    const rooms = this.listRooms();
+    const homeRef = (): RoomRef => rooms.find(r => r.cwd === rec.cwd)
+      ?? { id: slugForCwd(rec.cwd), name: path.basename(rec.cwd) || rec.cwd, cwd: rec.cwd };
+    let target: RoomRef;
+    if (room === null) {
+      target = homeRef();
+    } else {
+      const m = matchRoom(rooms, room);
+      if ('candidates' in m) {
+        return m.candidates.length === 0
+          ? { ok: false, status: 404, error: `no room matches "${room}"` }
+          : { ok: false, status: 409, error: `"${room}" matches ${m.candidates.length} rooms — use the id or folder`, candidates: m.candidates };
+      }
+      target = m.room;
+    }
+    if (typeof group === 'string' && !rooms.find(r => r.cwd === target.cwd)?.groups.includes(group)) {
+      return { ok: false, status: 409, error: 'The selected group no longer exists in this room. Reopen Move to room to refresh.' };
+    }
+    const home = target.cwd === rec.cwd;
+    // One durable write and broadcast: clients never see the destination with
+    // the old group before the chosen one is applied. Omitted group preserves it.
+    sessionStore.patch(rec.overlordId, {
+      roomCwd: home ? undefined : target.cwd,
+      ...(group !== undefined ? { group: group ?? undefined } : {}),
+    });
+    this.onChange();
+    return { ok: true, overlordId: rec.overlordId, room: { id: target.id, name: target.name, cwd: target.cwd }, home };
+  }
+
+  /** A room's stored config changed outside this class (hidden flag): send
+   *  the snapshot now rather than with the next unrelated change, so every
+   *  device sees a room hidden or shown as it happens. */
+  roomConfigChanged(): void {
+    this.onChange();
+  }
+
+  setRoomPins(cwd: string, pins: Pin[]): void {
+    writeRoomConfig(cwd, { ...readRoomConfig(cwd), pins: pins.length ? pins : undefined });
+    this.onChange();
+  }
+
   setSessionIcon(sessionId: string, icon: WorkerIcon): boolean {
     let rec = sessionStore.getBySessionId(sessionId);
     const live = this.sessions.get(sessionId);
@@ -3346,7 +3712,19 @@ export class StateManager {
 
     this.undelete(sessionId);
 
-    const transcriptPath = findTranscriptPath(rec.cwd, sessionId) ?? findTranscriptPathAnywhere(sessionId);
+    // Both lookups key on a Claude session UUID under ~/.claude/projects, so a
+    // managed-provider session (codex writes to ~/.codex/sessions under an id
+    // of its own) only ever resolves via the path stored on its lineage entry.
+    const storedTranscriptPath = rec.lineage.history.find(h => h.sessionId === sessionId)?.transcriptPath;
+    const stored = storedTranscriptPath && fs.existsSync(storedTranscriptPath) ? storedTranscriptPath : undefined;
+    // Managed providers: the stored rollout wins. A ~/.claude/projects file
+    // under their sid is a stray link, and reading the rollout through that
+    // path parses it as an (empty) Claude transcript.
+    const managed = isManagedProvider(rec.provider);
+    const transcriptPath = (managed ? managedProviderTranscript(rec.provider, stored, rec.providerSessionId) : undefined)
+      ?? findTranscriptPath(rec.cwd, sessionId)
+      ?? findTranscriptPathAnywhere(sessionId)
+      ?? stored;
     if (transcriptPath) ensureShadow(rec.overlordId, sessionId, transcriptPath);
 
     let transcriptState: ReturnType<typeof readTranscriptState> | null = null;
@@ -3356,7 +3734,8 @@ export class StateManager {
 
     const existing = this.sessions.get(sessionId);
     if (existing) {
-      existing.state = 'closed';
+      // A note has no process to outlive — only the user closes it.
+      existing.state = existing.sessionType === 'note' && !rec.noteClosed ? 'waiting' : 'closed';
       if (transcriptState?.lastActivity) existing.lastActivity = transcriptState.lastActivity;
       this.onChange();
       return existing;
@@ -3367,13 +3746,15 @@ export class StateManager {
       sessionId,
       overlordId: rec.overlordId,
       sessionHistory: rec.lineage.history.map(h => ({ sessionId: h.sessionId, attachedAt: h.attachedAt })),
-      provider: rec.provider ?? 'claude',
+      provider: rec.sessionType === 'note' ? undefined : (rec.provider ?? 'claude'),
       providerSessionId: rec.providerSessionId,
       pid: 0,
       cwd: rec.cwd,
       startedAt,
-      state: 'closed',
-      lastActivity: transcriptState?.lastActivity ?? new Date(startedAt).toISOString(),
+      state: rec.sessionType === 'note' && !rec.noteClosed ? 'waiting' : 'closed',
+      lastActivity: transcriptState?.lastActivity
+        ?? (rec.sessionType === 'note' ? rec.lastActivity : undefined)
+        ?? new Date(startedAt).toISOString(),
       lastMessage: transcriptState?.lastMessage ?? rec.lastMessage,
       activityFeed: transcriptState?.activityFeed,
       model: transcriptState?.model ?? rec.model,
@@ -3382,6 +3763,8 @@ export class StateManager {
       isCompacting: false,
       proposedName: rec.proposedName,
       sessionType: rec.sessionType,
+      // Not persisted — re-derived from the transcript head on every boot.
+      ...(transcriptPath ? readTeammate(sessionId, transcriptPath) : undefined),
       color: rec.color,
       icon: rec.icon,
       subagents: [],
@@ -3394,8 +3777,10 @@ export class StateManager {
       bridgeMarker: rec.bridgeMarker,
       transcriptPath: transcriptPath ?? undefined,
       intent: rec.intent,
-      jiraKeys: mergeJiraKeys(rec.jiraKeys, transcriptState?.jiraKeys, rec.jiraKeysDismissed, rec.jiraKeysPinned),
-      prRefs: mergePrRefs(rec.prRefs, transcriptState?.prRefs, rec.prRefsDismissed, rec.prRefsPinned),
+      jiraKeys: orderJiraKeys(mergeJiraKeys(rec.jiraKeys, transcriptState?.jiraKeys, rec.jiraKeysDismissed, pinnedJiraKeys(rec)), sanitizeTicketOrder(rec.ticketOrder)),
+      prRefsAuthored: mergeWorkRefs(rec.prRefsAuthored, transcriptState?.prRefsAuthored, prRefKey, rec.prRefsDismissed),
+      branches: mergeWorkRefs(rec.branches, transcriptState?.branches, branchRefKey),
+      prRefs: mergePrRefs(rec.prRefs, transcriptState?.prRefs, rec.prRefsDismissed, pinnedPrRefs(rec), rec.prRefsAuthored),
       ...readReview(rec),
       historyOnly: rec.historyOnly,
       loadedAt: Date.now(),
@@ -3500,6 +3885,7 @@ export class StateManager {
           if (transcriptState.lastActivity && new Date(transcriptState.lastActivity) < oneDayAgo) continue;
 
           const proposedName = readProposedName(sessionId, transcriptPath);
+          const teammate = readTeammate(sessionId, transcriptPath);
           const subagents = readSubagents(cwd, sessionId, transcriptPath);
 
           const recoveredOvrId = this.generateOvrId();
@@ -3524,6 +3910,7 @@ export class StateManager {
             proposedName,
             ideName: undefined,
             sessionType: 'plain', // historical recovery — can't verify IDE parentage
+            ...teammate,
             color,
             subagents,
             needsPermission: false,

@@ -1,0 +1,20 @@
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.sep {
+  color: rgba(255, 255, 255, 0.2);
+}
+
+/* Neutral: nothing to do here needs no color. */
+.ok { color: rgba(255, 255, 255, 0.5); }
+.ahead { color: #e2b93b; }
+.behind { color: #60a5fa; }
+.dirty { color: rgba(255, 255, 255, 0.65); }
+.warn { color: #f59e0b; }

@@ -195,3 +195,310 @@ delete:
   (see CLAUDE.md).
 - **/clear detection** uses only PID-based mechanisms (live file changes,
   stale transcript poll, startup PID compare, UI-injected clears).
+
+## Background progress
+
+Zero-token progress for `Bash(run_in_background)` commands, rendered as cards
+in the chat feed under the launching tool call.
+
+```
+transcriptReader ─► backgroundTasks (outputFile) + <task-notification> <status>
+        │
+stateManager.refreshTranscript (3s poll) ─► progressStore.syncSession
+        │   stat outputFile → read appended bytes (≤64KB) → progressParser
+        │   append ~/.claude/overlord/progress/<sessionId>/<toolUseId>.jsonl
+        ▼
+Session.backgroundProgress ─► ProgressCard (DetailPanel) + BackgroundTasksPill
+GET /api/sessions/:sid/progress[/:toolUseId] ─► persisted cards / full history
+```
+
+- Marker: `::progress id=… label="…" step=N/M state=… [done|fail|stopped]:: msg`.
+  One row per `id`; other lines are plain text. Writer: `bin/ovr-watch`.
+- No timer of its own; reads are mtime-gated and incremental. Persisted lines
+  cap at 500 per task (markers always kept). Files are never auto-deleted.
+- A card ends on a notification, or when its task leaves the live list during
+  this process. Reloaded running cards wait for either, up to 6h.
+- Unfocused sessions carry only running cards (worker pill); the focused one
+  carries all, plus a REST fetch for persisted cards.
+
+### Push path (Codex, any process) and default agent rules
+
+Codex writes no background output file and sends no completion notification,
+so `ovr-watch` also POSTs each marker:
+
+```
+ovr-watch (OVERLORD_PTY_ID from the spawn env) ─POST /api/progress─► progressStore.ingestPushed
+   card key push:<watchId>; ends when every row is final, or stale (no line for
+   max(120s, 2×gap+60s)) → stopped
+progressNotify.flushProgressNotifications (3s poll) ─► one "[ovr-watch] …" line
+   injected into the session when idle (OVERLORD_PROGRESS_NOTIFY; default codex only)
+```
+
+Push cards have no tool call in the feed: they live in the dock while running
+and for 10 minutes after, then in history (`GET /api/sessions/:sid/progress`).
+
+Default rules for every new session come from `GET /api/agent-instructions`
+(stored in `~/.claude/overlord/agent-instructions.md`, edit with `PUT`):
+Claude Code pulls them through a `SessionStart` hook (`bin/agent-instructions-hook`,
+installed by `bin/install-agent-defaults --apply`); Codex reads the managed
+block Overlord keeps in `~/.codex/AGENTS.md` (synced on boot and on every PUT).
+
+## Pins
+
+Links (ticket, PR, branch, any URL) pinned to a session or a room. Room pins show in
+the room panel (`PinBar`). Session pins share one header bar with the session's
+detected tickets and PRs (`ActiveTicket` + `WorkBar` in `DetailPanel`).
+
+**Pins are the hand-picked half of a session's tickets and PRs.** Ticket pins lead
+`jiraKeys` and PR pins lead `prRefs` (`pinnedJiraKeys` / `pinnedPrRefs` feed
+`mergeJiraKeys` / `mergePrRefs` as the pinned list), so a pinned ticket reaches the
+office card, search and the Jira fetch like a detected one. The inline `+` in the
+conversation creates a pin; `×` on a ticket/PR chip dismisses it and drops its pin;
+removing a pin drops its key until the transcript names it again. Pins survive
+`/clear`. The legacy `jiraKeysPinned` / `prRefsPinned` are still read, no longer
+written (except `jiraKeysPinned` when no Jira base URL is set).
+
+```
+bin/ovr pin add|ls|rm ─► GET|POST /api/pins, DELETE /api/pins/:id
+   target: {overlordId | ptyId | sessionId} (+ room: true) | {cwd}
+   session pins → OverlordSession.pins (sessionStore record) ─► Session.pins in snapshot
+   room pins    → room-config file `pins`                     ─► Room.pins in snapshot
+```
+
+- Pure logic in `server/src/session/pins.ts`: `classifyPinUrl` derives kind + title
+  from the URL (no network), same URL = update, max 30 per target, `http(s)` only.
+- `ovr` targets `$OVERLORD_PTY_ID`, else the nearest ancestor pid `/api/resolve` knows.
+  `/api/resolve?ptyId=` exists for this — it does not need `~/.claude/sessions/{pid}.json`.
+- Agents learn about `ovr pin` from the default agent rules and the `overlord-pins` skill
+  (`skill-templates/overlord-pins`, linked by `bin/install-agent-defaults --apply`).
+
+**TODO pins** (`kind: 'todo'`, text in `text`, `url: ''`) are a checklist, not chips:
+`TodoList` in the session context panel and the room panel; `PinBar` skips them. They
+dedupe by text, have their own cap (50, apart from the 30 link pins), and carry
+`done` / `doneAt` / `doneBy: 'user' | 'agent'`. `PATCH /api/pins/:id {done, by}` checks
+one off; `ovr todo add|ls|done|undo|rm` is the agent side (`done` sends `by: 'agent'`,
+shown as an "agent" tag). The default agent rules tell agents to check items off.
+
+Each TODO has an `owner`: absent = the user's, `'agent'` = the agent's (bot icon in the
+row; click it to hand the item over). Ownership is a label only — anyone checks any item.
+`POST /api/pins {kind:'todo', owner}` sets it (default user, also from the CLI);
+`PATCH /api/pins/:id {owner}` reassigns. `TodoList` has All / User / Agent tabs; a new
+item belongs to the active tab's owner (All → user). Agent side: `ovr todo add --agent`,
+`ovr todo ls --agent|--user`, `ovr todo assign <id> agent|user`.
+
+## Moving sessions between rooms
+
+A room is a folder: sessions are grouped by `cwd`. A session can be shown in another
+room without touching its process — the move is **logical**.
+
+- **Optional group:** Move to room offers the destination’s existing groups (from `GET /api/rooms`). `POST /api/sessions/room` accepts `group`: omit to preserve the current group, `null` to ungroup, or an existing destination group name. The room and group are saved together; a vanished group returns 409 without moving the session.
+- **Storage:** `OverlordSession.roomCwd` (absent = home room). It lives on the overlord
+  record, so it survives `/clear`, `/compact`, resume and restart.
+- **Grouping:** `getSnapshot` groups by `roomCwd ?? cwd`, reading overrides in its
+  existing `listActive()` walk. `Session.roomCwd` reaches the client only when it
+  differs from `cwd`.
+- **What does not move:** spawn, resume, transcript paths and session matching keep
+  using `cwd`. The room header shows the target room's branch and PR; the detail panel
+  header shows a "runs in `<folder>`" chip on a moved session.
+- **Room-scoped actions follow the shown room:** anything room-scoped must go through
+  `sessionRoomCwd(rec)` (`roomConfig.ts`), not `rec.cwd` — `ovr pin --room`,
+  `ovr todo --room`, and the archive slug.
+- **API:** `GET /api/rooms`; `POST /api/sessions/room` `{ overlordId | ptyId | sessionId,
+  room: <id | folder | name> | null }` (`null` = home). 404 unknown, 409 ambiguous name
+  with `candidates`. Targets are the rooms currently in the office; a move never
+  creates a room.
+- **UI:** session menu → *Move to room…* (`RoomPicker` in `DeskMenu.tsx`).
+- **CLI:** `ovr room ls`, `ovr room move <room>`, `ovr room move --home`.
+- **Wrong-room hint:** when none of a session's own PRs (`ownPrRefs` + `buildWorkRows`) is
+  in the room's repo (`Room.repo`, read from `prCache`'s origin cache — no extra spawn),
+  the Pins tab's PR section shows a small *Move to <room>* button for a room with that
+  repo checked out, preferring the one on the PR's head branch (`lib/roomMismatch.ts`,
+  `RoomMismatchNotice.tsx`). The reason is in the tooltip; no matching room → nothing shown.
+
+## Lazy MCP
+
+Opt-in (`settings.json` → `lazyMcp.enabled`, Settings → Integrations → MCP
+Servers; `OVERLORD_LAZY_MCP=0` forces off). Cuts the per-session cost of stdio
+MCP servers that most sessions never call — `chrome-devtools-mcp` was ~100 MB
+per idle session.
+
+```
+claude ──stdio──▶ overlord-lazy-mcp ──(first tools/call)──▶ chrome-devtools-mcp ──CDP──▶ Chrome :9223
+                  answers initialize + tools/list               one per session        shared, started on demand
+                  from <name>.cache.json
+```
+
+- **Spawn hook.** `ptyManager.spawn` → `withLazyMcpConfig()` (`pty/lazyMcp.ts`)
+  appends `--mcp-config ~/.claude/overlord/lazy-mcp/mcp-config.json` to every
+  claude spawn (new, resume, fork, auto-resume). A server in that file replaces
+  the same-named entry from `~/.claude.json` for that session — verified, only
+  the shim starts — so the global entry can stay for sessions started outside
+  Overlord. Missing binary or any error → args unchanged; a spawn is never blocked.
+- **Shim** (`packages/lazy-mcp`, Go). Cache hit → handshake and lists served
+  locally, no child. First other request → ensure Chrome (shared mode), spawn
+  the real server, replay the client's `initialize` under an internal id, send
+  `notifications/initialized`, then pipe lines both ways. Cache miss → same
+  activation at `initialize`, then fetch the announced lists and write the
+  cache. Cache key = resolved executable path + size + mtime + args, so an npm
+  upgrade or a browser-mode change rebuilds it. Real server exit → in-flight
+  calls get a JSON-RPC error, next call respawns. stdin EOF → kill the child's
+  process group (chrome-devtools-mcp starts a watchdog).
+- **Browser modes** (per server): `shared` → `--browserUrl` + shim launches
+  Chrome detached on `sharedBrowser.port` / `userDataDir` (default
+  `~/.cache/overlord-chrome`) if nothing answers; it survives sessions and
+  Overlord restarts, logins are shared. Default port 9223, not 9222: a normal
+  Chrome with remote debugging on (chrome://inspect) holds 9222 and 404s
+  `/json/version`; the shim reports such a port as taken instead of launching.
+  `isolated` → `--isolated`. `none` → args as-is.
+- **Status.** `GET /api/lazy-mcp` — one `ps` per request, never on a timer:
+  shim count, how many started the real server, cache presence, same-named
+  entries in `~/.claude.json`.
+- **Logs.** `~/.claude/overlord/lazy-mcp/<name>.log`, truncated past 1 MiB.
+
+## Mute agents' voice
+
+Agents and skill scripts speak with macOS `say`. `bin/say` is a shim linked as
+`~/.local/bin/say` by `install-agent-defaults` (that dir must precede `/usr/bin` on
+PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-muted`
+(1 s timeout):
+
+- **not muted / server down** → runs `/usr/bin/say "$@"` as a child and waits (fail-open: an alert is never lost because Overlord is off);
+- **no `-v` and Polish text** (diacritics or common Polish words) → adds `-v <first pl_PL voice>`
+  from `say -v '?'` (e.g. Zosia); the default voice is usually English. Other text keeps the default;
+- **`-o` / `--output-file`** → always the real `say` (renders a file, no audio);
+- **muted** → no sound; prints `🔇 say (muted): <text>` and `POST /api/speech/muted-say`
+  with `ptyId` (`OVERLORD_PTY_ID`) or, failing that, the nearest ancestor pid
+  `/api/resolve` knows. `stateManager.addMutedSpeech` adds an `ActivityItem` of kind
+  `'speech'` to `session.mutedSpeechItems` (in memory, last 50), merged into
+  `activityFeed` by time on every transcript refresh (`mergeByTime`), and into
+  `/activity-before` pages (the snapshot carries only the feed tail). DetailPanel shows it
+  as an assistant bubble headed "🔇 said aloud — muted";
+- **muted mid-sentence** → muting (any path) fires `installStopSpeechOnMute`
+  (`server/src/speech/stopAgentSpeech.ts`): `pkill -f '^(/usr/bin/)?say( |$)'` kills the
+  real `say` at once. The shim runs as `bash …/say`, so it survives, sees its child die
+  (status > 128) with mute on, and swallows the text as above.
+
+Toggle: `settings.agentSpeechMuted` — header speaker button, Settings → Voice, or
+`ovr mute on|off|status`. The default agent rules tell agents not to work around it.
+
+**Heard speech is shown too.** After a `say` finishes aloud the shim reports it in the
+background (`muted-say` with `heard: true` → item `speechMuted: false`), so a phone user,
+who cannot hear the laptop, still reads it. Bubbles are tagged "🔊 said aloud" or
+"🔇 said aloud — muted" (desktop `DetailPanel`, phone `feedModel` → `Conversation`). Items
+without the flag are muted (older).
+Not covered: `/usr/bin/say` by absolute path, and processes whose PATH lacks
+`~/.local/bin` (launchd, cron).
+
+## macOS speech
+
+Voice input has two speech-to-text engines, picked in Settings → Voice → Speech engine (`voiceInput.provider`):
+
+- `webspeech` (default): Chrome's Web Speech API in the browser. Audio goes to Google. Chrome only.
+- `macos`: Apple on-device `SFSpeechRecognizer` in a native helper on the server's Mac. Audio stays local. Works in any browser.
+
+Flow for `macos`:
+
+```
+MacSpeechProvider (client) ──speech:start|stop|reset──▶ wsHandler ──▶ MacSpeechRelay ──stdin JSON──▶ overlord-speech
+          ▲                                                                                        │
+          └──── window 'overlord:speech' ◀── useOfficeData ◀── speech:result|error ◀──stdout JSON──┘
+```
+
+- Each socket (browser tab) gets its own helper process, started on its `speech:start` and killed on its `speech:stop` or disconnect. A shared helper let one tab's `reset` wipe the utterance another tab was capturing.
+- The helper sends the full utterance text on every event, the same contract as `WebSpeechProvider`. Apple ends recognition tasks on its own; the helper restarts them and carries finalized text forward.
+- `requiresOnDeviceRecognition` is always on. A language with no on-device model fails with an error, never a silent cloud fallback. `overlord-speech --selftest <lang>` reports support. On macOS 15, `en-US` is on-device; `pl-PL` is not.
+- macOS permissions (Microphone, Speech Recognition) go to the app that launched the server (Terminal, iTerm, IntelliJ). The Info.plist with the usage strings is embedded in the binary by `build.sh`; without it macOS kills the helper on first mic access.
+- `GET /api/speech/mac` → `{available, reason?}` (darwin + binary built). Settings disables the option when unavailable.
+- The voice agent (wake/stop words) still runs in the browser, so an Overlord tab must be open.
+
+## Mic languages
+
+- `voiceInput.languages` (Settings → Voice → Recognition → Languages): comma-separated BCP-47 tags the mic switches between, default `en-US, pl-PL`, max 8; invalid tags are dropped by `sanitizeVoice`. `voiceInput.lang` is the one in use on the laptop.
+- Laptop: a chip left of the composer mic (`VoiceLangChip` in `DetailPanel.tsx`). Two languages: a click switches; more: a native menu. It writes `voiceInput.lang`, or the session's `voiceOverride.lang` when that session has one.
+- Phone: the listening bar's language buttons come from the same list (`/api/settings`, fetched once per page). The choice stays per device (`overlord:mobileDictationLang`); a language dropped from the list falls back to the browser's, then the first.
+- Labels: primary subtag in capitals (`PL`); two variants of one language show the full tag (`parseLanguages` in `lib/voiceConfig.ts`).
+- With the `macos` engine a tag needs an on-device model (see above): `pl-PL` has none on macOS 15. `voiceInput.macFallback` (default on; Settings → Voice, under the engine) then runs that language on Chrome's engine instead: `GET /api/speech/mac/lang?lang=` asks the helper's `--selftest` once per language (cached), and `effectiveEngine()` in `lib/voiceConfig.ts` picks the engine `useVoiceAgent` gets. The language chip's tooltip says "via Chrome".
+
+## Remote access
+
+Overlord stays on the laptop; a phone reaches it over Tailscale. The server keeps its loopback bind and needs no token: only devices in the user's tailnet can connect.
+
+- `tailscale serve --bg "http://[::1]:5173"` publishes the Vite dev server at `https://<machine>.<tailnet>.ts.net` (needs MagicDNS and HTTPS certificates enabled in the Tailscale admin console). The bare `5173` form proxies to `127.0.0.1` and returns 502: Vite listens on the IPv6 loopback only. **Never `tailscale funnel`** — that is the public internet, and the API is a terminal with no login.
+- The client opens its WebSocket on the page's own origin (`lib/wsUrl.ts` → `/ws`, proxied by Vite), never `localhost:3173`.
+- Vite accepts the hostname through `server.allowedHosts: ['.ts.net']`.
+- `originGuard` rejects the tailnet name until it is listed in `~/.claude/overlord/remote-hosts` (one hostname per line, read at boot; restart the server after editing). A listed name is accepted as `Host` — the Vite proxy forwards the original one — and as an `https://` origin. `OVERLORD_ALLOWED_ORIGINS` / `OVERLORD_ALLOWED_HOSTS` still work, but a server restarted from a shell without them locks the phone out with 403, which is why the file exists.
+- Every device in the tailnet gets full terminal access. On a shared tailnet, restrict the machine with Tailscale ACLs.
+- The laptop must be awake. There is no mobile layout yet.
+
+## Shared room order
+
+Room order and per-room session order are the same on every device. They used to live only in localStorage, which is per origin: the laptop (`localhost:5173`) and a phone (tailnet hostname) each kept their own.
+
+- Stored in `GlobalSettings.roomsListOrder` / `roomSessionOrder` (`globalSettingsStore.ts`), validated by `sanitize()` (strings, 500 entries max), sent to clients in `snapshot.settings`.
+- Client: `lib/syncedLayoutStore.ts` backs `useRoomsListOrder` and `useRoomOrder`; `useLayoutSync(snapshot.settings)` feeds the server value in. Mounted by both app shells.
+- Server value present → the client adopts it and never pushes in response. Absent → only a loopback origin seeds it, so a phone cannot win that race with an order it built from the snapshot.
+- A local change PATCHes `/api/settings` after 300 ms. Until that lands (plus 1 s), incoming values are ignored — a snapshot built before the PATCH would undo the change.
+- Still per device: hidden rooms' local overlay, collapsed groups, panel sizes.
+
+## Mobile shell
+
+A phone gets its own interface, `packages/client/src/mobile/`: a session list and one conversation. `main.tsx` picks the shell with `useShell()` and lazy-loads it, so a phone never downloads the office (terminal, editors, speech).
+
+- **When:** viewport ≤ 820 px. `?desktop=1` / `?mobile=1` force a shell and are remembered in `overlord:shellOverride`; `?shell=auto` forgets.
+- **Shared with the desktop:** `useOfficeData` (same WebSocket, in lite mode — below), `useMarkSeenOnOpen`, `QuestionPrompt` (restyled through its `styles` prop by `question.module.css`), `renderMarkdown`. Sending uses the desktop's `terminal:inject`; permission answers and Stop use `POST /api/sessions/:id/inject`.
+- **Read on phone:** `useMarkSeenOnOpen(..., {autoReadVisible: true})` marks a completed turn read after 300 ms in the visible open conversation, including while dictating. Hidden tabs stay unread; switching away cancels the pending mark. After the review POST succeeds, `confirmRead` updates the local snapshot immediately instead of waiting for a throttled WS tick (up to 30 s while idle). Receipts carry the displayed-message fingerprint locally so a late acknowledgement cannot mark a newer reply read. The desktop keeps its interaction requirement for a turn that ends while already open. A route that arrives before its snapshot retains its opening intent until the session is loaded.
+- **List** (`groupSessions.ts`): every visible room in the shared order (also one with no live session), sessions in desk order, plus pinned "Starred" and "waiting for you" sections. Each room has a "⋯" menu (New session — quick spawn, opened once it appears; Hide room) and an "Inactive" group, last, loaded from `GET /api/lite/inactive?room=` when opened. Hidden rooms sit in a folded "Hidden rooms" section with Show; the flag is the room config's `hidden`, so the desktop follows (`seedFromServer` applies a server-side flip after the first sighting).
+- **Conversation:** opens on your last message with the reply below it (read long answers from the start); while the agent works it follows the end. ↑ / ↓ jump buttons appear only while scrolling and only when they lead somewhere (start of the message you are in / latest). The steps row the agent is on is violet with moving dots. A closed session (from "Inactive") reads its transcript via `activity-before` and shows "Resume session" instead of the composer; the lite snapshot sends it because it is the focused one. The bottom "⋯" is session-only: Notes, Details, Stop, Close, Archive. A direct star button is in the session header; its confirmed change updates the carousel locally without waiting for the WS interval.
+- **Feed** (`feedModel.ts`): user and assistant messages; tool calls, thinking and harness-authored user content collapse into one "N steps" row per stretch. The server sends only the last 60 items; "Show earlier" raises the limit by 60.
+- **Readability:** sizes are `rem` of the 16 px root. Nothing under 0.83rem, state shown by glyph + word + colour, touch targets ≥ 48 px, no shadows or animation.
+- **Menu scope:** the crown at the top left opens `AppMenu` (New session, update/data preferences, global agents’ voice mute, desktop view); the lower ⋯ opens only conversation actions. New session uses the active conversation’s room, or offers a room picker on the list. The star at the top right toggles only the current session; it replaces the app hamburger, so the header keeps two controls. Update/data preferences remain per device, voice mute applies to all sessions.
+- **Phone navigation:** the session title/room/status stay at the top; Back to sessions, previous/next view arrows and the session menu are in a compact bottom bar. Horizontal swipes across the conversation or session list cycle through a loop of list → starred sessions → list (both directions), in the shared list order. Inputs, menus, selections, code blocks, horizontal scroll areas and screen-edge system gestures are excluded. Vertical scrolling stays native. Session-to-session swipes replace the hash history entry so Back returns to the list. The jump-to-latest controls are anchored inside the conversation viewport, above the composer/navigation even when the input grows. Dictation follows the newest words inside the textarea without focusing it or opening the keyboard; manual edits retain normal scrolling.
+- **Composer:** Enter is a new line, only the button sends. Drafts are kept per session in sessionStorage. The viewport meta sets `interactive-widget=resizes-content` so the composer stays above the keyboard.
+
+### Lite snapshot (phone data use)
+
+The full snapshot is 250–600 KB re-sent several times a second — about 190 kB/s measured, 680 MB an hour. A phone connects to `/ws?lite=1` and gets a different stream:
+
+- **Payload:** `toLiteSnapshot()` (`session/liteSnapshot.ts`) — a strict subset of the full snapshot, same field names. Live agent sessions only (no closed, raw or note), ~12 fields each, a 140-char preview; rooms with none are dropped. The focused session carries the last `feedLimit` feed items (default 60, `snapshot:focus {feedLimit}`), without tool input/result payloads, plus `feedOffset` so the client keys rows by absolute index. Settings shrink to the shared order, filtered to the rooms sent.
+- **No timestamp** in the payload, so unchanged state serializes identically and is not re-sent (`LiteClient.lastPayload`).
+- **Rate:** per-phone update interval, default Auto: 2 s (`LITE_MIN_INTERVAL_MS`) while the focused agent works, at least 30 s while idle; on the list any working agent keeps the faster rate. Working/idle transitions wake the stream, so completion and permission prompts do not wait for the idle timer. A fixed interval is also available, configurable from 2–300 s via the list’s update button or conversation menu → Update frequency. Stored on that device in `overlord:mobileUpdateSeconds` and `overlord:mobileAutoUpdates`. The connection URL declares `intervalMs` and `autoUpdates=1` before the first snapshot; `snapshot:focus {minIntervalMs, autoUpdates}` updates it live and after reconnect. The server clamps the value and coalesces background changes until that client’s interval ends; opening a conversation and loading earlier messages still fetch immediately.
+- **Starred status dots:** the bottom carousel shows one colored dot per starred conversation, in carousel order, with a ring on the open one. New phone clients opt in with `/ws?lite=1&delta=1`. After a full baseline, `snapshot:lite-update` sends only the changed focused session and/or `{sessionId,status}` updates for other starred sessions; off-screen reply text and tool content are not streamed. Focus/list changes, reconnect and roster changes refresh the full baseline. Older clients keep full lite snapshots. Auto stays at its active interval while either the focused or any starred agent works. Status-only updates preserve the focused session/feed references and skip turn-state hysteresis for cached off-screen sessions.
+- **Network-aware Auto:** the phone’s `useMobileNetwork` observes `navigator.connection` changes. Wi-Fi/Ethernet use the chosen active interval (default 2 s); cellular, unknown networks and browser Data Saver use at least 10 s. Speed classes such as `effectiveType: '4g'` never imply Wi-Fi. Browsers without network-type reporting use the conservative interval; Update frequency → Connection offers a per-device Auto/Wi-Fi/Mobile override (`overlord:mobileNetworkMode`). Changing networks updates the live server interval without reconnecting. Fixed manual intervals bypass this policy.
+- **Nothing else:** no `terminal:*` links, no archive/artifact events. `broadcastRaw` passes only `session:replaced` and `server:shutdown` to lite clients.
+- **Compression:** `permessage-deflate` for remote clients. An `upgrade` listener registered ahead of ws's own drops the extension offer for loopback hosts, so local tabs stay uncompressed (ws reads the offer before `verifyClient`).
+- The phone sorts with the order from the snapshot and never feeds it into the synced stores — a filtered order written back would truncate the real one.
+
+**Server logs are on demand for every client:** `log:history` and `log:entry` go only to sockets that sent `logs:subscribe` (the LogsPage). They used to be pushed to every tab, 100 KB of history per connect.
+
+## Starred sessions
+
+A session can be starred; starred sessions are listed in a virtual "Starred" room above the room chips and stay in their own room as well.
+
+- **Data:** `OverlordSession.starred` (same path as `group`: `stateManager.setSessionStarred` → `sessionStore.patch`), so it follows the lineage across /clear, resume and restart and is shared by every device. `PUT /api/sessions/:sessionId/star` with `{starred: boolean}`. Sent in the full and the lite snapshot.
+- **Desktop** (`RoomTabs.tsx`): the virtual tab `STARRED_ROOM_ID` is drawn before the real ones, only when something is starred. Not draggable or hideable; folds like a room. Rows come from `roomsForStarred(rooms, allRooms)` — listed rooms in order, then the rest — so a starred session in a hidden room is reachable. A starred session stays listed after it closes (like a grouped one). Toggle: session menu (`DeskMenu`) or right-click on a row. Needs `showRoomTabSessions` on, like every session row.
+- **Phone:** a "Starred" section at the top of the list (`groupSessions().starred`), and a star button in the conversation header. Live sessions only.
+
+
+## Title & summary aside
+
+The composer menu's "Generate a title" and "Summarize this conversation" do not prompt the session's agent. `POST /api/sessions/:id/side-task {kind}` answers 202 and runs a hidden `claude -p` in the query worker (`ai/sideTasks.ts` → `runClaudeQuery`, priority, no MCP). Its input is a text excerpt of the transcript: user and assistant text only (no tool calls/results, thinking or `isMeta`), the newest ~40k chars plus the first user message, with the session's ticket keys and branch.
+
+- Title → `stateManager.applySideTitle` (same `nextNameForTitle` rename as the `<<overlord:title>>` sentinel).
+- Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (full history, oldest first). Q&A → Summary shows all saved summaries newest first with dates; generating a new one preserves earlier entries. The focused snapshot carries `summaryHistory`, while other sessions carry only `lastSummary`. `/clear` drops them.
+- `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
+- Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.
+
+## Clickable prompt links
+
+An agent may write `[label](ask:<url-encoded prompt>)`. The feed (`detail/markdown.ts`) and the phone (`lib/renderMarkdown.ts`, before DOMPurify, which drops unknown schemes) turn it into a `button.askLink[data-ask-prompt]` (`lib/askLink.ts`). A click inside `[data-ask-scope]` — assistant messages only — sends the prompt through the composer's normal send (`sendText` / phone `send`); elsewhere the chip is inert text. Refused prompts (empty, > 2000 chars, leading `/` or `!`) and links in code stay plain text. Agents learn the format from the default agent instructions ("Clickable follow-ups").
+
+## Antigravity provider
+
+`provider: 'antigravity'` runs Google's Antigravity CLI (`agy`) in a managed PTY, like Codex and OpenCode (`isManagedProvider()` in `server/src/types.ts`). Code: `server/src/session/antigravitySession.ts` (spawn, resume, capture) and `antigravityTranscript.ts` (feed, state).
+
+- **Spawn:** `agy --model gemini-pro-orchestrator-argon --dangerously-skip-permissions`. **Resume:** `agy --conversation <id> …`, falling back to `--continue`.
+- **Conversation id by PID, never by cwd:** the agy process keeps `~/.gemini/antigravity-cli/presence/<id>.lock` open; `lsof` over the PTY pid and its children finds it. Polled 1 s × 30, then every 10 s until linked or closed.
+- **Transcript:** `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`, one line per DONE step: `USER_INPUT` (text inside `<USER_REQUEST>`), `PLANNER_RESPONSE` (text and/or `tool_calls`), `GENERIC` (tool output, in call order). Tools map onto the feed's Bash / Read / Write / LS / Grep / Glob rows.
+- **State:** a step is written only when done, so a turn is open (working) after your message, a tool call or a tool output, and ends with a text reply without tool calls. An open turn idle for `OPEN_TURN_MAX_SEC` (600 s) reads as waiting.
+- **PTY host:** adopted antigravity PTYs are revived by PTY id and get the transcript capture again (`index.ts`).
+

@@ -1,0 +1,51 @@
+/* Context-column view switch: cards / session notes / room notes / global notes. */
+.viewSwitch {
+  display: flex; padding: 2px; gap: 2px; flex-shrink: 0;
+  border-radius: 6px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.06);
+}
+.viewSwitch button {
+  flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font: 500 12.5px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.55);
+  background: transparent; border: none; border-radius: 4px; padding: 7px 5px; cursor: pointer;
+}
+.viewSwitch button:hover { color: rgba(255,255,255,.8); }
+.viewSwitch button.viewActive { color: rgba(255,255,255,.92); background: rgba(255,255,255,.1); }
+
+/* Notes fill the rest of the column; the editor scrolls inside. */
+.notesView {
+  flex: 1; min-height: 320px; display: flex; flex-direction: column;
+  margin: 0 -4px; border: 1px solid rgba(255,255,255,.06); border-radius: 6px; overflow: hidden;
+}
+.loading { margin: 8px 0 0; color: #858590; font-size: 13px; }
+
+/* Dot on a notes tab whose notes hold text. */
+.filledDot {
+  display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: 2px;
+  border-radius: 50%; background: #d4af37;
+}
+
+/* Notes' Session / Room / Global open as a second row under the Notes tab:
+   the active Notes pill runs down into the row, so the three read as parts
+   of Notes, not as more navigation. */
+.viewSwitchBox { display: flex; flex-direction: column; flex-shrink: 0; }
+.viewSwitchOpen .viewSwitch { border-bottom-right-radius: 0; padding-bottom: 0; }
+.viewSwitchOpen .viewSwitch button.viewActive {
+  border-radius: 4px 4px 0 0; padding-bottom: 9px; background: rgba(255,255,255,.1);
+}
+.scopeSwitch {
+  /* Only as wide as its three words, hung right under Notes. */
+  align-self: flex-end; display: flex; gap: 2px; padding: 2px 4px;
+  margin-top: -1px;
+  background: linear-gradient(rgba(255,255,255,.1), rgba(255,255,255,.1)), rgba(255,255,255,.04);
+  border: 1px solid rgba(255,255,255,.06); border-top: none;
+  border-radius: 0 0 6px 6px;
+}
+.scopeSwitch button {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  white-space: nowrap; padding: 5px 8px; cursor: pointer;
+  font: 500 12px/1 'Inter', system-ui, sans-serif; color: rgba(255,255,255,.6);
+  background: transparent; border: none; border-radius: 4px;
+}
+.scopeSwitch button:hover { color: rgba(255,255,255,.9); background: rgba(255,255,255,.05); }
+.scopeSwitch button.scopeActive { color: #fff; background: transparent; box-shadow: inset 0 -2px 0 #d4af37; border-radius: 0; }
+.notesTabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }

@@ -70,11 +70,14 @@
 .panelSearchWrap {
   display: flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .panelSearchInputWrap {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 5px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -102,7 +105,10 @@
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 12px;
   width: 150px;
+  min-width: 40px;
+  flex: 0 1 auto;
   padding: 2px 0;
+  text-overflow: ellipsis;
 }
 
 .panelSearchInput::placeholder {
@@ -223,7 +229,7 @@
   right: 0;
   top: 0;
   height: 100vh;
-  background: #0e0e18;
+  background: #151521;
   border-left: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   flex-direction: column;
@@ -236,6 +242,24 @@
 
 .panelOpen {
   transform: translateX(0);
+}
+
+/* "Bottom" dock (portrait / horizontal split): full width, pinned under the
+   Office header (56px); room tabs and rooms stack below it. */
+.panelBottom {
+  top: 56px;
+  bottom: auto;
+  /* Right of the room chip column (set by Office) and of the search panel
+     while it is open (set by AdvancedSearchPopup). */
+  left: max(var(--side-tabs-width, 0px), var(--search-panel-width, 0px));
+  right: 0;
+  border-left: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  transform: translateY(calc(-100% - 56px));
+}
+
+.panelBottom.panelOpen {
+  transform: translateY(0);
 }
 
 .emptyPanel {
@@ -284,6 +308,18 @@
   background: rgba(167, 139, 250, 0.35);
 }
 
+/* Bottom dock: the drag edge is the panel's bottom border. */
+.resizeHandleTop {
+  top: auto;
+  bottom: 0;
+  /* Reaches under the room chip column too: the whole width drags. */
+  left: calc(-1 * var(--side-tabs-width, 0px));
+  right: 0;
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
+}
+
 .colorStrip {
   height: 5px;
   flex-shrink: 0;
@@ -306,36 +342,11 @@
   opacity: 0.85;
 }
 
-.closeButton {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #e8e8e8;
-  font-size: 18px;
-  line-height: 1;
-  width: 28px;
-  height: 28px;
-  border-radius: 4px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition: background 150ms;
-  z-index: 1;
-}
-
-.closeButton:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
 .panelHeader {
   flex-shrink: 0;
-  padding: 16px 52px 0 24px;
+  padding: 16px 24px 0 24px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  background: #0e0e18;
+  background: #151521;
   z-index: 1;
 }
 
@@ -375,6 +386,20 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Branch/PR badge + session burger at the right end of the name row, beside
+   the close button. Lives in the name row so the chip rows below keep full width. */
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-left: auto;
+}
+/* The session menu (last) never shrinks; the search box gives way instead. */
+.headerActions > :last-child { flex-shrink: 0; }
 
 .currentTaskCard {
   display: flex;
@@ -417,63 +442,6 @@
 .headerSummaryText {
   font-size: 12px;
   font-style: normal;
-}
-
-.intentEmpty {
-  color: rgba(200, 200, 220, 0.38);
-  font-style: italic;
-}
-
-/* Manual intent regeneration. Hidden at rest so the header stays quiet;
-   revealed on hover of the Intent line, or whenever it is mid-refresh. */
-.intentRefresh {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  color: rgba(200, 200, 220, 0.45);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
-}
-
-.currentTaskLine:hover .intentRefresh,
-.intentRefresh:focus-visible {
-  opacity: 1;
-}
-
-.intentRefresh:hover {
-  color: #d4af37;
-  background: rgba(212, 175, 55, 0.12);
-}
-
-.intentRefreshError {
-  color: rgba(224, 108, 117, 0.85);
-  opacity: 1;
-}
-
-.intentRefreshSpinning {
-  opacity: 1;
-  color: #d4af37;
-  cursor: default;
-  animation: intentSpin 900ms linear infinite;
-}
-
-.intentRefreshSpinning:hover {
-  background: transparent;
-}
-
-@keyframes intentSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }
 
 .currentTaskRegenBtn {
@@ -760,6 +728,53 @@
   font-weight: 500;
 }
 
+/* "Check now" affordance in the Tickets / Pull requests label. Dim until the
+   row is hovered so it never competes with the chips themselves. */
+.metaRefresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 5px;
+  vertical-align: -4px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #555;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.field:hover .metaRefresh,
+.metaRefresh:focus-visible,
+.metaRefreshBusy {
+  opacity: 1;
+}
+
+.metaRefresh:hover {
+  color: #e8e8e8;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.metaRefresh:disabled {
+  cursor: default;
+}
+
+.metaRefreshBusy {
+  color: #888;
+}
+
+.metaRefreshBusy svg {
+  animation: meta-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes meta-refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
 .fieldValue {
   color: #e8e8e8;
   word-break: break-all;
@@ -797,10 +812,12 @@
 .assistantPill {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
-  padding: 2px 10px;
+  box-sizing: border-box;
+  height: 20px;
+  border-radius: 5px;
+  padding: 0 8px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.04em;
 }
 
@@ -810,16 +827,25 @@
   color: #93c5fd;
 }
 
+/* Assistant colors stay clear of the state colors: violet = working,
+   green = waiting, amber = seen, teal = background work. */
 .assistantPillClaude {
-  background: rgba(167, 139, 250, 0.12);
-  border: 1px solid rgba(167, 139, 250, 0.3);
-  color: #c4b5fd;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
 }
 
 .assistantPillOpencode {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  color: #86efac;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+
+/* Gemini's rose, clear of the state colors and of Codex blue. */
+.assistantPillAntigravity {
+  background: rgba(236, 72, 153, 0.12);
+  border: 1px solid rgba(244, 114, 182, 0.32);
+  color: #f9a8d4;
 }
 
 .statusDot {
@@ -853,12 +879,24 @@
 
 .stateBadge {
   font-family: 'Inter', system-ui, sans-serif;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 3px;
+  height: 20px;
+  line-height: 18px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  /* Fixed width for every state (THINKING is the longest), so the chips
+     after it never move on a state change. */
+  display: inline-block;
+  box-sizing: border-box;
+  width: 84px;
+  vertical-align: middle;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
 }
 
 /* Message box */
@@ -1096,6 +1134,21 @@
   cursor: default;
 }
 
+/* Session shown in a room other than the folder it runs in. */
+.movedHint {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.1);
+  color: #fbbf24;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+}
+
 .roomCrumbClickable {
   cursor: pointer;
   border-radius: 4px;
@@ -1133,6 +1186,13 @@
   border: 1px solid transparent;
   padding: 0 4px;
   margin: 0;
+  cursor: text;
+  border-radius: 4px;
+}
+
+.sessionName:hover {
+  border-color: #333;
+  background: #1a1a1a;
 }
 
 .nameInput {
@@ -1259,14 +1319,52 @@
   border-bottom-right-radius: 5px;
 }
 
-.transcriptBubbleCompact {
-  max-height: 200px;
+/* A message right after tool calls is capped. The scroll is on the inner box so
+   the bubble keeps `overflow: visible` and its top-edge tools are not clipped.
+   Negative margin puts the scrollbar back on the bubble's edge. */
+.transcriptBubbleCompact .transcriptBubbleScroll {
+  max-height: 180px;
   overflow-y: auto;
+  margin-right: -13px;
+  padding-right: 13px;
 }
 
 .transcriptBubbleSkillDef {
-  max-height: 300px;
+  max-height: 360px;
   overflow-y: auto;
+  margin-top: 6px;
+  opacity: 0.8;
+}
+/* Skill instructions / compaction summary: one line, click to unfold. */
+.harnessBubble {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.harnessToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.85;
+  cursor: pointer;
+}
+.harnessToggle:hover {
+  opacity: 1;
+}
+.harnessChevron {
+  width: 10px;
+}
+.transcriptBubbleSkillDef .markdownContent {
+  font-size: 12px;
+}
+.transcriptBubbleSkillDef .markdownContent :is(h1, h2, h3, h4) {
+  font-size: 12px;
 }
 
 /* Search scroll highlight — applied via JS classList, uses global class so no CSS Modules hashing */
@@ -1355,6 +1453,64 @@
   letter-spacing: 0.01em;
 }
 
+/* Harness Monitor notice: a left-aligned card so the event payload has room. */
+.monitorNotification {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 12px;
+  max-width: 92%;
+  min-width: 60%;
+  border-radius: 10px;
+  border-color: rgba(96, 165, 250, 0.22);
+  background: rgba(96, 165, 250, 0.06);
+}
+
+.monitorNotificationDone {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.monitorNotificationHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.monitorNotificationIcon {
+  color: rgba(96, 165, 250, 0.9);
+  font-size: 9px;
+}
+
+.monitorNotificationDone .monitorNotificationIcon {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.monitorNotificationName {
+  color: rgba(255, 255, 255, 0.62);
+  font-weight: 500;
+}
+
+.monitorNotificationTime {
+  margin-left: auto;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.22);
+  white-space: nowrap;
+}
+
+.monitorNotificationEvent {
+  font-family: 'JetBrains Mono', 'SF Mono', Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
 .transcriptContent {
   font-size: 14px;
   color: inherit;
@@ -1362,14 +1518,18 @@
   word-break: break-word;
 }
 
+/* Bubble tools straddle the bubble's top edge, so they never cover the text;
+   opaque, so they read over the border and whatever sits above. */
 .rawToggle {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  top: -10px;
+  right: 10px;
+  z-index: 1;
+  background: #262633;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 4px;
-  color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.65);
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 10px;
   font-weight: 600;
@@ -1387,12 +1547,12 @@
 }
 
 .rawToggle:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.7);
+  background: #33334a;
+  color: #fff;
 }
 
 .copyBubbleBtn {
-  right: 42px;
+  right: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1500,6 +1660,18 @@
 .markdownContent table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 13px; }
 .markdownContent th, .markdownContent td { border: 1px solid rgba(255,255,255,0.1); padding: 5px 10px; text-align: left; }
 .markdownContent th { background: rgba(255,255,255,0.05); font-weight: 600; }
+.markdownContent :global(img.feedImage),
+.toolImage {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 8px 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  cursor: zoom-in;
+}
+.toolImageLink { display: inline-block; max-width: 100%; }
 
 .compactInline {
   color: #888;
@@ -1727,7 +1899,9 @@
 
 .summaryMetaAgo {
   display: inline-block;
-  min-width: 52px;
+  /* Fits "999h ago"; tabular digits keep "9s" → "10s" from shifting the model. */
+  min-width: 72px;
+  font-variant-numeric: tabular-nums;
 }
 
 .summaryPanel {
@@ -1891,14 +2065,6 @@
   border-color: rgba(255,255,255,0.2);
 }
 
-.toolEntryRow {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
 .toolEntry {
   display: flex;
   flex-direction: column;
@@ -2033,10 +2199,10 @@
   display: flex;
   flex-direction: column;
   border-radius: 4px;
+  overflow: hidden;
 }
 
 .toolGroupHeader {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2087,7 +2253,7 @@
   flex-shrink: 0;
   padding: 12px 24px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
-  background: #0e0e18;
+  background: #151521;
 }
 
 /* Delete icon button — shown on hover in nameRow */
@@ -2703,7 +2869,7 @@
   flex-shrink: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   padding: 10px 12px;
-  background: #0e0e18;
+  background: #151521;
 }
 
 .sendError {
@@ -2732,6 +2898,70 @@
   line-height: 1.5;
   transition: border-color 0.15s;
   display: block;
+}
+
+/* Composer mic button sits left of the quick-prompt trigger. */
+.withMic .sendTextarea { padding-right: 104px; }
+.withLang .sendTextarea { padding-right: 140px; }
+
+/* Dictation language, left of the mic. */
+.langChip {
+  position: absolute;
+  right: 106px;
+  bottom: 8px;
+  z-index: 10;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 6px;
+  font: 600 11px/1 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.7);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  cursor: pointer;
+  appearance: none;
+  text-align: center;
+}
+
+.langChip:hover {
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+select.langChip option { color: #111; }
+
+.micButton {
+  position: absolute;
+  right: 74px;
+  bottom: 8px;
+  z-index: 10;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.micButtonOff { color: rgba(248, 113, 113, 0.75); border-color: rgba(248, 113, 113, 0.3); }
+
+.micButton:hover {
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.micButtonLive,
+.micButtonLive:hover {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
 }
 
 .quickMenuAnchor {
@@ -2825,6 +3055,14 @@
   color: #f9fafb;
 }
 
+.quickMenuDanger {
+  color: #ff6b6b;
+}
+.quickMenuDanger:hover {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.1);
+}
+
 .quickMenuDivider {
   height: 1px;
   margin: 4px 6px;
@@ -2841,38 +3079,12 @@
   color: #d1d5db;
 }
 
-/* Recent sends — same popover language as .quickMenu, wider for message text. */
-.historyMenu {
-  min-width: 320px;
-  max-width: 420px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.historyItem {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.historyItemText {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.historyItemTime {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: #6b7280;
-  font-variant-numeric: tabular-nums;
-}
 
 .convMenuAnchor {
   position: relative;
   flex-shrink: 0;
+  margin-left: auto;
+  align-self: center;
 }
 
 .convMenuTrigger {
@@ -3199,20 +3411,23 @@
   opacity: 0.5;
 }
 
+/* Opened thinking is an agent bubble (same tint, shape and text color)
+   with a dashed edge — the agent's own words, but not a reply. */
 .thinkingContent {
-  margin: 4px 8px 4px 28px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border-left: 2px solid rgba(255, 255, 255, 0.08);
-  border-radius: 0 6px 6px 0;
-  color: rgba(255, 255, 255, 0.35);
+  width: fit-content;
+  max-width: 85%;
+  margin: 4px 0;
+  padding: 9px 13px;
+  background: rgba(167, 139, 250, 0.08);
+  border: 1px dashed rgba(167, 139, 250, 0.5);
+  border-radius: 18px;
+  border-bottom-left-radius: 5px;
+  color: #e2e8f0;
   font-family: 'Inter', system-ui, sans-serif;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 300px;
-  overflow-y: auto;
 }
 
 .thinkingRedacted {
@@ -3222,6 +3437,28 @@
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 11px;
   font-style: italic;
+}
+
+/* Thinking text is rendered as markdown (links, ticket keys, paths), so the
+   markdown block rules apply — keep the thinking look on top of them. */
+.markdownContent.thinkingContent { white-space: normal; color: #e2e8f0; }
+.markdownContent.thinkingNarrationText { white-space: normal; font-size: 12.5px; line-height: 1.5; color: rgba(255, 255, 255, 0.42); }
+.markdownContent.thinkingNarrationText p { margin: 0 0 4px; }
+
+/* Visible narration (Fable / Mythos): one dim inline line, mirrors the TUI. */
+.thinkingNarration {
+  padding: 2px 8px;
+}
+
+.thinkingNarrationText {
+  display: block;
+  color: rgba(255, 255, 255, 0.42);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12.5px;
+  font-style: italic;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* Permission prompt */
@@ -3238,8 +3475,13 @@
   font-size: 12px;
   color: rgba(255, 255, 255, 0.75);
   white-space: pre-wrap;
+  word-break: break-word;
   margin: 0 0 12px;
   line-height: 1.5;
+  /* A prompt is a dozen lines at most; anything longer is a misdetection and
+     must scroll rather than push the feed and the composer off screen. */
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 .permissionPromptActions {
@@ -3593,36 +3835,88 @@
   margin-top: 4px;
 }
 
-/* Duration chip — floats above the row as a hover popover so it never
-   reserves space between the result badge and the tool description. */
-/* Per-tool timing lives in the expansion, not a hover popover: expand a tool and
-   the start → finish → duration line sits above its args. */
-.toolTiming {
-  display: flex;
-  align-items: center;
-  margin: 4px 0 2px;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: rgba(167, 139, 250, 0.7);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.questionMultiHint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
 }
 
-/* Group headers have no expansion of their own, so their total stays inline. */
-.toolGroupTotal {
-  display: inline-flex;
-  align-items: center;
+/* Multi-select rows: a checkbox where single-select shows the row number. */
+.questionCheckbox {
   flex-shrink: 0;
-  margin-left: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.questionCheckboxOn {
+  background: #8b5cf6;
+  border-color: #8b5cf6;
+}
+
+/* Inline field for the "Type something" row. */
+.questionTextField {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.questionTextInput {
+  flex: 1;
+  min-width: 0;
   font-family: 'Inter', system-ui, sans-serif;
-  font-size: 10.5px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 8px;
+  padding: 7px 10px;
+  outline: none;
+}
+
+.questionTextInput:focus {
+  border-color: rgba(139, 92, 246, 0.65);
+}
+
+.questionTextInput::placeholder {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.questionSubmit {
+  align-self: flex-start;
+  margin: 2px 0 4px;
+}
+
+.toolDuration {
+  font-size: 10px;
   font-weight: 500;
+  color: rgba(255, 255, 255, 0.2);
+  background: none;
+  border: none;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: 'Inter', system-ui, sans-serif;
   letter-spacing: 0.02em;
-  color: rgba(167, 139, 250, 0.6);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.toolEntry:hover .toolDuration {
+  opacity: 1;
+}
+
+.toolGroupHeader:hover .toolDuration {
+  opacity: 1;
 }
 
 .toolRunningSpinner {
@@ -3642,7 +3936,7 @@
 }
 
 
-/* Review menu hanging off the state badge — read / park / un-park. */
+/* Review menu hanging off the state badge — read / un-read. */
 .badgeReviewMenu {
   position: absolute;
   top: calc(100% + 6px);
@@ -3675,70 +3969,6 @@
 
 .badgeReviewBtn:hover {
   background: rgba(34, 197, 94, 0.12);
-}
-
-.badgeParkForm {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px;
-  min-width: 240px;
-}
-
-.badgeParkInput {
-  width: 100%;
-  padding: 7px 9px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid #2a2a3e;
-  border-radius: 6px;
-  color: #e8e8e8;
-  font-family: Inter, sans-serif;
-  font-size: 12.5px;
-  outline: none;
-}
-
-.badgeParkInput::placeholder { color: rgba(255, 255, 255, 0.3); }
-.badgeParkInput:focus { border-color: rgba(148, 163, 184, 0.7); }
-
-/* Parked banner above the activity feed. */
-.parkedBanner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 10px;
-  padding: 7px 10px;
-  background: rgba(100, 116, 139, 0.12);
-  border: 1px solid rgba(100, 116, 139, 0.3);
-  border-radius: 7px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
-}
-
-.parkedBannerReason {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #e8e8e8;
-}
-
-.parkedBannerBtn {
-  flex-shrink: 0;
-  padding: 3px 9px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 5px;
-  color: rgba(255, 255, 255, 0.75);
-  font-family: Inter, sans-serif;
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
-}
-
-.parkedBannerBtn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.28);
 }
 
 /* Clickable link in detail rows */
@@ -3978,53 +4208,6 @@
   background: rgba(239, 68, 68, 0.18);
 }
 
-.killConfirmInline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 12px;
-  color: #f87171;
-}
-
-.killConfirmYes {
-  background: #ef4444;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  padding: 3px 12px;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 150ms;
-}
-
-.killConfirmYes:hover {
-  background: #dc2626;
-}
-
-.killConfirmNo {
-  background: transparent;
-  color: #888;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
-  padding: 3px 12px;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 150ms, color 150ms;
-}
-
-.killConfirmNo:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #ccc;
-}
-
 .copyIdButton {
   display: inline-flex;
   align-items: center;
@@ -4199,30 +4382,6 @@
   background: #e6c44a;
 }
 
-.forceStopBtnSmall {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: #ef4444;
-  background: none;
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  border-radius: 5px;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
-  flex-shrink: 0;
-  padding: 0;
-  line-height: 1;
-}
-
-.forceStopBtnSmall:hover {
-  border-color: #ef4444;
-  color: #f87171;
-}
-
 /* Notes tab */
 .notesTab {
   display: flex;
@@ -4230,125 +4389,6 @@
   flex: 1;
   overflow: hidden;
   padding: 0;
-}
-
-.notesTextarea {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  resize: none;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 13px;
-  line-height: 1.65;
-  color: rgba(255, 255, 255, 0.85);
-  padding: 16px 18px;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.notesTextarea::placeholder {
-  color: rgba(255, 255, 255, 0.25);
-}
-
-.notesFirstLineRow {
-  margin-top: 10px;
-  padding-bottom: 12px;
-}
-
-.notesFirstLine {
-  font-size: 12px;
-  line-height: 1.5;
-  color: rgba(255, 255, 255, 0.62);
-  padding: 4px 8px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  cursor: text;
-  word-break: break-word;
-  white-space: pre-wrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-}
-
-.notesFirstLine:hover {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.notesFirstLineInput {
-  flex: 1;
-  min-width: 0;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  outline: none;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 12px;
-  line-height: 1.4;
-  font-family: inherit;
-}
-
-.notesEditable {
-  cursor: text;
-  border-radius: 3px;
-  padding: 1px 4px;
-  margin: -1px -4px;
-  transition: background 0.12s ease, color 0.12s ease;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.notesEditable:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.notesEditIndicator {
-  font-size: 10px;
-  opacity: 0;
-  color: rgba(212, 175, 55, 0.8);
-  font-style: normal;
-  transition: opacity 0.12s ease;
-  flex-shrink: 0;
-}
-
-.notesEditable:hover .notesEditIndicator {
-  opacity: 0.85;
-}
-
-/* Empty subtitle: still clickable, reads as a prompt rather than content.
-   Declared after .notesEditable:hover so the muted hover colour wins. */
-.notesFirstLineEmpty {
-  color: rgba(255, 255, 255, 0.3);
-  font-style: italic;
-}
-
-.notesFirstLineEmpty:hover {
-  color: rgba(255, 255, 255, 0.55);
-}
-
-.notesFirstLineEmpty .notesEditIndicator {
-  opacity: 0.5;
-}
-
-.notesFirstLineInput:focus {
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-.notesFirstLineLink {
-  color: #f5c518;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.notesFirstLineLink:hover {
-  color: #ffd84a;
 }
 
 .watchingSection {
@@ -4412,4 +4452,391 @@
   font-size: 11px;
   color: rgba(255, 255, 255, 0.5);
   font-style: italic;
+}
+
+/* A prompt relayed from a Claude Code teammate. It sits in the user lane
+   (it IS this session's prompt) but the sender is another Claude, not the
+   person reading the panel — so the bubble gets an indigo edge and a byline. */
+.transcriptBubbleTeammate {
+  background: rgba(129, 140, 248, 0.07) !important;
+  border-color: rgba(129, 140, 248, 0.28) !important;
+}
+
+.teammateRelayHeader {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(165, 180, 252, 0.72);
+  white-space: nowrap;
+}
+
+.teammateRelayIcon {
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.85;
+  text-transform: none;
+}
+
+.teammateRelayId {
+  color: rgba(199, 210, 254, 0.98);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+/* Tabs + their content on the left, the session context column on the right. */
+.tabsWithContext {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.tabsColumn {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.contextColumn {
+  position: relative;
+  /* Column flex so the context panel's Notes view can fill the remaining height. */
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 320px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  background: #12121c;
+}
+
+/* Room grid off: fill the office under its header, right of the room chips. */
+.panelFill {
+  top: 56px;
+  bottom: 0;
+  height: auto;
+  left: max(var(--side-tabs-width, 0px), var(--search-panel-width, 0px));
+}
+
+/* Details tab: launch / permission / voice badges moved out of the header. */
+.detailsBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+/* Model: same chip shape as state / assistant, neutral colour. */
+.modelChip {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Top of the context column: the branch block. */
+.contextTop {
+  zoom: 1.1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.contextTop:empty {
+  display: none;
+}
+
+.contextBranch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.contextBranchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+/* Same label style as the column's TICKET / PR / PLAN headings. */
+.contextLabel {
+  color: #8a8a96;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Session menu (⋯) at the right end of the tab bar, after the search box. */
+.tabBarMenu {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+/* State / assistant / model chips at the very top of the context column. */
+.contextChips {
+  margin-bottom: 14px;
+  /* A size up, like the context column's Pins view. */
+  zoom: 1.1;
+}
+
+.contextChips > * {
+  margin: 0;
+  padding: 0;
+}
+
+/* Files tab: the room file browser fills the tab area. */
+.filesTab {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Details tab: a grid of titled cards ─────────────────────────────── */
+.detailsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  align-items: start;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.detailsCard {
+  min-width: 0;
+  padding: 14px 16px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.detailsCardWide {
+  grid-column: 1 / -1;
+}
+
+.detailsCardTitle {
+  margin: 0 0 12px;
+  color: #8a8a96;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Denser label / value rows inside the cards. */
+.detailsCard .field {
+  margin-bottom: 8px;
+  font-size: 13px;
+  align-items: center;
+}
+
+.detailsCard .fieldLabel {
+  min-width: 92px;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 12px;
+}
+
+.detailsCard .fieldValue {
+  min-width: 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.detailsCard .detailsBadges {
+  margin-bottom: 12px;
+}
+
+/* The connect block brings its own outer margin; the card supplies it now. */
+.detailsCard .resumeSection {
+  margin: 0;
+}
+
+/* Left-edge drag handle of the context column. */
+.contextResize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 2;
+}
+
+.contextResize:hover,
+.contextResize:active {
+  background: rgba(212, 175, 55, 0.35);
+}
+
+/* Conversation: side gutter a third narrower than the other tabs' 24px. */
+.scrollArea.transcriptScroll {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+/* Presentation mode: the conversation alone fills the window, above the app
+   bar. A centred column keeps lines readable on wide screens. */
+.panel.presenting {
+  inset: 0;
+  width: auto;
+  height: auto;
+  z-index: 1000;
+  border-left: none;
+}
+.presenting .panelHeader,
+.presenting .tabBar,
+.presenting .contextColumn,
+.presenting .colorStrip,
+.presenting .contextStrip,
+.presenting .resizeHandle {
+  display: none;
+}
+.presenting .scrollArea.transcriptScroll,
+.presenting .stateBar,
+.presenting .sendArea {
+  padding-left: max(24px, calc((100% - 920px) / 2));
+  padding-right: max(24px, calc((100% - 920px) / 2));
+}
+.presenting .scrollArea.transcriptScroll {
+  padding-top: 40px;
+}
+.presentExit {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  opacity: 0.5;
+  transition: opacity 0.15s, color 0.15s;
+}
+.presentExit:hover {
+  opacity: 1;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* Star on your messages (Q&A tab). Left of copy; stays visible when on. */
+.starBubbleBtn {
+  right: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+}
+.starBubbleBtn[data-on] {
+  opacity: 1;
+  pointer-events: auto;
+  color: #d4af37;
+  border-color: rgba(212, 175, 55, 0.4);
+}
+
+/* Sticky bar: ↑/↓ walk questions only. */
+.stickyNavModeBtn {
+  font: 600 11px/1 'Inter', system-ui, sans-serif;
+}
+.stickyNavModeBtn[aria-pressed='true'] {
+  color: #d4af37;
+  background: rgba(212, 175, 55, 0.14);
+}
+
+/* A `say` muted (or cut off by muting), shown as the agent's reply. */
+.speechBubble {
+  border-left: 3px solid rgba(148, 163, 184, 0.55);
+}
+.speechHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font: 600 13px/1.5 'Inter', system-ui, sans-serif;
+  color: rgba(203, 213, 225, 0.9);
+}
+.speechText {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.speechTime {
+  margin-left: auto;
+  font-weight: 400;
+  color: rgba(203, 213, 225, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A summary generated aside by the server's hidden worker. */
+.summaryBubble {
+  border-left: 3px solid rgba(167, 139, 250, 0.6);
+}
+
+/* "Generating title aside…" / "Summary failed — Retry" above the composer. */
+.sideTaskLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 6px;
+  font: 500 13px/1.5 'Inter', system-ui, sans-serif;
+  color: rgba(203, 213, 225, 0.85);
+}
+.sideTaskDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a78bfa;
+  animation: sideTaskPulse 1.2s ease-in-out infinite;
+}
+@keyframes sideTaskPulse { 50% { opacity: 0.3; } }
+.sideTaskFailed { color: #f2a0a0; }
+.sideTaskRetry {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  background: transparent;
+  color: #e8e8e8;
+  font: inherit;
+  cursor: pointer;
+}
+.sideTaskRetry:hover, .sideTaskRetry:focus-visible { background: rgba(255, 255, 255, 0.08); }
+
+/* Quick menu: "runs aside" hint and the collapsible "Other" group. */
+.quickMenuHint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(167, 139, 250, 0.85);
+}
+.quickMenuGroup { display: flex; align-items: center; justify-content: space-between; }
+.quickMenuChevron { color: rgba(255, 255, 255, 0.55); }
+.quickMenuSub {
+  margin-left: 8px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
 }

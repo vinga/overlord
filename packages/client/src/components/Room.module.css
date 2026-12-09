@@ -24,33 +24,21 @@
   border-bottom: none;
 }
 
+/* Pinned to the top of the scroll area while its room scrolls past. Bleeds
+   into the room's 16px padding so cards slide under an opaque bar. */
 .titleBar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-bottom: 14px;
+  position: sticky;
+  /* Office's scroll area has 20px top padding — stick flush to its edge. */
+  top: -20px;
+  z-index: 20;
+  margin: -16px -16px 0;
+  padding: 16px 16px 14px;
+  background: #0e0e18;
+  border-radius: 12px 12px 0 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.roomDragHandle {
-  font-size: 16px;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.35);
-  cursor: grab;
-  flex-shrink: 0;
-  border-radius: 4px;
-  padding: 2px 3px;
-  transition: color 0.15s, background 0.15s;
-  user-select: none;
-}
-
-.roomDragHandle:hover {
-  color: rgba(212, 175, 55, 0.8);
-  background: rgba(212, 175, 55, 0.06);
-}
-
-.roomDragHandle:active {
-  cursor: grabbing;
 }
 
 .collapseBtn {
@@ -181,6 +169,75 @@
   background: rgba(212, 175, 55, 0.06);
 }
 
+.spawnButtonOpen {
+  color: #d4af37;
+  border-color: rgba(212, 175, 55, 0.4);
+  background: rgba(212, 175, 55, 0.06);
+}
+
+.newMenuWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.newMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 100;
+  min-width: 150px;
+  padding: 4px;
+  background: #1e1e2e;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+.newMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.7);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.newMenuItem:hover {
+  background: rgba(212, 175, 55, 0.1);
+  color: #d4af37;
+}
+
+.filesButton {
+  background: none;
+  border: none;
+  /* Same gold as the room title, open or closed. */
+  color: #d4af37;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 150ms;
+}
+
+.filesButton:hover {
+  background: rgba(212, 175, 55, 0.1);
+}
+
+/* Mouse clicks leave no focus ring; keyboard focus still shows one. */
+.filesButton:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .quickSpawnButton {
   background: none;
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -230,6 +287,12 @@
   flex-shrink: 0;
 }
 
+.roomTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .roomDescription {
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 12px;
@@ -243,27 +306,166 @@
   max-width: 360px;
 }
 
+/* Fixed-width columns over fine 2px row tracks (see lib/deskGrid.ts, which
+   mirrors these numbers). Resized cards span whole 120px cells; un-resized
+   ones span just the tracks their content needs. Rows have no gap — each
+   card's margin-bottom is the vertical gap. Default: one cell, 67 tracks
+   = (120 + 14) / 2. */
 .desks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 250px);
+  grid-auto-rows: 2px;
+  grid-auto-flow: dense;
+  column-gap: 14px;
+  row-gap: 0;
+  /* Cancel the last row's card margin. */
+  margin-bottom: -14px;
+}
+.desks > * {
+  grid-row: span 67;
+  margin-bottom: 14px;
+}
+
+/* One desk grid per session group, stacked; ungrouped first, no header. */
+.deskSections {
   display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 22px;
+}
+.deskGroupHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+}
+.deskGroupName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deskGroupCount {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.3);
+  font-variant-numeric: tabular-nums;
 }
 
 .desk {
   background: rgba(255, 255, 255, 0.075);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  padding: 14px 12px 10px;
+  padding: 10px 12px 10px;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
-  min-width: 122px;
-  max-width: 250px;
+  min-width: 0;
+  min-height: 0;
   position: relative;
   transition: background 0.15s, border-color 0.15s;
+}
+
+/* Worker content fills the card. Un-resized cards grow to the rows their
+   content needs; a card resized smaller than its content fades out at the
+   bottom edge to hint it can be enlarged. */
+.deskBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.deskBody > div {
+  flex-shrink: 0;
+}
+.deskClipped .deskBody {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+
+/* "There's more below" marker on a clipped card. */
+.moreHint {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 14px;
+  letter-spacing: 1px;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  z-index: 5;
+  transition: background 0.15s, color 0.15s;
+}
+.moreHint:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.resizeGrip {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  z-index: 6;
+  border-radius: 3px;
+  transition: opacity 0.15s;
+  background:
+    linear-gradient(135deg, transparent 55%, rgba(255, 255, 255, 0.35) 55%, rgba(255, 255, 255, 0.35) 62%, transparent 62%),
+    linear-gradient(135deg, transparent 75%, rgba(255, 255, 255, 0.35) 75%, rgba(255, 255, 255, 0.35) 82%, transparent 82%);
+  touch-action: none;
+}
+.desk:hover .resizeGrip,
+.deskResizing .resizeGrip {
+  opacity: 1;
+}
+.resizeGrip:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Snap preview — anchored at the card's top-left, sized to the target span. */
+.resizeGhost {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  border: 1.5px dashed rgba(212, 175, 55, 0.7);
+  border-radius: 12px;
+  background: rgba(212, 175, 55, 0.05);
+  pointer-events: none;
+  z-index: 20;
+  transition: width 0.12s ease, height 0.12s ease;
+}
+.resizeGhostLabel {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(20, 20, 30, 0.85);
+  color: #d4af37;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.deskResizing {
+  z-index: 10;
 }
 
 .desk:hover {
@@ -300,15 +502,35 @@
   z-index: 5;
 }
 
-.deskTimeLabel {
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.25);
-  cursor: help;
-  letter-spacing: 0.03em;
-  line-height: 1.4;
-  white-space: nowrap;
+/* Only launch badges live here now — no row at all for a plain session. */
+.deskInfo:empty {
+  display: none;
+}
+
+/* Plan pill (20px) centred on the burger's row (22px @ top/right 4px). */
+.deskPlan {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 10;
+  display: flex;
+}
+
+.deskPlanBesideMenu {
+  right: 30px;
+}
+
+/* Room the worker title leaves for the top-right controls (read by
+   Worker.module.css): the burger alone, or burger + plan pill. */
+.desk {
+  --desk-title-clear: 16px;
+}
+.desk:has(> .deskPlan) {
+  --desk-title-clear: 44px;
+}
+
+.deskPlan > span {
+  margin-top: 0;
 }
 
 .deskInfoLine {
@@ -382,10 +604,22 @@
   color: rgba(148, 163, 184, 0.85);
 }
 
+.deskLaunchBadge[data-category="note"] {
+  background: rgba(212, 175, 55, 0.08);
+  border-color: rgba(212, 175, 55, 0.3);
+  color: rgba(212, 175, 55, 0.85);
+}
+
 .deskLaunchBadge[data-category="codex"] {
   background: rgba(148, 163, 184, 0.1);
   border-color: rgba(148, 163, 184, 0.3);
   color: rgba(148, 163, 184, 0.85);
+}
+
+.deskLaunchBadge[data-category="antigravity"] {
+  background: rgba(236, 72, 153, 0.1);
+  border-color: rgba(244, 114, 182, 0.3);
+  color: rgba(249, 168, 212, 0.92);
 }
 
 .deskLaunchBadge[data-category="opencode"] {
@@ -430,12 +664,13 @@
   cursor: grab;
   color: rgba(255, 255, 255, 0.2);
   font-size: 14px;
-  padding: 0 6px;
+  padding: 0 3px;
   user-select: none;
   transition: color 0.15s;
   position: absolute;
   top: 50%;
-  left: 4px;
+  /* Hug the card edge, clear of the worker glyph. */
+  left: 0;
   transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
@@ -898,6 +1133,25 @@
   white-space: nowrap;
 }
 
+/* Same state colors as GitHub: merged violet, closed red, draft grey. */
+.archiveEntryPr[data-state='MERGED'] {
+  background: rgba(163, 113, 247, 0.12);
+  border-color: rgba(163, 113, 247, 0.3);
+  color: rgba(196, 160, 255, 0.95);
+}
+
+.archiveEntryPr[data-state='CLOSED'] {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: rgba(252, 140, 140, 0.9);
+}
+
+.archiveEntryPr[data-state='DRAFT'] {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.55);
+}
+
 .archiveEntryTime {
   font-size: 10px;
   color: rgba(255, 255, 255, 0.3);
@@ -1024,3 +1278,83 @@
 
 .spawningDot:nth-child(2) { animation-delay: 0.15s; }
 .spawningDot:nth-child(3) { animation-delay: 0.3s; }
+
+/* Light animations (VITE_OVERLORD_LIGHT_ANIMATIONS, default on): the border glow
+   lives on a static ::after and only its opacity pulses — no per-frame repaint. */
+:global(:root[data-light-anim]) .deskSpawning {
+  animation: none;
+}
+
+:global(:root[data-light-anim]) .deskSpawning::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  box-shadow: 0 0 14px 0 rgba(212, 175, 55, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  animation: spawningGlowLight 1.6s ease-in-out infinite;
+}
+
+@keyframes spawningGlowLight {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+/* Room panel's Room tab: the panel already frames and titles the room. */
+.roomBare,
+.roomBare:hover {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 16px 16px;
+}
+
+.roomBare .titleBar {
+  min-height: 0;
+  padding: 0;
+}
+
+/* Archive tab header: title, count, bulk delete of old sessions on the right. */
+.archiveBulkBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 6px;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.archiveBulkTitle {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(212, 175, 55, 0.7);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.archiveBulkCount {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.archiveEmpty {
+  padding: 16px 4px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* Archive tab (bare room): the list is the whole view — read at body size. */
+.roomBare .archiveEntry { font-size: 14px; }
+.roomBare .archiveEntryName { font-size: 14px; }
+.roomBare .archiveEntryIntent,
+.roomBare .archiveEntryDesc,
+.roomBare .archiveEntryNotes { font-size: 13px; line-height: 1.5; }
+.roomBare .archiveEntryTime,
+.roomBare .archiveEntryBranch { font-size: 12px; }
+.roomBare .archiveGroupLabel { font-size: 11px; }

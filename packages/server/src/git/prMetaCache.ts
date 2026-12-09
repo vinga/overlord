@@ -9,6 +9,9 @@ const execFileAsync = promisify(execFile);
 const OPEN_TTL_MS = 15 * 60 * 1000;       // an open PR can change title/state
 const TERMINAL_TTL_MS = 24 * 60 * 60 * 1000; // MERGED/CLOSED never change
 const ERROR_TTL_MS = 30 * 60 * 1000;      // back off on failure / rate limit
+/** A failed first fetch leaves the chip bare (no title, no state); a timeout
+ *  while the server is busy is the usual cause, so retry it much sooner. */
+const MISS_RETRY_MS = 2 * 60 * 1000;
 
 interface Entry {
   value: PrRefMeta | undefined;
@@ -33,6 +36,8 @@ export class PrMetaCache {
   private entries = new Map<string, Entry>();
   private onUpdate: () => void;
   private historyStore: PrHistoryStore | undefined;
+  /** Keys whose next refresh must skip the on-disk history shortcut. */
+  private forceNetwork = new Set<string>();
 
   constructor(onUpdate: () => void, historyStore?: PrHistoryStore) {
     this.onUpdate = onUpdate;
@@ -49,10 +54,21 @@ export class PrMetaCache {
       return undefined;
     }
     const ttl = entry.error
-      ? ERROR_TTL_MS
+      ? (entry.value ? ERROR_TTL_MS : MISS_RETRY_MS)
       : isTerminal(entry.value?.state) ? TERMINAL_TTL_MS : OPEN_TTL_MS;
     if (Date.now() - entry.fetchedAt > ttl) this.scheduleRefresh(ref, cwdHint);
     return entry.value;
+  }
+
+  /** Forget `refs` so the next `get` refetches them. The history shortcut is
+   *  suppressed for one round: `.pr-history.json` is itself stale data, and a
+   *  user-requested refresh has to reach GitHub. */
+  invalidate(refs: string[]): void {
+    for (const ref of refs) {
+      const key = prRefKey(ref);
+      this.entries.delete(key);
+      this.forceNetwork.add(key);
+    }
   }
 
   /** Drop everything no longer attached to a session. */
@@ -61,6 +77,9 @@ export class PrMetaCache {
     for (const r of refs) keep.add(prRefKey(r));
     for (const key of this.entries.keys()) {
       if (!keep.has(key)) this.entries.delete(key);
+    }
+    for (const key of this.forceNetwork) {
+      if (!keep.has(key)) this.forceNetwork.delete(key);
     }
   }
 
@@ -77,8 +96,9 @@ export class PrMetaCache {
     this.entries.set(key, placeholder);
 
     // Free path first: the room's PR history already carries title + state for
-    // any PR the branch poller has seen.
-    const fromHistory = this.lookupHistory(ref, cwdHint);
+    // any PR the branch poller has seen. A forced refresh skips it once.
+    const forced = this.forceNetwork.delete(key);
+    const fromHistory = forced ? undefined : this.lookupHistory(ref, cwdHint);
     if (fromHistory) {
       this.entries.set(key, { value: fromHistory, fetchedAt: Date.now(), error: false });
       this.onUpdate();
@@ -107,6 +127,7 @@ export class PrMetaCache {
         state: entry.state,
         isDraft: entry.isDraft,
         url: entry.url,
+        headRef: entry.branch,
       };
     }
     return undefined;
@@ -119,6 +140,7 @@ interface RestPull {
   state?: string;
   draft?: boolean;
   merged_at?: string | null;
+  head?: { ref?: string };
 }
 
 async function fetchPrMeta(ref: string, cwd?: string): Promise<PrRefMeta | undefined> {
@@ -132,7 +154,7 @@ async function fetchPrMeta(ref: string, cwd?: string): Promise<PrRefMeta | undef
       '-H', 'Accept: application/vnd.github+json',
       `/repos/${parts.owner}/${parts.repo}/pulls/${parts.number}`,
     ],
-    { cwd, timeout: 5000, maxBuffer: 1024 * 1024 }
+    { cwd, timeout: 8000, maxBuffer: 1024 * 1024 }
   );
   const p = JSON.parse(stdout) as RestPull;
   if (!p || typeof p !== 'object') return undefined;
@@ -143,5 +165,6 @@ async function fetchPrMeta(ref: string, cwd?: string): Promise<PrRefMeta | undef
     state: state || undefined,
     isDraft: !!p.draft,
     url: p.html_url,
+    headRef: p.head?.ref,
   };
 }

@@ -51,6 +51,9 @@
 
 .iconWrap {
   flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .worker.horizontal {
@@ -58,20 +61,72 @@
   align-items: stretch;
 }
 
+.worker.horizontal.wide {
+  width: 100%;
+  /* Read by nested pills (WorkerArtifactPill) that cap themselves at 163px. */
+  --pill-max: 100%;
+}
+
 .horizontal .body {
   flex-direction: row;
-  /* Title-only cards read best with the text centred against the glyph. */
-  align-items: center;
+  /* Top-aligned: a tall card (or one clipped by its grid span) keeps the
+     glyph in view. Short text still centres against it via the content
+     column's min-height below. */
+  align-items: flex-start;
   gap: 12px;
 }
 
 .horizontal .content {
   align-items: flex-start;
   justify-content: center;
+  min-height: 54px;
   text-align: left;
   flex: 1 1 auto;
-  /* Clear the desk's absolutely-positioned options burger (22px @ top/right 4px). */
+  /* Clear the desk's absolutely-positioned options burger (22px @ top/right 4px)
+     and the plan pill beside it. */
   padding-right: 16px;
+}
+
+/* Session cards: small glyph + title on the first row, everything else
+   (tickets, intent, pills) below at the full card width. `.content` dissolves
+   into the body grid so its children can span both columns. */
+.worker.horizontal:not(.noteWorker) .body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  --pill-max: 100%;
+  /* The row gap already spaces the ticket chips from the title. */
+  --jira-row-margin: 0;
+}
+.worker.horizontal:not(.noteWorker) .content {
+  display: contents;
+}
+.worker.horizontal:not(.noteWorker) .content > * {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+}
+.worker.horizontal:not(.noteWorker) .content > .label,
+.worker.horizontal:not(.noteWorker) .content > .labelEdit {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  /* Clear the card's top-right controls (burger, plus plan pill if any). */
+  margin-right: var(--desk-title-clear, 44px);
+  /* Two lines max — the rest of the card is for tickets and plans. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.worker.horizontal:not(.noteWorker) .iconWrap {
+  grid-column: 1;
+  grid-row: 1;
+}
+.worker.horizontal:not(.noteWorker) .iconWrap .svg {
+  width: 24px;
+  height: 32px;
 }
 
 /* Children carry vertical-layout max-widths (163px); let them use the row width. */
@@ -481,24 +536,6 @@
   white-space: nowrap;
 }
 
-/* Set aside on purpose — quiet slate, same slot as the other card badges. */
-.parkedBadge {
-  position: absolute;
-  top: -52px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(100, 116, 139, 0.16);
-  border: 1px solid rgba(148, 163, 184, 0.4);
-  border-radius: 8px;
-  padding: 2px 8px;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 10px;
-  font-weight: 600;
-  color: #94a3b8;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
 .rawBadge {
   position: absolute;
   top: -52px;
@@ -653,6 +690,102 @@
   font-style: normal;
 }
 
+.notePreview {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(200, 200, 215, 0.62);
+  max-width: 163px;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Each note line wraps like plan / Jira titles, capped so one long
+   paragraph can't swallow the card. */
+.notePreviewFirst,
+.notePreviewLine {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.notePreviewFirst {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(235, 235, 245, 0.9);
+  -webkit-line-clamp: 3;
+}
+
+/* Note body rendered as markdown — compact scale of the NotePanel prose. */
+.noteMarkdown {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.noteMarkdown :global(p),
+.noteMarkdown :global(ul),
+.noteMarkdown :global(ol),
+.noteMarkdown :global(blockquote),
+.noteMarkdown :global(pre),
+.noteMarkdown :global(h1),
+.noteMarkdown :global(h2),
+.noteMarkdown :global(h3),
+.noteMarkdown :global(h4) {
+  margin: 0;
+}
+.noteMarkdown :global(h1),
+.noteMarkdown :global(h2),
+.noteMarkdown :global(h3),
+.noteMarkdown :global(h4) {
+  color: rgba(235, 235, 245, 0.9);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.noteMarkdown :global(h1) { font-size: 14px; }
+.noteMarkdown :global(h2) { font-size: 13px; }
+.noteMarkdown :global(h3),
+.noteMarkdown :global(h4) { font-size: 12px; }
+.noteMarkdown :global(strong) { color: rgba(235, 235, 245, 0.85); font-weight: 600; }
+.noteMarkdown :global(ul),
+.noteMarkdown :global(ol) { padding-left: 16px; }
+.noteMarkdown :global(li:has(> input[type="checkbox"])) { list-style: none; margin-left: -16px; }
+.noteMarkdown :global(input[type="checkbox"]) { margin: 0 5px 0 0; vertical-align: -1px; }
+.noteMarkdown :global(a) { color: #7aa2f7; text-decoration: none; }
+.noteMarkdown :global(code) {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.noteMarkdown :global(pre) { white-space: pre-wrap; }
+.noteMarkdown :global(blockquote) {
+  padding-left: 8px;
+  border-left: 2px solid rgba(255, 255, 255, 0.15);
+}
+.noteMarkdown :global(hr) {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.noteMarkdown :global(table) { border-collapse: collapse; font-size: 11px; }
+.noteMarkdown :global(th),
+.noteMarkdown :global(td) { padding: 1px 4px; border: 1px solid rgba(255, 255, 255, 0.1); }
+
+/* Notes: small glyph pinned top-left so the text gets the card width. */
+.noteWorker.horizontal .body {
+  align-items: flex-start;
+  gap: 8px;
+}
+.noteWorker .iconWrap svg {
+  width: 26px;
+  height: 34px;
+}
+
 .intentDone {
   color: rgba(34, 197, 94, 0.65);
   font-style: normal;
@@ -664,3 +797,79 @@
   font-weight: 600;
 }
 
+
+/* Teammate provenance: this worker's prompts arrive from another Claude session
+   (the lead), not from the user. Persistent identity, so it reads as a quiet
+   inline chip rather than one of the floating state badges. */
+.teammateChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  margin-top: 3px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.32);
+  background: rgba(129, 140, 248, 0.12);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(165, 180, 252, 0.95);
+  max-width: 163px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.teammateChipIcon {
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+.teammateChipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.teammateChipMuted {
+  flex-shrink: 0;
+  font-weight: 500;
+  opacity: 0.6;
+}
+
+/* Light animations (VITE_OVERLORD_LIGHT_ANIMATIONS, default on): static glow,
+   pulse only transform + opacity so the compositor runs it without repaints.
+   Flag off → these rules never match and the originals above apply. */
+:global(:root[data-light-anim]) .dot {
+  animation-name: pulse-dot-light;
+}
+
+@keyframes pulse-dot-light {
+  0%, 100% { opacity: 0.2; transform: scale(0.7); }
+  50% { opacity: 1; transform: scale(1.3); }
+}
+
+:global(:root[data-light-anim]) .workingDot {
+  box-shadow: 0 0 10px rgba(167, 139, 250, 0.9);
+  animation-name: pulse-working-light;
+}
+
+@keyframes pulse-working-light {
+  0%, 100% { transform: scale(0.85); opacity: 0.7; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(:root[data-light-anim]) .dot,
+  :global(:root[data-light-anim]) .workingDot {
+    animation: none;
+  }
+}
+
+/* Note glyph is small — no need to centre text against a 63px icon. */
+.noteWorker.horizontal .content {
+  min-height: 0;
+}

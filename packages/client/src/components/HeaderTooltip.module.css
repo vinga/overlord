@@ -1,0 +1,16 @@
+.tooltip {
+  position: fixed;
+  z-index: 10001;
+  pointer-events: none;
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 16px));
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 6px;
+  background: #12121f;
+  color: rgba(255, 255, 255, .82);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
+  font: 500 11px/1.4 'Inter', system-ui, sans-serif;
+  letter-spacing: .01em;
+  overflow-wrap: anywhere;
+}

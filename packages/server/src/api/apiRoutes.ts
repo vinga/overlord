@@ -1,10 +1,12 @@
 import * as fs from 'fs';
 import * as os from 'os';
-import { join, resolve, dirname, basename, extname, sep } from 'path';
+import { join, resolve, dirname, basename, extname, sep, isAbsolute } from 'path';
 import { fileURLToPath } from 'url';
 import { sessionStore, scrubReplacedBy } from '../session/sessionStore.js';
 import { readGridText, serializeGrid } from '../pty/screenGrid.js';
 import { getCachedJiraTitle, getJiraCacheStats } from '../session/jiraTitleCache.js';
+import { getJiraDetail } from '../session/jiraDetailCache.js';
+import { getPrDetail } from '../git/prDetailCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -14,6 +16,8 @@ import express from 'express';
 import type { Express } from 'express';
 import type { WebSocket } from 'ws';
 import type { StateManager } from '../session/stateManager.js';
+import { mergeByTime, resolveTranscriptPath, TICKET_ORDER_MAX } from '../session/stateManager.js';
+import { searchTranscripts, type ConversationSource } from '../search/transcriptIndex.js';
 import type { PtyManager } from '../pty/ptyManager.js';
 import { injectText } from '../pty/consoleInjector.js';
 import { injectViaPipe, bridgeManager, getBridgePath } from '../pty/pipeInjector.js';
@@ -22,23 +26,42 @@ import { splitPrRef } from '../git/prRef.js';
 import { injectViaMac } from '../pty/macInjector.js';
 import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
+import { registerSessionContinuationRoutes } from './sessionContinuationRoutes.js';
 import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
-import { runClaudeQuery } from '../ai/claudeQuery.js';
-import type { IntentSummarizer } from '../ai/intentSummary.js';
+import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
+import { runSideTask } from '../ai/sideTasks.js';
 import { readGitStatus } from '../git/gitStatus.js';
-import { globalSettingsStore } from '../session/globalSettingsStore.js';
+import { getRepoIdent } from '../git/prCache.js';
+import { globalSettingsStore, sanitizeVoiceOverride } from '../session/globalSettingsStore.js';
+import { getLazyMcpStatus } from '../pty/lazyMcp.js';
+import { macSpeechAvailability, macLangOnDevice } from '../speech/macSpeech.js';
 import { scratchpadStore } from '../session/scratchpadStore.js';
+import { noteStore, isNoteId, notePreview } from '../session/noteStore.js';
 import { archiveManager } from '../archive/archiveManager.js';
+import { ArchivePrState } from '../archive/archivePrState.js';
 import { computeArchiveStats } from '../archive/archiveStats.js';
 import { getBrainContext, invalidateBrainCache, pruneMemoryIndex } from '../brain/brainContext.js';
-import { readRoomConfig, writeRoomConfig } from '../session/roomConfig.js';
-import { PARK_REASON_MAX } from '../ai/taskStorage.js';
+import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
+import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
+import { selectStaleSessions } from '../session/staleSessions.js';
+import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, type TodoOwner } from '../session/pins.js';
+import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
 import type { Artifact, ArtifactChangedEvent, ArtifactKind, ArtifactStatus } from '../artifacts/types.js';
-import { WORKER_ICONS, isWorkerIcon } from '../types.js';
+import { WORKER_ICONS, isWorkerIcon, isDeskSpan } from '../types.js';
 import { killProcessTree } from '../pty/processTree.js';
 import { resolveAllowedPath } from './pathGuard.js';
+import { resolvePathCandidates } from './pathCandidates.js';
+import { getProgressCards, getProgressHistory, ingestPushed } from '../session/progressStore.js';
+import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityRules } from '../session/agentInstructions.js';
+import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
+
+const BTW_MAX_CHARS = 4000;
+const BTW_TIMEOUT_MS = 120_000;
+// Measured on a trivial prompt: default (opus-class) model ~9s, sonnet ~2.8s,
+// haiku ~2.5s — most of that is `claude -p` startup, so take the fastest model.
+const BTW_MODEL = process.env.OVERLORD_BTW_MODEL || 'haiku';
 
 const IMAGE_MIME: Record<string, string> = {
   png: 'image/png',
@@ -95,18 +118,55 @@ export function registerApiRoutes(
   ptyMaps: PtyMaps,
   deleteSession: (sessionId: string, pid?: number, reason?: string) => void,
   ptyOutputBuffer: Map<string, Buffer[]>,
-  intentSummarizer: IntentSummarizer,
   broadcastRaw?: (msg: object) => void,
 ): void {
   const { ovrToPty, ptyToOvr, linkageTracker } = ptyMaps;
+  // Archived PR chips show the PR's current state, not the one at archive time.
+  const archivePrState = new ArchivePrState(stateManager.getPrHistoryStore());
 
   // Server info endpoint — returns bridge binary path and platform
   app.get('/api/info', (_req, res) => {
     res.json({ bridgePath: getBridgePath(), platform: process.platform });
   });
 
+  app.get('/api/lazy-mcp', async (_req, res) => {
+    res.json(await getLazyMcpStatus());
+  });
+
+  // Whether the native macOS speech engine can be offered in Settings.
+  app.get('/api/speech/mac', (_req, res) => {
+    res.json(macSpeechAvailability());
+  });
+
+  // Does this Mac recognize the language on-device? The client falls back to
+  // Chrome for one that it does not (voiceInput.macFallback).
+  app.get('/api/speech/mac/lang', async (req, res) => {
+    const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : '';
+    if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(lang)) { res.status(400).json({ error: 'lang must be a BCP-47 tag' }); return; }
+    res.json({ lang, onDevice: await macLangOnDevice(lang) });
+  });
+
   app.get('/api/stats', (_req, res) => {
     res.json(stateManager.getStats());
+  });
+
+  // PR hover card: description, checks, reviews, what it waits on. On demand.
+  app.get('/api/pr-detail', async (req, res) => {
+    const ref = typeof req.query.ref === 'string' ? req.query.ref : '';
+    const r = await getPrDetail(ref);
+    if (r.ok) { res.json(r.detail); return; }
+    const status = r.reason === 'bad-ref' ? 400 : r.reason === 'not-found' ? 404 : 502;
+    res.status(status).json({ error: r.reason });
+  });
+
+  // Ticket hover card: description + last comment, fetched on demand.
+  app.get('/api/jira/:key/detail', async (req, res) => {
+    const key = String(req.params.key ?? '').toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(key)) { res.status(400).json({ error: 'bad-key' }); return; }
+    const r = await getJiraDetail(key);
+    if (r.ok) { res.json(r.detail); return; }
+    const status = r.reason === 'no-credentials' ? 503 : r.reason === 'not-found' ? 404 : 502;
+    res.status(status).json({ error: r.reason });
   });
 
   app.get('/api/settings', (_req, res) => {
@@ -126,8 +186,17 @@ export function registerApiRoutes(
     if (typeof body.autoResumeOnRestart === 'boolean') {
       partial.autoResumeOnRestart = body.autoResumeOnRestart;
     }
+    if (typeof body.persistentPtys === 'boolean') {
+      partial.persistentPtys = body.persistentPtys;
+    }
     if (typeof body.showStickyUserMessage === 'boolean') {
       partial.showStickyUserMessage = body.showStickyUserMessage;
+    }
+    if (typeof body.showRoomTabSessions === 'boolean') {
+      partial.showRoomTabSessions = body.showRoomTabSessions;
+    }
+    if (typeof body.agentSpeechMuted === 'boolean') {
+      partial.agentSpeechMuted = body.agentSpeechMuted;
     }
     if (typeof body.jiraBaseUrl === 'string') {
       partial.jiraBaseUrl = body.jiraBaseUrl;
@@ -142,10 +211,88 @@ export function registerApiRoutes(
     if (typeof body.jiraApiToken === 'string' && body.jiraApiToken !== '***') {
       partial.jiraApiToken = body.jiraApiToken;
     }
+    // Nested; every field inside is validated by the store's sanitizeVoice, and
+    // patch() merges it key-by-key so a single-field PATCH keeps the rest.
+    if (body.voiceInput && typeof body.voiceInput === 'object' && !Array.isArray(body.voiceInput)) {
+      partial.voiceInput = body.voiceInput;
+    }
+    // Nested; validated by sanitizeLazyMcp and merged per server in patch().
+    if (body.lazyMcp && typeof body.lazyMcp === 'object' && !Array.isArray(body.lazyMcp)) {
+      partial.lazyMcp = body.lazyMcp;
+    }
+    // Default provider / mode for new sessions; values validated by sanitize().
+    if (typeof body.defaultProvider === 'string') partial.defaultProvider = body.defaultProvider;
+    if (typeof body.defaultMode === 'string') partial.defaultMode = body.defaultMode;
+    // Shared room / session order; entries validated and capped by sanitize().
+    if (Array.isArray(body.roomsListOrder)) partial.roomsListOrder = body.roomsListOrder;
+    if (body.roomSessionOrder && typeof body.roomSessionOrder === 'object' && !Array.isArray(body.roomSessionOrder)) {
+      partial.roomSessionOrder = body.roomSessionOrder;
+    }
     const next = globalSettingsStore.patch(partial);
     res.json({
       ...next,
       jiraApiToken: next.jiraApiToken ? '***' : '',
+    });
+  });
+
+  // `/btw <question>` from the header search box: a one-shot internal agent
+  // answer surfaced as a toast. No session, no transcript — the query worker
+  // spawns a throwaway `claude -p` and the reply is returned inline.
+  app.post('/api/btw', express.json({ limit: '64kb' }), async (req, res) => {
+    const text = typeof (req.body ?? {}).text === 'string' ? req.body.text.trim() : '';
+    if (!text) return res.status(400).json({ error: 'text (string) required' });
+    if (text.length > BTW_MAX_CHARS) return res.status(413).json({ error: `text exceeds ${BTW_MAX_CHARS} chars` });
+    const prompt = [
+      'You are a quick side-question assistant inside a developer dashboard.',
+      'Answer the question below directly and concisely in plain text (no markdown headers, no code fences unless essential).',
+      'Aim for 1-4 short sentences; the reply is shown in a small toast notification.',
+      '',
+      `Question: ${text}`,
+    ].join('\n');
+    try {
+      const answer = await runClaudeQuery(prompt, BTW_TIMEOUT_MS, undefined, {
+        model: BTW_MODEL,
+        extraArgs: [...NO_TOOLS_ARGS],
+        priority: true,
+      });
+      res.json({ question: text, answer });
+    } catch (err) {
+      const message = (err as Error).message || 'btw query failed';
+      log('info', 'btw query failed', { extra: message });
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // "Generate a title" / "Summarize this conversation" without prompting the
+  // session's agent: a hidden `claude -p` reads the transcript and the result
+  // is applied to the session (rename / summary card). Answers 202 at once.
+  app.post('/api/sessions/:sessionId/side-task', express.json(), (req, res) => {
+    const { sessionId } = req.params;
+    const kind = (req.body ?? {}).kind;
+    if (kind !== 'title' && kind !== 'summary') return res.status(400).json({ error: "kind must be 'title' or 'summary'" });
+    const session = stateManager.getSession(sessionId);
+    if (!session) return res.status(404).json({ error: 'session not found' });
+    if (session.sideTask?.state === 'running') return res.status(409).json({ error: `${session.sideTask.kind} already running` });
+    const transcriptPath = resolveTranscriptPath(session);
+    if (!transcriptPath) return res.status(422).json({ error: 'no transcript yet' });
+    stateManager.setSideTask(sessionId, { kind, state: 'running' });
+    res.status(202).json({ ok: true });
+    void runSideTask(kind, transcriptPath, {
+      jiraKeys: session.jiraKeys,
+      branch: stateManager.gitBranchFor(session.cwd),
+      currentName: session.proposedName,
+    }).then((result) => {
+      if (kind === 'title') stateManager.applySideTitle(sessionId, result);
+      else stateManager.addSideSummary(sessionId, result);
+      stateManager.setSideTask(sessionId, undefined);
+    }).catch((err: Error) => {
+      log('info', 'side task failed', { sessionId, extra: `${kind}: ${err.message}` });
+      const failed = { kind, state: 'failed' as const, error: err.message.slice(0, 200) };
+      stateManager.setSideTask(sessionId, failed);
+      // The failure line is a notice, not state: clear it after a minute.
+      setTimeout(() => {
+        if (stateManager.getSession(sessionId)?.sideTask === failed) stateManager.setSideTask(sessionId, undefined);
+      }, 60_000).unref?.();
     });
   });
 
@@ -169,9 +316,13 @@ export function registerApiRoutes(
     const cwd = String(req.query.cwd ?? '');
     if (!cwd) return res.status(400).json({ error: 'cwd required' });
     if (!stateManager.isKnownRoomCwd(cwd)) return res.status(404).json({ error: 'unknown cwd' });
-    const status = await readGitStatus(cwd, stateManager.getPrCache());
+    const [status, ident] = await Promise.all([readGitStatus(cwd, stateManager.getPrCache()), getRepoIdent(cwd)]);
     if (!status) return res.status(404).json({ error: 'not a git repo' });
-    res.json(status);
+    stateManager.noteLiveGitStatus(cwd, {
+      ahead: status.ahead, behind: status.behind, upstream: status.upstream ?? null,
+      dirty: new Set([...status.staged, ...status.modified, ...status.conflicted]).size,
+    });
+    res.json({ ...status, repo: ident ? `${ident.owner}/${ident.repo}` : null });
   });
 
   // PR metadata + checks for a room cwd — lazy endpoint, awaits gh fetches.
@@ -186,13 +337,18 @@ export function registerApiRoutes(
     res.json(full);
   });
 
-  // Per-room PR history (last 10 observed). Populated lazily by prCache as it
-  // observes PRs during background polls + user clicks; persisted to disk so
-  // history survives restarts.
-  app.get('/api/git/pr-history', (req, res) => {
+  // Recent PRs for the room: the gh user's PRs in the repo, straight from
+  // GitHub, so a PR whose branch lives in another worktree still shows.
+  // Fallback when GitHub can't answer: the per-room history prCache records
+  // as it observes PRs (persisted to disk). A tooltip open is a user click, so
+  // non-merged entries are re-fetched first — otherwise they stay stale.
+  app.get('/api/git/pr-history', async (req, res) => {
     const cwd = String(req.query.cwd ?? '');
     if (!cwd) return res.status(400).json({ error: 'cwd required' });
     if (!stateManager.isKnownRoomCwd(cwd)) return res.status(404).json({ error: 'unknown cwd' });
+    const fromGitHub = await stateManager.getPrCache().listRecentFromGitHub(cwd);
+    if (fromGitHub) return res.json({ entries: fromGitHub });
+    await stateManager.getPrCache().refreshHistory(cwd);
     const entries = stateManager.getPrHistoryStore().list(cwd);
     res.json({ entries });
   });
@@ -241,6 +397,176 @@ export function registerApiRoutes(
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
+  });
+
+  if (broadcastRaw) registerSessionContinuationRoutes(app, { stateManager, ptyManager, ovrToPty, ptyToOvr, broadcastRaw });
+
+  // Background-command progress cards (live + persisted) and one card's full history.
+  // Keyed by claude sessionId — closed sessions are not in memory but keep their cards.
+  app.get('/api/sessions/:sessionId/progress', (req, res) => {
+    const { sessionId } = req.params;
+    if (!/^[\w-]+$/.test(sessionId)) { res.status(400).json({ error: 'bad sessionId' }); return; }
+    res.json({ cards: getProgressCards(sessionId) });
+  });
+  app.get('/api/sessions/:sessionId/progress/:toolUseId', (req, res) => {
+    const { sessionId, toolUseId } = req.params;
+    if (!/^[\w-]+$/.test(sessionId) || !/^[\w.:-]+$/.test(toolUseId)) { res.status(400).json({ error: 'bad id' }); return; }
+    res.json({ entries: getProgressHistory(sessionId, toolUseId) });
+  });
+
+  // Agents' voice mute, read by the `say` shim (bin/say) before every call.
+  app.get('/api/speech/agent-muted', (_req, res) => {
+    res.json({ muted: !!globalSettingsStore.get().agentSpeechMuted });
+  });
+  // A `say` the shim swallowed while muted: its text joins the session's
+  // conversation. Identity like /api/progress: ptyId, overlordId or sessionId.
+  app.post('/api/speech/muted-say', express.json(), (req, res) => {
+    // `heard: true` — a `say` that was spoken aloud; shown so a phone user sees it too.
+    const { ptyId, overlordId, sessionId, text, heard } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof text !== 'string' || !text.trim()) { res.status(400).json({ error: 'text required' }); return; }
+    const id = typeof sessionId === 'string' && sessionId ? sessionId
+      : typeof overlordId === 'string' && overlordId ? overlordId
+      : typeof ptyId === 'string' && ptyId ? (ptyToOvr.get(ptyId) ?? ptyId)
+      : undefined;
+    if (!id) { res.status(400).json({ error: 'ptyId, overlordId or sessionId required' }); return; }
+    const ok = stateManager.addMutedSpeech(id, text.trim().slice(0, 4000), Date.now(), heard !== true);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+
+  // One `::progress` line pushed by a watcher (bin/ovr-watch). The path for
+  // sessions with no output file to tail (Codex). Identity: OVERLORD_PTY_ID from
+  // the spawn env, or an explicit ovrId / claude sessionId.
+  app.post('/api/progress', express.json(), (req, res) => {
+    const { ptyId, ovrId, sessionId, watchId, line } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof watchId !== 'string' || !/^[\w.-]{1,120}$/.test(watchId)) { res.status(400).json({ error: 'watchId required' }); return; }
+    if (typeof line !== 'string' || line.length === 0 || line.length > 4000) { res.status(400).json({ error: 'line required' }); return; }
+    const resolvedOvr = typeof ovrId === 'string' ? ovrId
+      : typeof ptyId === 'string' ? (ptyToOvr.get(ptyId) ?? ptyId)
+      : undefined;
+    const session = typeof sessionId === 'string' ? stateManager.getSession(sessionId)
+      : resolvedOvr ? stateManager.getActiveClaudeByOvr(resolvedOvr)
+      : undefined;
+    if (!session) { res.status(404).json({ error: 'session not found' }); return; }
+    if (ingestPushed(session.sessionId, watchId, line)) stateManager.refreshProgressCards(session.sessionId);
+    res.json({ ok: true });
+  });
+
+  // ── Pins: links pinned to a session or a room ────────────────────────────
+  // Target: { cwd } = room; { overlordId | ptyId | sessionId } = session, plus
+  // `room: true` to pin to that session's room instead (bin/ovr pin --room).
+  type PinTarget = { kind: 'session'; ovrId: string; pins?: Pin[] } | { kind: 'room'; cwd: string; pins?: Pin[] };
+  const resolvePinTarget = (src: Record<string, unknown>): PinTarget | { status: number; error: string } => {
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const wantRoom = src.room === true || src.room === 'true' || src.room === '1';
+    const cwd = str(src.cwd);
+    if (cwd) {
+      if (!stateManager.isKnownRoomCwd(cwd)) return { status: 404, error: 'unknown cwd' };
+      return { kind: 'room', cwd, pins: readRoomConfig(cwd).pins };
+    }
+    const ptyId = str(src.ptyId);
+    const ovrId = str(src.overlordId) ?? (ptyId ? (ptyToOvr.get(ptyId) ?? ptyId) : undefined);
+    const sessionId = str(src.sessionId);
+    let rec = ovrId ? sessionStore.getByOverlordId(ovrId) : sessionId ? sessionStore.getBySessionId(sessionId) : undefined;
+    if (!rec) {
+      const live = ovrId ? stateManager.getActiveClaudeByOvr(ovrId) : sessionId ? stateManager.getSession(sessionId) : undefined;
+      if (live) rec = sessionStore.ensureFromLive(live);
+    }
+    if (!ovrId && !sessionId) return { status: 400, error: 'cwd, overlordId, ptyId or sessionId required' };
+    if (!rec) return { status: 404, error: 'session not found' };
+    // The room the session is shown in — a moved session pins to its new room.
+    if (wantRoom) { const cwd = sessionRoomCwd(rec); return { kind: 'room', cwd, pins: readRoomConfig(cwd).pins }; }
+    return { kind: 'session', ovrId: rec.overlordId, pins: rec.pins };
+  };
+
+  // ── Rooms: list, and move a session between them ─────────────────────────
+  app.get('/api/rooms', (_req, res) => {
+    res.json({ rooms: stateManager.listRooms() });
+  });
+
+  // body: { overlordId | ptyId | sessionId, room: <id | folder | name> | null, group?: string | null }
+  // null = back to the room of the folder the session runs in. The move is
+  // logical (see stateManager.moveSessionToRoom) — the process does not move.
+  app.post('/api/sessions/room', express.json(), (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.room !== null && (typeof body.room !== 'string' || !body.room.trim())) {
+      res.status(400).json({ error: 'room must be a room id, folder or name, or null' });
+      return;
+    }
+    if (body.group !== undefined && body.group !== null && (typeof body.group !== 'string' || !body.group.trim() || body.group.length > 40)) {
+      res.status(400).json({ error: 'group must be an existing group name (max 40 chars), or null' });
+      return;
+    }
+    const t = resolvePinTarget({ overlordId: body.overlordId, ptyId: body.ptyId, sessionId: body.sessionId });
+    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    if (t.kind !== 'session') { res.status(400).json({ error: 'overlordId, ptyId or sessionId required' }); return; }
+    const result = stateManager.moveSessionToRoom(t.ovrId, body.room as string | null, typeof body.group === 'string' ? body.group.trim() : body.group as null | undefined);
+    if (!result.ok) { res.status(result.status).json({ error: result.error, candidates: result.candidates }); return; }
+    res.json(result);
+  });
+  const savePins = (t: PinTarget, pins: Pin[]) => {
+    if (t.kind === 'room') stateManager.setRoomPins(t.cwd, pins);
+    else stateManager.setSessionPins(t.ovrId, pins);
+  };
+
+  app.get('/api/pins', (req, res) => {
+    const t = resolvePinTarget(req.query as Record<string, unknown>);
+    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    res.json({ target: t.kind === 'room' ? { room: t.cwd } : { overlordId: t.ovrId }, pins: t.pins ?? [] });
+  });
+
+  app.post('/api/pins', express.json(), (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const t = resolvePinTarget(body);
+    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    const input = validatePinInput({ url: body.url, title: body.title, kind: body.kind, text: body.text, owner: body.owner });
+    if ('error' in input) { res.status(400).json({ error: input.error }); return; }
+    if (input.kind === 'text' && t.kind === 'room') { res.status(400).json({ error: 'text pins are per session' }); return; }
+    const result = upsertPin(t.pins, input);
+    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
+    savePins(t, result.pins);
+    res.json({ target: t.kind === 'room' ? { room: t.cwd } : { overlordId: t.ovrId }, pin: result.pin });
+  });
+
+  // Check off / reassign a TODO pin: PATCH /api/pins/:pinId { done?, by?, owner? }
+  // (same target query/body as POST; at least one of done / owner).
+  app.patch('/api/pins/:pinId', express.json(), (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const t = resolvePinTarget({ ...(req.query as Record<string, unknown>), ...body });
+    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    const hasDone = body.done !== undefined;
+    const hasOwner = body.owner !== undefined;
+    if (!hasDone && !hasOwner) { res.status(400).json({ error: 'done or owner required' }); return; }
+    if (hasDone && typeof body.done !== 'boolean') { res.status(400).json({ error: 'done must be a boolean' }); return; }
+    if (hasOwner && !isTodoOwner(body.owner)) { res.status(400).json({ error: 'owner must be user or agent' }); return; }
+    let result: { pins: Pin[]; pin: Pin } | undefined = { pins: t.pins ?? [], pin: undefined as unknown as Pin };
+    if (hasOwner) result = setPinOwner(result.pins, req.params.pinId, body.owner as TodoOwner);
+    if (result && hasDone) result = setPinDone(result.pins, req.params.pinId, body.done as boolean, body.by === 'agent' ? 'agent' : 'user');
+    if (!result) { res.status(404).json({ error: 'todo not found' }); return; }
+    savePins(t, result.pins);
+    res.json({ pin: result.pin });
+  });
+
+  app.delete('/api/pins/:pinId', (req, res) => {
+    const t = resolvePinTarget(req.query as Record<string, unknown>);
+    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    const next = removePin(t.pins, req.params.pinId);
+    if (!next) { res.status(404).json({ error: 'pin not found' }); return; }
+    savePins(t, next);
+    res.json({ ok: true });
+  });
+
+  // Default agent rules — every new Claude session pulls them via a SessionStart
+  // hook; Codex reads the managed block Overlord keeps in ~/.codex/AGENTS.md.
+  app.get('/api/agent-instructions', (req, res) => {
+    const provider = req.query.provider === 'codex' ? 'codex' : 'claude';
+    res.type('text/plain').send(instructionsFor(provider));
+  });
+  app.put('/api/agent-instructions', express.text({ type: '*/*', limit: '64kb' }), (req, res) => {
+    const text = typeof req.body === 'string' ? req.body.trim() : '';
+    if (!text) { res.status(400).json({ error: 'text body required' }); return; }
+    writeInstructions(text);
+    res.json({ ok: true, codex: syncCodexAgentsMd(), antigravity: syncAntigravityRules() });
   });
 
   // Debug endpoint: clone a session
@@ -649,27 +975,18 @@ export function registerApiRoutes(
     res.json({ ok: true });
   });
 
-  // Set the review marker. body: { review: 'read' | 'parked' | null, reason?: string }
-  //   'read'   — silences the pulsing WAITING bubble; auto-clears on the next turn
-  //   'parked' — deliberate, sticky, optional free-text reason (<= PARK_REASON_MAX)
-  //   null     — clears whichever marker is set
-  app.post('/api/sessions/:sessionId/review', (req, res) => {
+  // Set the review marker. body: { review: 'read' | null }
+  //   'read' — silences the pulsing WAITING bubble; auto-clears on the next turn
+  //   null   — clears the marker
+  app.post('/api/sessions/:sessionId/review', express.json(), (req, res) => {
     const { sessionId } = req.params;
-    const raw = (req.body ?? {}) as { review?: unknown; reason?: unknown };
+    const raw = (req.body ?? {}) as { review?: unknown };
     const review = raw.review;
-    if (review != null && review !== 'read' && review !== 'parked') {
-      res.status(400).json({ error: "review must be 'read', 'parked', or null" });
+    if (review != null && review !== 'read') {
+      res.status(400).json({ error: "review must be 'read' or null" });
       return;
     }
-    if (raw.reason != null && typeof raw.reason !== 'string') {
-      res.status(400).json({ error: 'reason must be a string' });
-      return;
-    }
-    if (typeof raw.reason === 'string' && raw.reason.trim().length > PARK_REASON_MAX) {
-      res.status(400).json({ error: `reason exceeds ${PARK_REASON_MAX} characters` });
-      return;
-    }
-    const next = stateManager.setReviewByUser(sessionId, review ?? undefined, raw.reason as string | undefined);
+    const next = stateManager.setReviewByUser(sessionId, review ?? undefined);
     if (next === null) { res.status(404).json({ error: 'session not found or closed' }); return; }
     res.json(next);
   });
@@ -680,20 +997,6 @@ export function registerApiRoutes(
     const next = stateManager.toggleReadByUser(sessionId);
     if (next === null) { res.status(404).json({ error: 'session not found or closed' }); return; }
     res.json(next);
-  });
-
-  // Manual intent regeneration — skips the 5-turn background threshold.
-  // The new intent also reaches clients through the snapshot broadcast that
-  // stateManager.setIntent triggers; the body is for immediate feedback.
-  app.post('/api/sessions/:sessionId/intent/refresh', async (req, res) => {
-    const { sessionId } = req.params;
-    const result = await intentSummarizer.refreshNow(sessionId);
-    if (result.ok) { res.json({ intent: result.intent }); return; }
-    const status = result.reason === 'disabled' ? 503
-      : result.reason === 'busy' ? 409
-      : result.reason === 'failed' ? 500
-      : 404;
-    res.status(status).json({ error: result.reason });
   });
 
   // Validate a Jira key against the configured project allowlist — prevents
@@ -731,6 +1034,21 @@ export function registerApiRoutes(
     res.json({ ok: true });
   });
 
+  // Ticket order from the context column's ↑/↓ — keys in the user's order.
+  app.put('/api/sessions/:sessionId/ticket-order', express.json(), (req, res) => {
+    const keys = (req.body as { keys?: unknown } | undefined)?.keys;
+    if (!Array.isArray(keys) || keys.length > TICKET_ORDER_MAX || !keys.every(k => typeof k === 'string')) {
+      res.status(400).json({ error: `keys must be an array of at most ${TICKET_ORDER_MAX} Jira keys` }); return;
+    }
+    for (const k of keys as string[]) {
+      const invalid = validateJiraKey(k);
+      if (invalid) { res.status(400).json({ error: `${invalid}: ${k}` }); return; }
+    }
+    const ok = stateManager.setTicketOrder(req.params.sessionId, keys as string[]);
+    if (!ok) { res.status(404).json({ error: 'Session not found' }); return; }
+    res.json({ ok: true });
+  });
+
   // PR refs travel in the JSON body, not the path: `owner/repo#number` contains
   // both `/` and `#`, which no amount of encoding makes pleasant in a path param.
   // splitPrRef is the validation gate — nothing unparsed reaches a stored record.
@@ -759,6 +1077,15 @@ export function registerApiRoutes(
     const ok = stateManager.dismissPr(req.params.sessionId, ref);
     if (!ok) { res.status(404).json({ error: 'Session not found' }); return; }
     res.json({ ok: true });
+  });
+
+  // "Check now" for the Detail panel's ticket + PR chips. Both metadata caches
+  // are TTL'd (1h/5m Jira, 15m open PRs) — this drops this session's entries so
+  // the next snapshot tick refetches them.
+  app.post('/api/sessions/:sessionId/refresh-meta', (req, res) => {
+    const counts = stateManager.refreshSessionMeta(req.params.sessionId);
+    if (!counts) { res.status(404).json({ error: 'Session not found' }); return; }
+    res.json({ ok: true, ...counts });
   });
 
   // On-demand ScheduleWakeup history for the Detail panel (newest first, max 10).
@@ -842,16 +1169,47 @@ export function registerApiRoutes(
     res.json(readRoomConfig(cwd));
   });
 
+  app.post('/api/notes', express.json(), (req, res) => {
+    const { cwd, name } = (req.body ?? {}) as { cwd?: unknown; name?: unknown };
+    if (typeof cwd !== 'string' || !cwd) return res.status(400).json({ error: 'cwd required' });
+    if (name !== undefined && typeof name !== 'string') return res.status(400).json({ error: 'name must be a string' });
+    const noteId = `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    stateManager.addNoteSession(noteId, cwd, name?.trim() || undefined);
+    log('session:created', 'Notepad created', { sessionId: noteId, sessionName: name || 'note' });
+    res.json({ sessionId: noteId });
+  });
+
+  app.get('/api/notes/:id', (req, res) => {
+    const { id } = req.params;
+    if (!isNoteId(id)) return res.status(400).json({ error: 'invalid note id' });
+    res.json(noteStore.load(id));
+  });
+
+  app.put('/api/notes/:id', express.json({ limit: '1mb' }), (req, res) => {
+    const { id } = req.params;
+    if (!isNoteId(id)) return res.status(400).json({ error: 'invalid note id' });
+    if (stateManager.getSession(id)?.sessionType !== 'note') return res.status(404).json({ error: 'unknown note' });
+    const content = (req.body ?? {}).content;
+    if (typeof content !== 'string') return res.status(400).json({ error: 'content (string) required' });
+    try {
+      const result = noteStore.save(id, content);
+      stateManager.touchNote(id, notePreview(content));
+      res.json(result);
+    } catch (err) {
+      res.status(413).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/room-config', express.json(), (req, res) => {
     const { cwd, prefix, description, lastMode, lastProvider, hidden } = (req.body ?? {}) as { cwd?: string; prefix?: string; description?: string; lastMode?: string; lastProvider?: string; hidden?: boolean };
     if (!cwd || typeof cwd !== 'string') { res.status(400).json({ error: 'cwd required' }); return; }
     if (prefix !== undefined && typeof prefix !== 'string') { res.status(400).json({ error: 'prefix must be a string' }); return; }
     if (description !== undefined && typeof description !== 'string') { res.status(400).json({ error: 'description must be a string' }); return; }
     if (hidden !== undefined && typeof hidden !== 'boolean') { res.status(400).json({ error: 'hidden must be a boolean' }); return; }
-    const validModes = ['embedded', 'bridge', 'plain', 'raw'] as const;
-    const validProviders = ['claude', 'opencode', 'codex'] as const;
+    const validModes = ['embedded', 'bridge', 'plain', 'raw', 'note'] as const;
+    const validProviders = ['claude', 'opencode', 'codex', 'antigravity'] as const;
     if (lastMode !== undefined && !validModes.includes(lastMode as typeof validModes[number])) {
-      res.status(400).json({ error: 'lastMode must be embedded|bridge|plain|raw' });
+      res.status(400).json({ error: 'lastMode must be embedded|bridge|plain|raw|note' });
       return;
     }
     if (lastProvider !== undefined && !validProviders.includes(lastProvider as typeof validProviders[number])) {
@@ -861,12 +1219,14 @@ export function registerApiRoutes(
     if (!stateManager.isKnownRoomCwd(cwd)) { res.status(404).json({ error: 'unknown cwd' }); return; }
     const current = readRoomConfig(cwd);
     writeRoomConfig(cwd, {
+      ...current,
       prefix: prefix !== undefined ? prefix : current.prefix,
       description: description !== undefined ? description : current.description,
       lastMode: lastMode !== undefined ? (lastMode as typeof validModes[number]) : current.lastMode,
       lastProvider: lastProvider !== undefined ? (lastProvider as typeof validProviders[number]) : current.lastProvider,
       hidden: hidden !== undefined ? (hidden || undefined) : current.hidden,
     });
+    if (hidden !== undefined) stateManager.roomConfigChanged();
     res.json({ ok: true });
   });
 
@@ -1007,7 +1367,134 @@ export function registerApiRoutes(
     if (!fs.existsSync(filePath)) { res.status(404).json({ error: 'not found' }); return; }
     try {
       res.setHeader('Content-Type', mime);
+      // An SVG opened directly would run its <script> in this origin, which
+      // holds the spawn/inject APIs. Sandbox it; <img> rendering is unaffected.
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.send(fs.readFileSync(filePath));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Room file browser. Every route re-checks the room and the file itself
+  // (see roomFiles.ts) — the tree is a view, not the access control.
+  const roomCwdOf = (raw: unknown, res: express.Response): string | null => {
+    if (typeof raw !== 'string' || !raw || !stateManager.isKnownRoomCwd(raw)) {
+      res.status(403).json({ error: 'not a room' });
+      return null;
+    }
+    return guardPath(raw, res);
+  };
+
+  // Commit identity git resolves in the room (local config, includeIf, or
+  // global), plus which config file supplied it. Read on demand, never polled.
+  app.get('/api/room-git-identity', async (req, res) => {
+    const cwd = roomCwdOf(req.query.cwd, res);
+    if (!cwd) return;
+    const read = (key: string) => new Promise<{ value: string; origin: string } | null>((done) => {
+      execFile('git', ['-C', cwd, 'config', '--show-origin', '--get', key], { timeout: 3000 }, (err, out) => {
+        if (err) return done(null);
+        const line = out.trimEnd();
+        const tab = line.indexOf('\t');
+        if (tab < 0) return done(null);
+        const origin = line.slice(0, tab).replace(/^file:/, '');
+        done({ value: line.slice(tab + 1), origin: origin.startsWith(os.homedir()) ? '~' + origin.slice(os.homedir().length) : origin });
+      });
+    });
+    const isRepo = await new Promise<boolean>((done) => {
+      execFile('git', ['-C', cwd, 'rev-parse', '--is-inside-work-tree'], { timeout: 3000 }, (err) => done(!err));
+    });
+    if (!isRepo) return res.json({ git: false });
+    const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+    res.json({ git: true, name, email });
+  });
+
+  app.get('/api/room-files', async (req, res) => {
+    const cwd = roomCwdOf(req.query.cwd, res);
+    if (!cwd) return;
+    try {
+      res.json(await listRoomFiles(cwd));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/room-file', async (req, res) => {
+    const cwd = roomCwdOf(req.query.cwd, res);
+    if (!cwd) return;
+    const verdict = await checkRoomFile(cwd, req.query.path);
+    if (!verdict.ok) { res.status(verdict.status).json({ error: verdict.reason }); return; }
+    try {
+      const read = readRoomFileText(verdict.abs);
+      if (!read.ok) { res.status(read.status).json({ error: read.reason }); return; }
+      let writable = false;
+      try { fs.accessSync(verdict.abs, fs.constants.W_OK); writable = true; } catch { /* read-only */ }
+      res.json({ content: read.content, writable, mtimeMs: fs.statSync(verdict.abs).mtimeMs });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/room-file-diff', async (req, res) => {
+    const cwd = roomCwdOf(req.query.cwd, res);
+    if (!cwd) return;
+    const scope = req.query.scope;
+    if (scope !== 'head' && scope !== 'pr') { res.status(400).json({ error: 'scope must be head or pr' }); return; }
+    try {
+      const diff = await readRoomFileDiff(cwd, req.query.path, scope);
+      if (!diff.ok) { res.status(diff.status).json({ error: diff.reason }); return; }
+      const { ok: _ok, ...body } = diff;
+      res.json(body);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/room-file-raw', async (req, res) => {
+    const cwd = roomCwdOf(req.query.cwd, res);
+    if (!cwd) return;
+    const verdict = await checkRoomFile(cwd, req.query.path);
+    if (!verdict.ok) { res.status(verdict.status).json({ error: verdict.reason }); return; }
+    const mime = IMAGE_MIME[extname(verdict.abs).slice(1).toLowerCase()];
+    if (!mime) { res.status(415).json({ error: 'unsupported type' }); return; }
+    try {
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(await fs.promises.readFile(verdict.abs));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.put('/api/room-file', express.json({ limit: '3mb' }), async (req, res) => {
+    const { cwd: rawCwd, path: rel, content } = (req.body ?? {}) as { cwd?: unknown; path?: unknown; content?: unknown };
+    const cwd = roomCwdOf(rawCwd, res);
+    if (!cwd) return;
+    const valid = validateRoomFileContent(content);
+    if (!valid.ok) { res.status(valid.status).json({ error: valid.reason }); return; }
+    const verdict = await checkRoomFile(cwd, rel);
+    if (!verdict.ok) { res.status(verdict.status).json({ error: verdict.reason }); return; }
+    try { fs.accessSync(verdict.abs, fs.constants.W_OK); } catch { res.status(403).json({ error: 'not writable' }); return; }
+    try {
+      await fs.promises.writeFile(verdict.abs, content as string, 'utf8');
+      invalidateRoomFiles(cwd);
+      res.status(204).send();
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // New empty file in the room tree (parents made as needed, never overwrites).
+  app.post('/api/room-file', express.json(), async (req, res) => {
+    const { cwd: rawCwd, path: rel } = (req.body ?? {}) as { cwd?: unknown; path?: unknown };
+    const cwd = roomCwdOf(rawCwd, res);
+    if (!cwd) return;
+    try {
+      const made = await createRoomFile(cwd, rel);
+      if (!made.ok) { res.status(made.status).json({ error: made.reason }); return; }
+      res.status(201).json({ path: made.rel, abs: made.abs, hidden: made.hidden });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
@@ -1060,6 +1547,60 @@ export function registerApiRoutes(
     }
     execFile(file, args, (err) => {
       if (err) res.status(500).json({ error: err.message });
+      else res.json({ ok: true });
+    });
+  });
+
+  // Where a path from the chat feed actually lives — absolute, `~/`, or
+  // relative to the room / its git root / $HOME / other rooms. Called on hover,
+  // never per render; git roots are cached per cwd.
+  const gitRootCache = new Map<string, string | null>();
+  const gitRootOf = (cwd: string) => new Promise<string | null>((done) => {
+    if (gitRootCache.has(cwd)) return done(gitRootCache.get(cwd)!);
+    execFile('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { timeout: 3000 }, (err, out) => {
+      const root = err ? null : out.trim() || null;
+      gitRootCache.set(cwd, root);
+      done(root);
+    });
+  });
+  app.post('/api/resolve-path', express.json(), async (req, res) => {
+    const { path: rawPath, cwd: rawCwd } = req.body as { path?: unknown; cwd?: unknown };
+    if (typeof rawPath !== 'string' || !rawPath.trim()) { res.status(400).json({ error: 'path required' }); return; }
+    const cwd = typeof rawCwd === 'string' && stateManager.isKnownRoomCwd(rawCwd) ? rawCwd : undefined;
+    const gitRoot = cwd ? await gitRootOf(cwd) : null;
+    const candidates = resolvePathCandidates(rawPath, {
+      cwd,
+      gitRoot,
+      otherRooms: stateManager.listKnownRoomCwds().sort(),
+    });
+    // "Show in Files" only for what the room's tree actually lists — the same
+    // gate the tree's own file routes use (gitignored / hidden files are out).
+    await Promise.all(candidates.map(async (c) => {
+      if (!c.room || c.kind !== 'file') return;
+      const verdict = await checkRoomFile(c.room.cwd, c.room.rel);
+      c.room.inTree = verdict.ok;
+      if (!verdict.ok) c.room.reason = verdict.reason;
+    }));
+    res.json({ candidates, home: os.homedir() });
+  });
+
+  // Reveal a file or folder in the OS file manager (Finder: selected in its
+  // folder). Unguarded on purpose: it reads nothing, only points Finder at it.
+  // `open: true` on a directory opens it as a window instead of selecting it.
+  app.post('/api/reveal-path', express.json(), (req, res) => {
+    const { path: raw, open } = req.body as { path?: unknown; open?: unknown };
+    if (typeof raw !== 'string' || !isAbsolute(raw)) { res.status(400).json({ error: 'absolute path required' }); return; }
+    const filePath = resolve(raw);
+    if (!fs.existsSync(filePath)) { res.status(404).json({ error: 'not found' }); return; }
+    const openDir = open === true && fs.statSync(filePath).isDirectory();
+    let file: string;
+    let args: string[];
+    if (process.platform === 'darwin') { file = 'open'; args = openDir ? [filePath] : ['-R', filePath]; }
+    else if (process.platform === 'win32') { file = 'explorer.exe'; args = [openDir ? filePath : `/select,${filePath}`]; }
+    else { file = 'xdg-open'; args = [openDir ? filePath : dirname(filePath)]; }
+    execFile(file, args, (err) => {
+      // explorer.exe exits 1 even on success.
+      if (err && process.platform !== 'win32') res.status(500).json({ error: err.message });
       else res.json({ ok: true });
     });
   });
@@ -1214,6 +1755,63 @@ export function registerApiRoutes(
     res.json({ ok: true });
   });
 
+  // Desk span: PUT /api/sessions/:sessionId/desk-span — card size in room grid
+  // cells. `{ auto: true }` clears it so the card sizes itself to its content.
+  app.put('/api/sessions/:sessionId/desk-span', express.json(), (req, res) => {
+    const { sessionId } = req.params;
+    const body = req.body;
+    const span = body?.auto === true ? null : body;
+    if (span !== null && !isDeskSpan(span)) {
+      res.status(400).json({ error: 'body must be { w: 1–3, h: 1–4 } integers or { auto: true }' });
+      return;
+    }
+    const ok = stateManager.setDeskSpan(sessionId, span);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Group: PUT /api/sessions/:sessionId/group — file the session under a group
+  // in the side room list. `{ group: null }` or an empty name ungroups it.
+  app.put('/api/sessions/:sessionId/group', express.json(), (req, res) => {
+    const raw = req.body?.group;
+    if (raw !== null && typeof raw !== 'string') { res.status(400).json({ error: 'group must be a string or null' }); return; }
+    const group = typeof raw === 'string' ? raw.trim() : '';
+    if (group.length > 40) { res.status(400).json({ error: 'group name max 40 chars' }); return; }
+    const ok = stateManager.setSessionGroup(req.params.sessionId, group || null);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Phone: the closed sessions of one room, for its "Inactive" group. They are
+  // kept out of the lite snapshot stream; see liteSnapshot.ts.
+  app.get('/api/lite/inactive', (req, res) => {
+    const roomId = req.query.room;
+    if (typeof roomId !== 'string' || !roomId) { res.status(400).json({ error: 'room query param required' }); return; }
+    const room = stateManager.getSnapshot().rooms.find(r => r.id === roomId);
+    if (!room) { res.status(404).json({ error: 'room not found' }); return; }
+    res.json({ sessions: liteInactive(room) });
+  });
+
+  // The phone's Details sheet: GET /api/lite/details?id=<overlordId | sessionId>
+  app.get('/api/lite/details', (req, res) => {
+    const id = req.query.id;
+    if (typeof id !== 'string' || !id) { res.status(400).json({ error: 'id query param required' }); return; }
+    for (const room of stateManager.getSnapshot().rooms) {
+      const session = room.sessions.find(s => s.overlordId === id || s.sessionId === id);
+      if (session) { res.json(liteSessionDetails(room, session)); return; }
+    }
+    res.status(404).json({ error: 'session not found' });
+  });
+
+  // Star: PUT /api/sessions/:sessionId/star — { starred: boolean }
+  app.put('/api/sessions/:sessionId/star', express.json(), (req, res) => {
+    const starred = req.body?.starred;
+    if (typeof starred !== 'boolean') { res.status(400).json({ error: 'starred must be a boolean' }); return; }
+    const ok = stateManager.setSessionStarred(req.params.sessionId, starred);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+
   // Icon: PUT /api/sessions/:sessionId/icon — set avatar glyph for a session (persisted by ovrId)
   app.put('/api/sessions/:sessionId/icon', express.json(), (req, res) => {
     const { sessionId } = req.params;
@@ -1225,6 +1823,21 @@ export function registerApiRoutes(
     const ok = stateManager.setSessionIcon(sessionId, icon);
     if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
     res.json({ ok: true });
+  });
+
+  // Voice override: PUT /api/sessions/:sessionId/voice-override — per-session
+  // voice config merged over the global settings. `{}` clears it.
+  app.put('/api/sessions/:sessionId/voice-override', express.json(), (req, res) => {
+    const { sessionId } = req.params;
+    const raw = req.body?.override;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      res.status(400).json({ error: 'override object required' });
+      return;
+    }
+    const clean = sanitizeVoiceOverride(raw as Record<string, unknown>);
+    const ok = stateManager.setSessionVoiceOverride(sessionId, clean);
+    if (!ok) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true, override: clean });
   });
 
   app.put('/api/sessions/:sessionId/name', express.json(), (req, res) => {
@@ -1270,12 +1883,35 @@ export function registerApiRoutes(
   // Archive: list entries for a room
   app.get('/api/archive/by-room/:roomId', (req, res) => {
     const { roomId } = req.params;
-    res.json({ entries: archiveManager.listByRoom(roomId) });
+    res.json({ entries: archivePrState.apply(archiveManager.listByRoom(roomId)) });
+  });
+
+  // Cleanup (Settings → General → Cleanup): closed sessions, in every room,
+  // whose transcript has not been touched for `days` days. Read-only — the
+  // client archives the ones the user confirms via POST /api/archive/:sessionId.
+  app.get('/api/cleanup/stale-sessions', (req, res) => {
+    const days = Number(req.query.days);
+    if (!Number.isFinite(days) || days < 1) { res.status(400).json({ error: 'days query param required (>= 1)' }); return; }
+    const visible = stateManager.getSnapshot().rooms.flatMap(room => room.sessions.map(session => ({ ...session, roomCwd: room.cwd, roomName: room.name })));
+    const stale = selectStaleSessions(visible, days, (session) => {
+      const transcript = resolveTranscriptPath(session);
+      if (!transcript) return null;
+      try { return fs.statSync(transcript).mtimeMs; } catch { return null; }
+    });
+    res.json({
+      sessions: stale.map(({ session, lastTouchedAt }) => ({
+        sessionId: session.sessionId,
+        name: session.proposedName ?? session.slug ?? session.sessionId.slice(0, 8),
+        cwd: session.roomCwd,
+        roomName: session.roomName,
+        lastTouchedAt: new Date(lastTouchedAt).toISOString(),
+      })),
+    });
   });
 
   // Archive: full list
   app.get('/api/archive', (_req, res) => {
-    res.json({ entries: archiveManager.list() });
+    res.json({ entries: archivePrState.apply(archiveManager.list()) });
   });
 
   // Archive: on-demand stats for an archived session (start/finish/duration/counts)
@@ -1302,6 +1938,8 @@ export function registerApiRoutes(
         return;
       }
       const state = readTranscriptState(entry.transcriptPath);
+      // Viewing counts as "opened": bulk delete of old archives spares it.
+      archiveManager.markOpened(sessionId);
       res.json({
         sessionId,
         name: entry.name,
@@ -1364,6 +2002,44 @@ export function registerApiRoutes(
       }
     }
     res.json({ sessions: out, truncated });
+  });
+
+  /** Which office sessions (live and closed, not archived) mention `q` in
+   *  their conversation, and where: your text, the agent's, or a tool call.
+   *  Backs the source labels of the top search box. Answered by an in-memory
+   *  index in a worker thread — the first call after a restart builds it. */
+  const transcriptPathCache = new Map<string, { path: string | null; at: number }>();
+  const TRANSCRIPT_PATH_TTL_MS = 60_000;
+  app.get('/api/search/sources', async (req, res) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 2) { res.json({ sources: {} }); return; }
+    const now = Date.now();
+    const byPath = new Map<string, string[]>();
+    for (const sid of stateManager.getAllSessionIds()) {
+      const session = stateManager.getSession(sid);
+      if (!session || archiveManager.isArchived(sid)) continue;
+      // Resolution can walk project dirs; a minute-old answer is fine per keystroke.
+      let cached = transcriptPathCache.get(sid);
+      if (!cached || now - cached.at > TRANSCRIPT_PATH_TTL_MS) {
+        cached = { path: resolveTranscriptPath(session), at: now };
+        transcriptPathCache.set(sid, cached);
+      }
+      if (!cached.path) continue;
+      const list = byPath.get(cached.path) ?? [];
+      list.push(sid);
+      byPath.set(cached.path, list);
+    }
+    try {
+      const result = await searchTranscripts(q, [...byPath.keys()]);
+      if (result === null) { res.json({ sources: {}, superseded: true }); return; }
+      const sources: Record<string, ConversationSource[]> = {};
+      for (const [p, hits] of Object.entries(result)) {
+        for (const sid of byPath.get(p) ?? []) sources[sid] = hits;
+      }
+      res.json({ sources });
+    } catch (err) {
+      res.status(503).json({ error: (err as Error).message });
+    }
   });
 
   app.get('/api/archive/search', (req, res) => {
@@ -1461,10 +2137,12 @@ export function registerApiRoutes(
         res.json({ ok: true, entry: archiveManager.get(sessionId), alreadyArchived: true });
         return;
       }
-      // Resolve transcript: own sessionId first, then walk --resume parent chain.
-      // Sessions spawned via `--resume` often share the parent's transcript and never
-      // write one under their own sessionId, so the direct lookup misses them.
-      let sourceTranscript: string | null = findTranscriptPath(session.cwd, sessionId) ?? findTranscriptPathAnywhere(sessionId);
+      // Resolve transcript: the same resolver the live reader uses (Codex /
+      // OpenCode rollouts live outside ~/.claude/projects, under their own id),
+      // then walk the --resume parent chain. Sessions spawned via `--resume`
+      // often share the parent's transcript and never write one under their own
+      // sessionId, so the direct lookup misses them.
+      let sourceTranscript: string | null = resolveTranscriptPath(session);
       if (!sourceTranscript) {
         const visited = new Set<string>([sessionId]);
         let cursor: string | undefined = session.resumedFrom;
@@ -1492,7 +2170,10 @@ export function registerApiRoutes(
       // Archive terminates the session for every type, not just bridge — an
       // archived card whose Claude (and MCP servers) kept running was the
       // source of leaked processes and of auto-resume re-spawning it.
-      const pidToKill = capturedPid;
+      // A closed session's process is already gone, and its recorded pid may
+      // since belong to an unrelated process — never signal it. (A live PTY is
+      // still killed by deleteSession through its ptyId.)
+      const pidToKill = session.state === 'closed' ? undefined : capturedPid;
 
       // FAST PATH: yank session from state IMMEDIATELY, before any git/transcript I/O.
       // The setImmediate yield flushes the snapshot broadcast so the worker disappears
@@ -1509,6 +2190,7 @@ export function registerApiRoutes(
       // Run git status + transcript read in parallel — they're independent.
       const [gitResult, transcriptResult] = await Promise.all([
         (async () => {
+          if (capturedSessionType === 'note') return { branch: undefined, pr: undefined };
           try {
             const git = await readGitStatus(capturedCwd, stateManager.getPrCache());
             const cachedPr = stateManager.getPrCache().get(capturedCwd, git?.branch ?? undefined);
@@ -1540,9 +2222,18 @@ export function registerApiRoutes(
 
       // Heavy work: transcript copy + process kill + file cleanup
       const entry = archiveManager.archive(archiveParams);
+      if (entry && capturedSessionType === 'note') {
+        // Nothing to kill or unlink — deleteSession would wipe the note's content.
+        if (broadcastRaw) broadcastRaw({ type: 'archive:added', entry });
+        log('session:killed', 'Notepad archived', { sessionId, sessionName: entry.name });
+        return;
+      }
       if (!entry) {
-        deleteSession(sessionId, pidToKill, 'archive-failed');
-        log('session:killed', 'Session archive failed (transcript missing)', { sessionId });
+        // Nothing was copied, so deleting would lose the session. Put it back
+        // (still running) and tell the client.
+        stateManager.rehydrateFromSessionStore(sessionId);
+        if (broadcastRaw) broadcastRaw({ type: 'archive:failed', sessionId, reason: 'transcript not found' });
+        log('info', 'Session archive failed (transcript missing) — session kept', { sessionId, sessionName: capturedName });
         return;
       }
       deleteSession(sessionId, pidToKill, 'archive');
@@ -1591,6 +2282,7 @@ export function registerApiRoutes(
       res.status(500).json({ error: 'failed to restore transcript' });
       return;
     }
+    archiveManager.markOpened(sessionId);
     res.json({ ok: true, sessionId, cwd: entry.cwd, name: entry.name });
   });
 
@@ -1602,13 +2294,24 @@ export function registerApiRoutes(
       res.status(400).json({ error: 'timestamp query param required' });
       return;
     }
-    const transcriptPath = findTranscriptPathAnywhere(sessionId);
+    // A codex/opencode transcript lives outside ~/.claude/projects; only the
+    // session's own link finds it.
+    const session = stateManager.getSession(sessionId);
+    const transcriptPath = (session ? resolveTranscriptPath(session) : null) ?? findTranscriptPathAnywhere(sessionId);
     if (!transcriptPath) {
       res.json({ items: [] });
       return;
     }
     try {
       const result = readActivityBefore(transcriptPath, timestamp, Number(limit) || 100);
+      // Muted `say` lines and side summaries are not in the transcript; add the ones in this page's window.
+      const live = stateManager.getSession(sessionId);
+      const muted = [...(live?.mutedSpeechItems ?? []), ...(live?.sideItems ?? [])];
+      if (muted?.length) {
+        const from = result.hasMore ? result.items.find(i => i.timestamp)?.timestamp : undefined;
+        const inWindow = muted.filter(m => m.timestamp && m.timestamp < timestamp && (!from || m.timestamp >= from));
+        if (inWindow.length) result.items = mergeByTime(result.items, inWindow);
+      }
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -1618,6 +2321,15 @@ export function registerApiRoutes(
   // ── Resolve session by PID ───────────────────────────────────────────────
 
   app.get('/api/resolve', (req, res) => {
+    // `ptyId` (OVERLORD_PTY_ID from the spawn env) works for every provider and
+    // does not depend on ~/.claude/sessions/{pid}.json, which newer claude omits.
+    const ptyRaw = req.query.ptyId;
+    if (typeof ptyRaw === 'string' && ptyRaw) {
+      const rec = sessionStore.getByOverlordId(ptyToOvr.get(ptyRaw) ?? ptyRaw);
+      if (!rec) { res.status(404).json({ error: `ptyId ${ptyRaw} not tracked by overlord` }); return; }
+      res.json({ overlordId: rec.overlordId, sessionId: rec.lineage.currentSessionId, cwd: rec.cwd, roomCwd: sessionRoomCwd(rec) });
+      return;
+    }
     const pidRaw = req.query.pid;
     if (typeof pidRaw !== 'string' || !/^\d+$/.test(pidRaw)) {
       res.status(400).json({ error: 'pid query param required (numeric)' });

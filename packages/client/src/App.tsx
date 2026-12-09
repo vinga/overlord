@@ -1,25 +1,43 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { useArchiveCounts } from './hooks/useArchiveCounts';
 import { useOfficeData } from './hooks/useOfficeData';
 import { useTerminal } from './hooks/useTerminal';
 import { useCustomNames } from './hooks/useCustomNames';
 import { useRoomOrder } from './hooks/useRoomOrder';
+import { useLayoutSync } from './hooks/useLayoutSync';
+import { useOrientation, useDockMode } from './hooks/useOrientation';
 import { setJiraBaseUrl } from './hooks/useJiraBaseUrl';
 import { setJiraMeta } from './hooks/useJiraMeta';
 import { setPrMeta } from './hooks/usePrMeta';
 import { expandRoom } from './hooks/useRoomCollapsed';
+import { OPEN_ROOM_TAB_EVENT } from './lib/roomPanelTab';
+import { SESSION_CONTINUED_EVENT } from './lib/sessionContinuation';
+import { useMacOnDevice, useVoiceAgent } from './hooks/useVoiceAgent';
+import { effectiveEngine, parseLanguages, resolveVoiceConfig } from './lib/voiceConfig';
+import type { VoiceDispatch, VoiceWorker } from './lib/resolveVoiceTarget';
+import { VoicePill } from './components/VoicePill';
+import { VoiceStatusChip } from './components/VoiceStatusChip';
+import { useReplySpeaker, type ReplyWorker } from './hooks/useReplySpeaker';
+import { playCue } from './lib/voiceSounds';
+import { setDictation, requestDictationSubmit } from './lib/dictationStore';
 
-import type { ArchiveEntry, Session, SessionProvider, SessionReview, TerminalMessage, TerminalSpawnMode } from './types';
+import type { ArchiveEntry, Session, SessionProvider, TerminalMessage, TerminalSpawnMode } from './types';
 import { Office } from './components/Office';
 import { DetailPanel, setJiraProjects } from './components/DetailPanel';
 import { PtyTerminalPanel } from './components/PtyTerminalPanel';
-import { TaskListPanel } from './components/TaskListPanel';
+import { NotePanel } from './components/NotePanel';
+import { RoomPanel } from './components/RoomPanel';
+import { SessionContextPanel } from './components/SessionContextPanel';
+import { ROOM_GRID_ENABLED } from './config/featureFlags';
+import { Room as RoomCard } from './components/Room';
 import { LogsPage } from './components/LogsPage';
 import { SpawnDialog } from './components/SpawnDialog';
 import { AdvancedSearchPopup } from './components/AdvancedSearchPopup';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type PageId } from './components/SettingsModal';
 import type { GlobalSettings } from './types';
-import { SESSION_NAMES } from './components/Room';
+import { SESSION_NAMES, pickSessionName, resolveQuickSpawn, setSpawnDefault } from './components/quickSpawn';
 import type { Room } from './types';
+import { useWaitingSessions, nextWaiting } from './hooks/useWaitingSessions';
 
 function StatsModal({ onClose }: { onClose: () => void }) {
   const [json, setJson] = useState<string>('Loading…');
@@ -49,6 +67,8 @@ function StatsModal({ onClose }: { onClose: () => void }) {
 }
 
 export function App() {
+  const archiveCounts = useArchiveCounts();
+  const [spawnKind, setSpawnKind] = useState<'session' | 'note' | 'raw'>('session');
   const [view, setView] = useState<'office' | 'logs'>(() => {
     return window.location.hash.startsWith('#logs') ? 'logs' : 'office';
   });
@@ -63,7 +83,6 @@ export function App() {
   const [activePtySessionId, setActivePtySessionId] = useState<string | null>(null);
   const [scrollTarget, setScrollTarget] = useState<{ sessionId: string; timestamp: string; query?: string } | null>(null);
   const [selectionNonce, setSelectionNonce] = useState(0);
-  const [selectionScroll, setSelectionScroll] = useState(true);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [pendingSpawnName, setPendingSpawnName] = useState('');
   const [spawnCwd, setSpawnCwd] = useState<string | null>(null);
@@ -71,10 +90,13 @@ export function App() {
   const [terminalSpawnMode, setTerminalSpawnMode] = useState<TerminalSpawnMode>('bridge');
   const [showDirectoryPicker, setShowDirectoryPicker] = useState(false);
   const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
+  const [advancedSearchInitialQuery, setAdvancedSearchInitialQuery] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [archivedSession, setArchivedSession] = useState<Session | null>(null);
   const [dirPickerSuggestedName, setDirPickerSuggestedName] = useState('');
+  // Set when the dialog was opened from a room's "+" in the side list.
+  const [dirPickerCwd, setDirPickerCwd] = useState<string | null>(null);
   const [pendingSpawns, setPendingSpawns] = useState<Array<{ id: string; cwd: string; fullName: string; startedAt: number }>>([]);
   const { rename, migrateSession: migrateNames, pendingRenames, reconcilePendingRenames } = useCustomNames();
   const { migrateSession: migrateRoomOrder } = useRoomOrder();
@@ -84,6 +106,20 @@ export function App() {
     const maxWidth = Math.max(900, window.innerWidth - 80);
     return saved ? Math.max(320, Math.min(maxWidth, parseInt(saved, 10))) : 680;
   });
+  const [panelHeight, setPanelHeight] = useState<number>(() => {
+    const saved = localStorage.getItem('overlord:panelHeight');
+    const maxHeight = Math.max(240, window.innerHeight - 160);
+    return saved ? Math.max(240, Math.min(maxHeight, parseInt(saved, 10))) : Math.round(window.innerHeight * 0.5);
+  });
+
+  // Dock side: preference wins; `auto` follows viewport orientation.
+  const orientation = useOrientation();
+  const [dockMode] = useDockMode();
+  // Without the room grid the panel fills the office, so there is nothing to
+  // share the screen with: a bottom dock would only leave empty space below it.
+  const dock = !ROOM_GRID_ENABLED ? 'right' : dockMode === 'auto' ? (orientation === 'portrait' ? 'bottom' : 'right') : dockMode;
+  const panelSize = dock === 'bottom' ? panelHeight : panelWidth;
+  const setPanelSize = dock === 'bottom' ? setPanelHeight : setPanelWidth;
 
   // Use a ref so the WS handler always sees the latest terminal message handler,
   // with zero render-cycle delay (avoids losing terminal:spawned on fast responses)
@@ -100,6 +136,7 @@ export function App() {
   }, [migrateNames, migrateRoomOrder]);
 
   const { snapshot, connected, connecting, sendMessage } = useOfficeData(handleTerminalMessageStable, { onSessionReplaced: handleSessionReplaced, focusOvrId: selectedSessionId });
+  useLayoutSync(snapshot?.settings);
   const terminal = useTerminal(sendMessage, (id) => setActivePtySessionId(id));
 
   useEffect(() => {
@@ -119,6 +156,11 @@ export function App() {
   useEffect(() => {
     setJiraProjects(snapshot?.settings?.jiraProjects);
   }, [snapshot?.settings?.jiraProjects]);
+
+  // Global default provider/mode for new sessions — read by quick spawn and SpawnDialog.
+  useEffect(() => {
+    if (snapshot?.settings) setSpawnDefault(snapshot.settings.defaultProvider, snapshot.settings.defaultMode);
+  }, [snapshot?.settings?.defaultProvider, snapshot?.settings?.defaultMode]);
 
   const snapshotBridgeIds = useMemo(() => {
     const ids = new Set<string>();
@@ -243,6 +285,22 @@ export function App() {
     }
   }, [snapshot, pendingSpawns]);
 
+  // Fast session: select the spawned session once it lands. An embedded spawn is
+  // already selected via onSpawned; a bridge/plain one (external terminal) only
+  // shows up in the snapshot. Same cwd + proposedName + startedAt match as above.
+  const [pendingSelect, setPendingSelect] = useState<{ cwd: string; name: string; startedAt: number } | null>(null);
+  useEffect(() => {
+    if (!pendingSelect || !snapshot) return;
+    if (Date.now() - pendingSelect.startedAt > 25_000) { setPendingSelect(null); return; }
+    const room = snapshot.rooms.find(r => r.cwd === pendingSelect.cwd);
+    const hit = room?.sessions.find(s =>
+      s.proposedName === pendingSelect.name && s.startedAt >= pendingSelect.startedAt - 5_000
+    );
+    if (!hit) return;
+    setPendingSelect(null);
+    if ((hit.overlordId ?? hit.sessionId) !== selectedSessionId) handleSelectSession(hit);
+  }, [snapshot, pendingSelect, selectedSessionId]);
+
   // Tick every 2s while pendingSpawns non-empty so the timeout cleanup fires
   // even without snapshot changes.
   useEffect(() => {
@@ -265,6 +323,16 @@ export function App() {
     setSelectedSessionId(targetId);
     setSelectedSubagentId(undefined);
   }, [activePtySessionId]);
+
+  useEffect(() => {
+    const continued = (event: Event) => {
+      const { sessionId } = (event as CustomEvent<{ sessionId: string }>).detail;
+      setSelectedSessionId(sessionId);
+      setSelectedSubagentId(undefined);
+    };
+    window.addEventListener(SESSION_CONTINUED_EVENT, continued);
+    return () => window.removeEventListener(SESSION_CONTINUED_EVENT, continued);
+  }, []);
 
   // Upgrade legacy Claude UUID hash → ovrId once snapshot arrives.
   // Runs once per UUID-style selectedSessionId; no-op if already an ovrId.
@@ -315,33 +383,359 @@ export function App() {
     return null;
   }, [snapshot, selectedSessionId, archivedSession]);
 
+  // Room of the open session — the detail panel shows its branch/PR badge.
+  const selectedSessionRoom = useMemo<Room | null>(
+    () => (selectedSession ? snapshot?.rooms.find(r => r.cwd === (selectedSession.roomCwd ?? selectedSession.cwd)) ?? null : null),
+    [snapshot?.rooms, selectedSession],
+  );
+
   const selectedRoom: Room | null =
     selectedRoomId != null
       ? (snapshot?.rooms.find(r => r.id === selectedRoomId) ?? null)
       : null;
+  const selectedRoomCwd = selectedRoom?.cwd;
+  const roomPendingSpawns = useMemo(
+    () => pendingSpawns.filter(p => p.cwd === selectedRoomCwd),
+    [pendingSpawns, selectedRoomCwd],
+  );
 
+  // ── Hands-free voice control ───────────────────────────────────────────────
+  // Effective config is defaults < global settings < the open worker's override.
+  const voiceCfg = useMemo(
+    () => resolveVoiceConfig(snapshot?.settings?.voiceInput, selectedSession?.voiceOverride),
+    [snapshot?.settings?.voiceInput, selectedSession?.voiceOverride],
+  );
+
+  // A language this Mac cannot recognize on-device goes through Chrome
+  // (Settings → Voice → macFallback); the agent rebuilds on the engine change.
+  const macOnDevice = useMacOnDevice(voiceCfg.lang, voiceCfg.provider === 'macos' && voiceCfg.macFallback);
+  const voiceEngine = effectiveEngine(voiceCfg, macOnDevice);
+  const voiceAgentCfg = useMemo(
+    () => (voiceEngine === voiceCfg.provider ? voiceCfg : { ...voiceCfg, provider: voiceEngine }),
+    [voiceCfg, voiceEngine],
+  );
+  const voiceLangs = useMemo(() => parseLanguages(voiceCfg.languages), [voiceCfg.languages]);
+  /** The composer's language chip. A session with its own language keeps it
+   *  there; otherwise the global language changes, as in Settings. */
+  const handleVoiceLang = useCallback((code: string) => {
+    const override = selectedSession?.voiceOverride;
+    if (selectedSession && override?.lang) {
+      void fetch(`/api/sessions/${selectedSession.sessionId}/voice-override`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ override: { ...override, lang: code } }),
+      }).catch(e => console.warn('[voice-lang] override PUT error', e));
+      return;
+    }
+    void fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voiceInput: { ...snapshot?.settings?.voiceInput, lang: code } }),
+    }).catch(e => console.warn('[voice-lang] settings PATCH error', e));
+  }, [selectedSession, snapshot?.settings?.voiceInput]);
+
+  // Rebuilt on every snapshot tick, so it must return the previous reference
+  // when nothing the voice agent cares about changed.
+  const voiceWorkersRef = useRef<VoiceWorker[]>([]);
+  const voiceWorkers = useMemo<VoiceWorker[]>(() => {
+    const next: VoiceWorker[] = [];
+    for (const room of snapshot?.rooms ?? []) {
+      for (const sess of room.sessions) {
+        const name = displayNames[sess.sessionId] ?? sess.proposedName ?? sess.slug ?? '';
+        if (!name) continue;   // an unnamed worker cannot be addressed by voice
+        next.push({ ovrId: sess.overlordId ?? sess.sessionId, name, state: sess.state });
+      }
+    }
+    const prev = voiceWorkersRef.current;
+    const unchanged = prev.length === next.length && prev.every((p, i) =>
+      p.ovrId === next[i].ovrId && p.name === next[i].name && p.state === next[i].state);
+    if (unchanged) return prev;
+    voiceWorkersRef.current = next;
+    return next;
+  }, [snapshot, displayNames]);
+
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
+  // Replies to voice prompts, read aloud. Needs `lastMessage`, which changes far
+  // more often than the voice roster, so it is a separate list and stays a
+  // stable empty array while the feature is off.
+  const speakRepliesOn = voiceCfg.enabled && voiceCfg.speakReplies;
+  const replyWorkersRef = useRef<ReplyWorker[]>([]);
+  const replyWorkers = useMemo<ReplyWorker[]>(() => {
+    if (!speakRepliesOn) return replyWorkersRef.current.length === 0 ? replyWorkersRef.current : (replyWorkersRef.current = []);
+    const next: ReplyWorker[] = [];
+    for (const room of snapshot?.rooms ?? []) {
+      for (const sess of room.sessions) {
+        const name = displayNames[sess.sessionId] ?? sess.proposedName ?? sess.slug ?? 'worker';
+        next.push({ ovrId: sess.overlordId ?? sess.sessionId, name, state: sess.state, lastMessage: sess.lastMessage });
+      }
+    }
+    const prev = replyWorkersRef.current;
+    const unchanged = prev.length === next.length && prev.every((p, i) =>
+      p.ovrId === next[i].ovrId && p.state === next[i].state && p.lastMessage === next[i].lastMessage && p.name === next[i].name);
+    if (unchanged) return prev;
+    replyWorkersRef.current = next;
+    return next;
+  }, [snapshot, displayNames, speakRepliesOn]);
+
+  // The voice agent is created below and needs the speaker's markVoicePrompt;
+  // the speaker needs the agent's state. Refs break the cycle.
+  const yieldForReplyRef = useRef<() => boolean>(() => true);
+  const resumeSessionRef = useRef<(resume: boolean) => void>(() => {});
+  const beginVoiceRef = useRef<() => boolean>(() => false);
+  const listenAfterReplyRef = useRef(voiceCfg.listenAfterReply);
+  listenAfterReplyRef.current = voiceCfg.listenAfterReply;
+  const replySpeaker = useReplySpeaker({
+    cfg: voiceCfg,
+    workers: replyWorkers,
+    canSpeak: () => yieldForReplyRef.current(),
+    onSpoken: (completed) => {
+      // A stay-on session paused for the reading picks up again — unless the
+      // reading was cut off (Esc), which ends it.
+      resumeSessionRef.current(completed);
+      if (completed && listenAfterReplyRef.current) beginVoiceRef.current();
+    },
+  });
+  const { markVoicePrompt, stop: stopReply, speaking: replySpeaking } = replySpeaker;
+
+  const [lastVoiceTarget, setLastVoiceTarget] = useState<string | null>(null);
+  const handleVoiceDispatch = useCallback((dispatch: VoiceDispatch) => {
+    if (dispatch.kind === 'refused') {
+      setVoiceNotice(dispatch.candidates?.length
+        ? `${dispatch.reason} ${dispatch.candidates.join(', ')}`
+        : dispatch.reason);
+      return;
+    }
+
+    if (dispatch.kind === 'prompt') {
+      // When the target is the worker on screen, send through its composer so
+      // the stop word is indistinguishable from pressing Enter — same echo,
+      // same history, same draft handling. A worker addressed by name while a
+      // different one is open has no composer mounted, so that falls back to a
+      // direct inject. Either way the worker's own TUI buffers the text if it
+      // is mid-turn, so `queue` only affects what the HUD says.
+      if (dispatch.ovrId === selectedSessionId) {
+        requestDictationSubmit(dispatch.ovrId, dispatch.text);
+      } else {
+        terminal.injectText(dispatch.ovrId, dispatch.text, dispatch.text.includes('@'));
+      }
+      markVoicePrompt(dispatch.ovrId);
+      setLastVoiceTarget(dispatch.ovrId);
+      setVoiceNotice(null);
+      return;
+    }
+
+    switch (dispatch.verb) {
+      case 'select':
+      case 'open':
+        if (dispatch.ovrId) {
+          setSelectedSessionId(dispatch.ovrId);
+          setSelectedSubagentId(undefined);
+          setSelectionNonce(n => n + 1);
+        }
+        break;
+      // Keystroke answers to a worker's own prompt — the case where reaching for
+      // the keyboard is most annoying.
+      case 'yes':
+        if (selectedSessionId) terminal.sendInput(selectedSessionId, '\r');
+        break;
+      case 'no':
+      case 'escape':
+        if (selectedSessionId) terminal.sendInput(selectedSessionId, '\x1b');
+        break;
+      case 'stop':
+      case 'interrupt':
+        if (selectedSessionId) terminal.sendInput(selectedSessionId, '\x1b');
+        break;
+      default:
+        setVoiceNotice(`"${dispatch.verb}" is not wired up yet`);
+        return;
+    }
+    setVoiceNotice(null);
+  }, [terminal, selectedSessionId, markVoicePrompt]);
+
+  const voice = useVoiceAgent({
+    cfg: voiceAgentCfg,
+    workers: voiceWorkers,
+    selectedOvrId: selectedSessionId,
+    onDispatch: handleVoiceDispatch,
+    onCue: voiceCfg.soundCues ? playCue : undefined,
+    sendWs: sendMessage,
+  });
+  yieldForReplyRef.current = voice.yieldForReply;
+  resumeSessionRef.current = voice.resumeSession;
+  beginVoiceRef.current = voice.begin;
+
+  // Stay-on: waiting for the reply is not idleness, so the follow-up idle
+  // countdown is held while the worker that got the last message works.
+  const lastVoiceTargetBusy = lastVoiceTarget !== null && voiceWorkers.some(w =>
+    w.ovrId === lastVoiceTarget && (w.state === 'working' || w.state === 'thinking'));
+  const { setIdleHold: setVoiceIdleHold } = voice;
+  useEffect(() => { setVoiceIdleHold(lastVoiceTargetBusy); }, [lastVoiceTargetBusy, setVoiceIdleHold]);
+
+  // Mirror what is being heard into the target worker's composer, so the text
+  // is visible and editable before the stop word sends it.
+  //
+  // The target is sticky for the whole capture: a preview that briefly resolves
+  // to something other than a prompt (a verb, a refusal) must not release the
+  // composer mid-sentence.
+  const dictationTargetRef = useRef<string | null>(null);
+  useEffect(() => {
+    const listening = voice.state === 'listening';
+    const target = listening
+      ? (voice.preview?.kind === 'prompt' ? voice.preview.ovrId : dictationTargetRef.current)
+      : null;
+    if (target) {
+      dictationTargetRef.current = target;
+      setDictation(target, voice.captured);
+      return;
+    }
+    // Left the utterance (sent, cancelled or timed out) — release the composer
+    // but keep its text. A send already cleared it; anything else is the
+    // user's to keep, edit or send by hand.
+    dictationTargetRef.current = null;
+    setDictation(null, '');
+  }, [voice.state, voice.captured, voice.preview]);
+
+  // Sessions waiting for you: their count in the tab title, Alt+N opens the
+  // next one (questions/permission first, longest-waiting first). No popups.
+  const waiting = useWaitingSessions(snapshot);
+  useEffect(() => {
+    document.title = waiting.length > 0 ? `(${waiting.length}) Overlord` : 'Overlord';
+  }, [waiting.length]);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  const selectedIdRef = useRef(selectedSessionId);
+  selectedIdRef.current = selectedSessionId;
+  const selectSessionRef = useRef<(s: Session) => void>(() => {});
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      // `code`: Option+N types a dead key on macOS, so `key` is not "n".
+      if (!(e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN')) return;
+      const next = nextWaiting(waitingRef.current, selectedIdRef.current);
+      if (!next) return;
+      e.preventDefault();
+      selectSessionRef.current(next);
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  // Alt+V starts / sends, Enter sends a push capture, Esc abandons, Alt+M mutes.
+  // Matched on `code`: on macOS Option+V types "√" and Option+M "µ", so `key`
+  // never reads "v"/"m". Capture phase, so Enter and Esc during dictation reach
+  // the agent before the composer sends its mirrored draft or a panel closes.
+  const voiceListening = voice.state === 'listening';
+  const voiceManual = voice.manual;
+  const { toggleCapture: agentToggleCapture, toggleMute: toggleVoiceMute, discard: discardVoice, commit: commitVoice } = voice;
+  // Starting to talk always silences a reply being read out.
+  const toggleCapture = useCallback(() => { stopReply(); agentToggleCapture(); }, [stopReply, agentToggleCapture]);
+  useEffect(() => {
+    if (!voiceCfg.enabled) return;
+    function onKey(e: KeyboardEvent) {
+      const plainAlt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+      if (plainAlt && e.code === 'KeyV') {
+        e.preventDefault();
+        toggleCapture();
+      } else if (plainAlt && e.code === 'KeyM') {
+        e.preventDefault();
+        toggleVoiceMute();
+      } else if (replySpeaking && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        stopReply();
+      } else if (voiceListening && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        discardVoice();
+      } else if (voiceListening && voiceManual && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        commitVoice();
+      }
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [voiceCfg.enabled, voiceListening, voiceManual, toggleCapture, toggleVoiceMute, discardVoice, commitVoice, replySpeaking, stopReply]);
+
+  // The composer mic button stays visible in every state, so it is always
+  // discoverable; when the mic cannot start, clicking it fixes the cause.
+  const voiceMic: 'ready' | 'live' | 'muted' | 'blocked' = voice.permission === 'denied' ? 'blocked'
+    : voice.muted ? 'muted'
+    : voice.state === 'listening' ? 'live'
+    : 'ready';
+  const { requestPermission: requestMic } = voice;
+  const handleMicButton = useCallback(() => {
+    if (voiceMic === 'blocked') requestMic();
+    else if (voiceMic === 'muted') toggleVoiceMute();
+    else toggleCapture();
+  }, [voiceMic, requestMic, toggleVoiceMute, toggleCapture]);
+
+  const stayOnAfterSend = voiceCfg.stayOnAfterSend;
+  const toggleStayOn = useCallback(() => {
+    // The server merges voiceInput, so a single-field patch is safe.
+    void fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voiceInput: { stayOnAfterSend: !stayOnAfterSend } }),
+    });
+  }, [stayOnAfterSend]);
+
+  const [settingsPage, setSettingsPage] = useState<PageId | undefined>(undefined);
+  const openVoiceSettings = useCallback(() => {
+    setSettingsPage('general.voice');
+    setShowSettings(true);
+  }, []);
+
+  // Memoized so the memo'd Office does not re-render for unrelated voice ticks.
+  const voiceChip = useMemo(() => voiceCfg.enabled && voice.supported ? (
+    <VoiceStatusChip
+      state={voice.state}
+      muted={voice.muted}
+      permission={voice.permission}
+      error={voice.error}
+      cfg={voiceCfg}
+      speaking={replySpeaking}
+      onStopSpeaking={stopReply}
+      onToggleCapture={toggleCapture}
+      onToggleMute={voice.toggleMute}
+      onRequestPermission={voice.requestPermission}
+      onOpenSettings={openVoiceSettings}
+      onToggleStayOn={toggleStayOn}
+    />
+  ) : null, [voiceCfg, voice.supported, voice.state, voice.muted, voice.permission, voice.error,
+    toggleCapture, voice.toggleMute, voice.requestPermission, openVoiceSettings, replySpeaking, stopReply, toggleStayOn]);
+
+  // Clear a refusal notice a few seconds after it lands.
+  useEffect(() => {
+    if (!voiceNotice) return;
+    const id = setTimeout(() => setVoiceNotice(null), 4000);
+    return () => clearTimeout(id);
+  }, [voiceNotice]);
+
+  selectSessionRef.current = (s: Session) => handleSelectSession(s);
   function handleSelectSession(session: Session, subagentId?: string, timestamp?: string, query?: string) {
     // Use ovrId as the stable session key; fall back to sessionId for sessions without one
     const id = session.overlordId ?? session.sessionId;
     setSelectedSessionId(id);
     setSelectedSubagentId(subagentId);
     setScrollTarget(timestamp ? { sessionId: id, timestamp, query } : null);
-    setSelectionScroll(true);
     setSelectionNonce(n => n + 1);
   }
 
-  /** Inbox-rail selection: open the detail panel, leave the office grid alone. */
-  function handleSelectSessionQuiet(session: Session) {
-    const id = session.overlordId ?? session.sessionId;
-    setSelectedSessionId(id);
-    setSelectedSubagentId(undefined);
-    setScrollTarget(null);
-    setSelectionScroll(false);
-    setSelectionNonce(n => n + 1);
-  }
-
+  // The panel shows a session or a room. Opening a room closes the session view;
+  // clicking the shown room again closes it.
   function handleRoomClick(roomId: string) {
-    setSelectedRoomId(prev => prev === roomId ? null : roomId);
+    if (selectedRoomId === roomId && !selectedSessionId) {
+      setSelectedRoomId(null);
+      return;
+    }
+    handleOpenRoom(roomId);
+  }
+
+  function handleOpenRoom(roomId: string) {
+    handleClose();
+    setSelectedRoomId(roomId);
   }
 
   // Breadcrumb navigation from the detail panel header. Resolve cwd → room, scroll
@@ -353,14 +747,28 @@ export function App() {
     expandRoom(room.id);
     const el = document.querySelector(`[data-room-id="${CSS.escape(room.id)}"]`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    if (open) setSelectedRoomId(room.id);
+    if (open) handleOpenRoom(room.id);
   }
+
+  // Folder button / "Show in Files": open the room panel (RoomPanel picks the tab).
+  const openRoomRef = useRef(handleOpenRoom);
+  openRoomRef.current = handleOpenRoom;
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const roomId = (ev as CustomEvent<{ roomId: string }>).detail?.roomId;
+      if (roomId) openRoomRef.current(roomId);
+    };
+    window.addEventListener(OPEN_ROOM_TAB_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_ROOM_TAB_EVENT, onOpen);
+  }, []);
 
   function handleRoomDetailClose() {
     setSelectedRoomId(null);
   }
 
+  // Closing a session falls back to its room's details instead of an empty panel.
   function handleClose() {
+    if (selectedSessionRoom) setSelectedRoomId(selectedSessionRoom.id);
     setSelectedSessionId(null);
     setSelectedSubagentId(undefined);
     setArchivedSession(null);
@@ -407,8 +815,35 @@ export function App() {
     } else if (mode === 'raw') {
       terminal.spawnRawShell(cwd, 80, 24, name || undefined);
       if (name) addPendingSpawn(cwd, name);
+    } else if (mode === 'note') {
+      void createNote(cwd, name);
     } else {
       terminal.openNewTerminal(cwd, name || undefined, mode, provider);
+    }
+  }
+
+  // Header "Fast session": the room's quick spawn, then switch the panel to it.
+  async function handleFastSession(room: Room) {
+    const { prefix, mode, provider } = await resolveQuickSpawn(room.cwd);
+    const name = prefix + pickSessionName(room, displayNames);
+    setPendingSelect({ cwd: room.cwd, name, startedAt: Date.now() });
+    handleNewFolderSpawn(room.cwd, name, mode, provider);
+  }
+
+  async function createNote(cwd: string, name: string) {
+    try {
+      const res = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cwd, name: name || undefined }),
+      });
+      if (!res.ok) { console.error('note create failed', await res.text()); return; }
+      const { sessionId } = await res.json() as { sessionId: string };
+      setSelectedSessionId(sessionId);
+      setSelectedSubagentId(undefined);
+      setSelectionNonce(n => n + 1);
+    } catch (err) {
+      console.error('note create failed', err);
     }
   }
 
@@ -465,22 +900,6 @@ export function App() {
     }
   }
 
-  /** Set or clear the review marker. `reason` applies to 'parked' only. */
-  function handleSetReview(sessionId: string, review: SessionReview | null, reason?: string) {
-    fetch(`/api/sessions/${sessionId}/review`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ review, reason }),
-    }).catch(console.error);
-  }
-
-  /** The rail's ✓ button — toggles 'read'; leaves a parked session alone. */
-  function handleToggleRead(sessionId: string) {
-    const s = snapshot?.rooms.flatMap(r => r.sessions).find(x => x.sessionId === sessionId);
-    if (s?.review === 'parked') return;
-    handleSetReview(sessionId, s?.review === 'read' ? null : 'read');
-  }
-
   function handleArchiveSession(sessionId: string) {
     fetch(`/api/archive/${sessionId}`, { method: 'POST' }).catch(console.error);
   }
@@ -511,6 +930,20 @@ export function App() {
   }
 
   async function handleOpenArchive(entry: ArchiveEntry) {
+    // A note has no transcript to browse — opening it restores it to the room.
+    if (entry.sessionType === 'note') {
+      try {
+        const res = await fetch(`/api/archive/${entry.sessionId}/unarchive`, { method: 'POST' });
+        if (!res.ok) { console.error('unarchive failed', await res.text()); return; }
+        window.dispatchEvent(new CustomEvent('archive:changed', { detail: {} }));
+        setSelectedSessionId(entry.sessionId);
+        setSelectedSubagentId(undefined);
+        setSelectionNonce(n => n + 1);
+      } catch (err) {
+        console.error('unarchive error', err);
+      }
+      return;
+    }
     setSelectedSessionId(entry.sessionId);
     setSelectedSubagentId(undefined);
     // Show placeholder immediately so DetailPanel renders
@@ -528,28 +961,46 @@ export function App() {
     return <LogsPage onBack={() => setView('office')} />;
   }
 
+  // Session context column (ticket, PR, plan, pins) — the same element for
+  // agent, shell and note sessions.
+  const sessionContext = selectedSession ? (
+    <SessionContextPanel
+      key={selectedSession.overlordId ?? selectedSession.sessionId}
+      session={selectedSession} room={selectedSessionRoom ?? null}
+      name={displayNames[selectedSession.sessionId]}
+      jiraBaseUrl={snapshot?.settings?.jiraBaseUrl}
+    />
+  ) : null;
+
   return (
     <>
+      {voiceCfg.enabled && (voice.state === 'listening' || voiceNotice) && (
+        <VoicePill voice={voice} notice={voiceNotice} />
+      )}
       <Office
         snapshot={snapshot}
+        archiveCounts={archiveCounts}
         connected={connected}
         connecting={connecting}
         onSelectSession={handleSelectSession}
         customNames={displayNames}
         onSpawnSession={handleSpawnSession}
         onSpawnDirect={handleNewFolderSpawn}
+        onFastSession={handleFastSession}
         onNewTerminalSession={handleNewTerminalSession}
         onLogsClick={() => setView('logs')}
-        onSettingsClick={() => setShowSettings(true)}
+        onSettingsClick={() => { setSettingsPage(undefined); setShowSettings(true); }}
+        headerExtra={voiceChip}
         onStatsClick={() => setShowStats(true)}
-        onOpenAdvancedSearch={() => setShowAdvancedSearch(true)}
+        onOpenAdvancedSearch={(initialQuery) => { setAdvancedSearchInitialQuery(initialQuery ?? ''); setShowAdvancedSearch(true); }}
 
         selectedSessionId={selectedSessionId}
         selectionNonce={selectionNonce}
-        scrollOnSelect={selectionScroll}
-        onSelectSessionQuiet={handleSelectSessionQuiet}
-        rightOffset={panelWidth}
+        rightOffset={dock === 'right' && ROOM_GRID_ENABLED ? panelWidth : 0}
+        topOffset={dock === 'bottom' ? panelHeight : 0}
         onRoomClick={handleRoomClick}
+        onOpenRoom={handleOpenRoom}
+        selectedRoomId={selectedRoomId}
         spawnCwd={spawnCwd}
         onSpawnNameChange={setPendingSpawnName}
         onSpawnCommit={handleSpawnCommit}
@@ -559,15 +1010,15 @@ export function App() {
         onCloneSession={handleCloneSession}
         onCloseSession={handleCloseSession}
         onArchiveSession={handleArchiveSession}
-        onSetReview={handleSetReview}
-        onToggleRead={handleToggleRead}
         onOpenArchive={handleOpenArchive}
         onDeleteArchive={handleDeleteArchived}
         onRenameSession={rename}
         isPtySession={terminal.isPtySession}
         pendingSpawns={pendingSpawns}
         platform={snapshot?.platform ?? 'darwin'}
-        onOpenDirectoryPicker={() => {
+        onOpenDirectoryPicker={(kind = 'session', cwd) => {
+          setSpawnKind(kind);
+          setDirPickerCwd(cwd ?? null);
           const usedNames = new Set(
             (snapshot?.rooms.flatMap(r => r.sessions.map(s => s.proposedName)).filter(Boolean) ?? []) as string[]
           );
@@ -575,7 +1026,7 @@ export function App() {
           const name = available.length > 0
             ? available[Math.floor(Math.random() * available.length)]
             : 'Session';
-          setDirPickerSuggestedName(name);
+          setDirPickerSuggestedName(kind === 'note' ? 'Note' : kind === 'raw' ? 'Shell' : name);
           setShowDirectoryPicker(true);
         }}
       />
@@ -591,10 +1042,12 @@ export function App() {
             });
           }}
           onClose={() => setShowSettings(false)}
+          initialPage={settingsPage}
         />
       )}
       {showAdvancedSearch && (
         <AdvancedSearchPopup
+          initialQuery={advancedSearchInitialQuery}
           snapshot={snapshot}
           customNames={displayNames}
           onSelectSession={(session, timestamp, query) => handleSelectSession(session, undefined, timestamp, query)}
@@ -604,38 +1057,116 @@ export function App() {
       )}
       <SpawnDialog
         open={showDirectoryPicker}
+        kind={spawnKind}
         onClose={() => setShowDirectoryPicker(false)}
         onSpawn={handleNewFolderSpawn}
-        defaultPath={snapshot?.rooms[0]?.cwd}
+        fixedCwd={dirPickerCwd ?? undefined}
+        defaultPath={selectedSessionRoom?.cwd ?? selectedRoom?.cwd ?? snapshot?.rooms[0]?.cwd}
         suggestedName={dirPickerSuggestedName}
         bridgePath={snapshot?.bridgePath}
       />
-      {(selectedSession?.sessionType === 'raw' || (selectedSessionId?.startsWith('raw-') && !selectedSession)) ? (
+      {(selectedSession?.sessionType === 'note' || (selectedSessionId?.startsWith('note-') && !selectedSession)) ? (
+        <NotePanel
+          key={selectedSessionId ?? selectedSession?.sessionId}
+          sessionId={selectedSessionId ?? selectedSession?.sessionId ?? ''}
+          session={selectedSession ?? undefined}
+          room={selectedSessionRoom ?? undefined}
+          onNavigateRoom={handleNavigateRoom}
+          customName={displayNames[selectedSession?.sessionId ?? '']}
+          onRename={rename}
+          onDelete={(sessionId) => {
+            handleDeleteSession(sessionId);
+            handleClose();
+          }}
+          onCloseNote={handleCloseSession}
+          contextPanel={sessionContext}
+          onArchive={(sessionId) => {
+            handleArchiveSession(sessionId);
+            handleClose();
+          }}
+          onClose={handleClose}
+          dock={dock}
+          panelSize={panelSize}
+          onPanelSizeChange={setPanelSize}
+        />
+      ) : (selectedSession?.sessionType === 'raw' || (selectedSessionId?.startsWith('raw-') && !selectedSession)) ? (
         <PtyTerminalPanel
           sessionId={selectedSessionId ?? selectedSession?.sessionId ?? ''}
           session={selectedSession ?? undefined}
+          room={selectedSessionRoom ?? undefined}
+          onNavigateRoom={handleNavigateRoom}
+          onCloseShell={handleCloseSession}
+          onClose={handleClose}
           customName={displayNames[selectedSession?.sessionId ?? '']}
           isExited={terminal.exitedSessions.has(selectedSessionId ?? '')}
           sendInput={terminal.sendInput}
           resizePty={terminal.resizePty}
           registerOutputHandler={terminal.registerOutputHandler}
           onKill={(sessionId) => {
-            terminal.killSession(sessionId);
+            handleDeleteSession(selectedSession?.sessionId ?? sessionId);
             handleClose();
           }}
           onRestart={(sessionId) => terminal.restartShell(sessionId)}
+          contextPanel={sessionContext}
           onRename={rename}
-          onClose={handleClose}
-          panelWidth={panelWidth}
-          onPanelWidthChange={setPanelWidth}
+          dock={dock}
+          panelSize={panelSize}
+          onPanelSizeChange={setPanelSize}
+        />
+      ) : !selectedSessionId && selectedRoom ? (
+        <RoomPanel
+          key={selectedRoom.id}
+          room={selectedRoom}
+          archivedCount={archiveCounts[selectedRoom.id]}
+          customNames={displayNames}
+          onClose={handleRoomDetailClose}
+          dock={dock}
+          panelSize={panelSize}
+          onPanelSizeChange={setPanelSize}
+          roomView={
+            <RoomCard
+              room={selectedRoom}
+              onSelectSession={handleSelectSession}
+              customNames={displayNames}
+              onSpawnSession={handleSpawnSession}
+              onSpawnDirect={handleNewFolderSpawn}
+              onNewTerminalSession={handleNewTerminalSession}
+              selectedSessionId={selectedSessionId}
+              isSpawning={spawnCwd === selectedRoom.cwd}
+              onSpawnNameChange={setPendingSpawnName}
+              onSpawnCommit={handleSpawnCommit}
+              terminalSpawnCwd={terminalSpawnCwd}
+              onTerminalSpawnCommit={handleTerminalSpawnCommit}
+              onDeleteSession={handleDeleteSession}
+              onCloseSession={handleCloseSession}
+              onArchiveSession={handleArchiveSession}
+              onOpenArchive={handleOpenArchive}
+              onDeleteArchive={handleDeleteArchived}
+              onRenameSession={rename}
+              onCloneSession={handleCloneSession}
+              isPtySession={terminal.isPtySession}
+              pendingSpawns={roomPendingSpawns}
+              platform={snapshot?.platform ?? 'darwin'}
+              bare
+            />
+          }
         />
       ) : <DetailPanel
         selectedSession={selectedSession}
+        contextPanel={sessionContext}
         selectedSessionId={selectedSessionId}
         selectedSubagentId={selectedSubagentId}
         showStickyUserMessage={snapshot?.settings?.showStickyUserMessage !== false}
-        intentEnabled={snapshot?.settings?.disableBackgroundLLM !== true}
+        voiceInput={snapshot?.settings?.voiceInput}
+        onVoiceToggle={voiceCfg.enabled && voice.supported ? handleMicButton : undefined}
+        voiceMic={voiceMic}
+        voiceLang={voiceCfg.lang}
+        voiceLangs={voiceLangs}
+        voiceLangIsSession={!!selectedSession?.voiceOverride?.lang}
+        voiceLangViaChrome={voiceEngine !== voiceCfg.provider}
+        onVoiceLangChange={handleVoiceLang}
         customName={displayNames[selectedSession?.sessionId ?? '']}
+        room={selectedSessionRoom}
         onRename={rename}
         onClose={handleClose}
         connected={connected}
@@ -661,18 +1192,22 @@ export function App() {
           onResumeArchived: handleResumeArchived,
           onCloneArchived: handleCloneArchived,
           onCloneSession: handleCloneSession,
+          onCloseSession: handleCloseSession,
+          onArchiveSession: handleArchiveSession,
           onDeleteArchived: handleDeleteArchived,
           onOpenInTerminal: (sessionId, cwd) => terminal.openInTerminal(sessionId, cwd),
           onOpenBridged: (sessionId, cwd) => terminal.openBridgedTerminal(sessionId, cwd),
           onFocusBridge: (sessionId) => sendMessage({ type: 'terminal:focus', sessionId }),
+          onFastSession: handleFastSession,
         }}
 
-        panelWidth={panelWidth}
-        onPanelWidthChange={setPanelWidth}
+        dock={dock}
+        panelSize={panelSize}
+        onPanelSizeChange={setPanelSize}
         siblingActiveSessions={
           selectedSession && selectedSession.state === 'closed'
             ? (snapshot?.rooms
-                .find(r => r.cwd === selectedSession.cwd)
+                .find(r => r.cwd === (selectedSession.roomCwd ?? selectedSession.cwd))
                 ?.sessions.filter(s => s.resumedFrom === selectedSession.sessionId)
                 .sort((a, b) => b.startedAt - a.startedAt) ?? [])
             : []
@@ -686,14 +1221,6 @@ export function App() {
         onScrollTargetConsumed={() => setScrollTarget(null)}
         onNavigateRoom={handleNavigateRoom}
       />}
-      {selectedRoom && (
-        <TaskListPanel
-          room={selectedRoom}
-          customNames={displayNames}
-          onSelectSession={(s, timestamp, query) => handleSelectSession(s, undefined, timestamp, query)}
-          onClose={handleRoomDetailClose}
-        />
-      )}
     </>
   );
 }

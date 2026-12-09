@@ -1,15 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, ArtifactStatus, Session } from '../types';
 import { useArtifactsByCwd } from '../hooks/useArtifactsByCwd';
+import { DEFAULT_PURGE_DAYS, selectOldPlans } from '../lib/olderThan';
+import { BulkPurge } from './BulkPurge';
 import styles from './RoomDetailsTab.module.css';
+import editorStyles from './FileEditorOverlay.module.css';
+import { RichMarkdownPane } from './FileEditorOverlay';
 
 interface Props {
   cwd: string;
 }
 
 const AUTOSAVE_DELAY_MS = 800;
+const DESCRIPTION_MODE_KEY = 'overlord:roomDescriptionMode';
+
+type DescriptionMode = 'rich' | 'edit';
 
 export function RoomDetailsTab({ cwd }: Props) {
+  // Rich markdown by default, like the room file browser; the source view is
+  // one click away and remembered.
+  const [mode, setMode] = useState<DescriptionMode>(() => {
+    try { return localStorage.getItem(DESCRIPTION_MODE_KEY) === 'edit' ? 'edit' : 'rich'; } catch { return 'rich'; }
+  });
+  const changeMode = (next: DescriptionMode) => {
+    setMode(next);
+    try { localStorage.setItem(DESCRIPTION_MODE_KEY, next); } catch { /* storage blocked */ }
+  };
   const [description, setDescription] = useState('');
   const [descriptionInitial, setDescriptionInitial] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -123,27 +139,89 @@ export function RoomDetailsTab({ cwd }: Props) {
   return (
     <div className={styles.panel}>
       <div className={styles.field}>
-        <label className={styles.label} htmlFor="room-description">Description</label>
-        <textarea
-          id="room-description"
-          ref={descriptionRef}
-          className={styles.textarea}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          onBlur={flushNow}
-          placeholder="What is this room for?"
-          disabled={!loaded}
-          spellCheck={false}
-        />
+        <div className={styles.labelRow}>
+          <label className={styles.label} htmlFor="room-description">Notes</label>
+          <div className={editorStyles.toggleGroup}>
+            <button
+              className={`${editorStyles.toggleBtn} ${mode === 'rich' ? editorStyles.active : ''}`}
+              onClick={() => changeMode('rich')}
+              title="Edit the rendered markdown"
+            >Rich</button>
+            <button
+              className={`${editorStyles.toggleBtn} ${mode === 'edit' ? editorStyles.active : ''}`}
+              onClick={() => changeMode('edit')}
+              title="Edit the markdown source"
+            >Edit</button>
+          </div>
+        </div>
+        {mode === 'rich' ? (
+          // Mounted only once loaded: the pane seeds its document from the first
+          // `content` it sees. Blur bubbles from the editor to flush the save.
+          loaded && (
+            <div className={styles.richBox} onBlur={flushNow}>
+              <RichMarkdownPane
+                content={description}
+                onChange={setDescription}
+                placeholder="What is this room for?"
+              />
+            </div>
+          )
+        ) : (
+          <textarea
+            id="room-description"
+            ref={descriptionRef}
+            className={styles.textarea}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            onBlur={flushNow}
+            placeholder="What is this room for?"
+            disabled={!loaded}
+            spellCheck={false}
+          />
+        )}
         <span className={styles.hint}>
           The first line is shown as a subtitle under the room name. If empty, nothing is shown.
         </span>
       </div>
+      <GitIdentity cwd={cwd} />
       <div className={styles.actions}>
         {error
           ? <span className={styles.error}>{error}</span>
           : <span className={dirty || saving ? styles.statusMuted : styles.saved}>{status}</span>}
       </div>
+    </div>
+  );
+}
+
+interface GitIdentityEntry { value: string; origin: string }
+interface GitIdentityResponse { git: boolean; name?: GitIdentityEntry | null; email?: GitIdentityEntry | null }
+
+function GitIdentity({ cwd }: { cwd: string }) {
+  const [identity, setIdentity] = useState<GitIdentityResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIdentity(null);
+    fetch(`/api/room-git-identity?cwd=${encodeURIComponent(cwd)}`)
+      .then(r => (r.ok ? r.json() as Promise<GitIdentityResponse> : null))
+      .then(d => { if (!cancelled) setIdentity(d); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [cwd]);
+
+  if (!identity?.git) return null;
+  const { name, email } = identity;
+  const origins = [...new Set([name?.origin, email?.origin].filter(Boolean))];
+  return (
+    <div className={styles.identity}>
+      <span className={styles.label}>Git identity</span>
+      {name || email
+        ? <span className={styles.identityValue}>
+            {name?.value ?? <em>no user.name</em>}
+            {email && <span className={styles.identityEmail}> &lt;{email.value}&gt;</span>}
+          </span>
+        : <span className={styles.identityValue}><em>No user.name / user.email configured</em></span>}
+      {origins.length > 0 && <span className={styles.hint}>from {origins.join(', ')}</span>}
     </div>
   );
 }
@@ -178,7 +256,7 @@ interface RoomPlansTabProps {
 }
 
 export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) {
-  const { artifacts, isLoading } = useArtifactsByCwd(cwd, 'plan');
+  const { artifacts, isLoading, refetch } = useArtifactsByCwd(cwd, 'plan');
 
   const agentName = (overlordId: string): string | undefined => {
     const s = sessions.find(s => s.overlordId === overlordId);
@@ -191,6 +269,9 @@ export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) 
   const rest = sorted.filter(p => p.status !== 'active' && p.status !== 'archived');
   const archived = sorted.filter(p => p.status === 'archived');
   const visible = [...active, ...rest];
+
+  const [oldDays, setOldDays] = useState<number>(DEFAULT_PURGE_DAYS);
+  const oldPlanIds = useMemo(() => selectOldPlans(artifacts, oldDays).map(p => p.artifactId), [artifacts, oldDays]);
 
   const renderCard = (p: Artifact, faded = false) => {
     const agent = agentName(p.overlordId);
@@ -214,6 +295,17 @@ export function RoomPlansTab({ cwd, sessions, customNames }: RoomPlansTabProps) 
       <div className={styles.plansTabHeader}>
         <span className={styles.plansTabTitle}>Plans</span>
         {!isLoading && <span className={styles.plansTabCount}>{visible.length + archived.length}</span>}
+        {!isLoading && artifacts.length > 0 && (
+          <BulkPurge
+            ids={oldPlanIds}
+            days={oldDays}
+            onDaysChange={setOldDays}
+            noun={['plan', 'plans']}
+            staleVerb="not updated"
+            deleteUrl={id => `/api/artifacts/${encodeURIComponent(id)}`}
+            onDone={refetch}
+          />
+        )}
       </div>
 
       {isLoading ? (

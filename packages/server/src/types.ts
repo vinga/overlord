@@ -1,13 +1,56 @@
+// VoiceInputConfig lives with the settings store that validates it; imported
+// type-only, so no runtime dependency and no cycle.
+import type { VoiceInputConfig } from './session/globalSettingsStore.js';
+
+export interface DeskSpan { w: number; h: number }
+
+export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'file' | 'text' | 'todo';
+/** A link pinned to a session or a room. */
+export interface Pin {
+  id: string;
+  url: string;
+  title: string;
+  kind: PinKind;
+  /** Text and TODO pins: the pinned text; `url` is ''. */
+  text?: string;
+  /** TODO pins: checked off, when, and by whom. */
+  done?: boolean;
+  doneAt?: number;
+  doneBy?: 'user' | 'agent';
+  /** TODO pins: whose item it is. Absent = the user's. Anyone may check it. */
+  owner?: 'user' | 'agent';
+  createdAt: number;
+}
+export const DESK_SPAN_MAX = { w: 3, h: 4 } as const;
+
+export function isDeskSpan(v: unknown): v is DeskSpan {
+  if (!v || typeof v !== 'object') return false;
+  const { w, h } = v as Record<string, unknown>;
+  return Number.isInteger(w) && Number.isInteger(h)
+    && (w as number) >= 1 && (w as number) <= DESK_SPAN_MAX.w
+    && (h as number) >= 1 && (h as number) <= DESK_SPAN_MAX.h;
+}
+
 export type WorkerState = 'working' | 'thinking' | 'waiting' | 'closed';
 // Include 'aider' to support Aider provider sessions (MVP: detection/tracking only, no Overlord spawn).
-export type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
+export type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode' | 'antigravity';
+/** Providers Overlord spawns as a plain PTY of their own binary (no Claude
+ *  name marker); their transcript, when they have one, is linked after spawn. */
+export type ManagedProvider = 'opencode' | 'codex' | 'antigravity';
+export function isManagedProvider(p: string | undefined): p is ManagedProvider {
+  return p === 'opencode' || p === 'codex' || p === 'antigravity';
+}
 
-export type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap';
+/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text.
+ *  'summary': a conversation summary generated aside (see ai/sideTasks.ts). */
+export type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech' | 'summary';
 
 export interface ActivityItem {
   kind: ActivityItemKind;
   role?: 'user' | 'assistant';  // for kind='message'
   content: string;               // message text OR tool description
+  /** kind='speech': true = swallowed or cut off by mute; false = heard aloud. */
+  speechMuted?: boolean;
   toolName?: string;             // for kind='tool'
   oldString?: string;            // for Edit tool calls
   newString?: string;            // for Edit tool calls
@@ -17,13 +60,21 @@ export interface ActivityItem {
   oldStringTruncated?: boolean;
   newStringTruncated?: boolean;
   isRedacted?: boolean;
+  /** for kind='thinking': the text is a visible one-line narration the TUI
+   *  prints inline (Fable / Mythos), not collapsed reasoning. */
+  visible?: boolean;
   contentTruncated?: boolean;    // content was cut at MAX_MESSAGE_LENGTH; full text only in transcript
   inputJson?: string;            // full tool input as JSON (truncated)
   resultJson?: string;           // tool result content (truncated to 2000 chars)
   isError?: boolean;             // true if tool_result had is_error: true
+  /** for Bash(run_in_background) tool items: join key with BackgroundProgress */
+  toolUseId?: string;
   durationMs?: number;           // for kind='tool': how long the tool call took
   timestamp?: string;            // ISO timestamp of when this entry occurred
   compactMeta?: { trigger: string; preTokens: number }; // for kind='compact'
+  /** for kind='message', role='user': this turn was relayed from a Claude Code
+   *  teammate with this teammate_id. `content` is the unwrapped body. */
+  teammateId?: string;
 }
 
 export interface Subagent {
@@ -44,6 +95,14 @@ export interface PendingQuestionOption {
    *  "Chat about this"). They are not model-authored, and answering them requires a
    *  follow-up free-text injection rather than a plain Enter. */
   builtin?: boolean;
+  /** The "Type something" row: an inline text field in the TUI. Typing on it answers
+   *  with that text (and, in a multi-select, ticks the row). Without it a builtin is
+   *  "Chat about this", which dismisses the question set. */
+  freeText?: boolean;
+  /** Screen-only, multi-select: the row's checkbox is ticked on screen. */
+  checked?: boolean;
+  /** Screen-only: text already typed into the "Type something" row. */
+  value?: string;
 }
 
 export interface PendingQuestion {
@@ -51,6 +110,10 @@ export interface PendingQuestion {
   header?: string;
   multiSelect?: boolean;
   options: PendingQuestionOption[];
+  /** Screen-only: TUI row the `❯` caret is on. Rows are the options in order, with a
+   *  multi-select's unnumbered "Next"/"Submit" row counted between the "Type something"
+   *  row and "Chat about this". Arrow injection moves relative to this. */
+  cursor?: number;
 }
 
 /** All questions from one AskUserQuestion tool call */
@@ -61,21 +124,38 @@ export interface PendingQuestionSet {
    *  when reattaching to a long session). Same arrow-key mechanics, but a system
    *  modal has no built-in "Type something" rows and no review/submit step, so the
    *  client must neither synthesize the former nor auto-send the latter. */
-  kind?: 'ask' | 'system';
+  /** 'agy' = Antigravity's ask_question menu: arrows + Enter pick (Enter on the
+   *  last question submits), Space ticks a multi-select and Enter submits all from
+   *  any row, "Write-in..." opens a text field on Enter. No review step. */
+  kind?: 'ask' | 'system' | 'agy';
   /** The assistant text rendered directly above the menu in the TUI. Claude flushes
    *  nothing of an AskUserQuestion turn to the transcript until the question is
    *  answered — text block included — so while the menu is up this is the only
    *  source of the preamble. Screen-derived only; undefined on transcript sets,
    *  where the real assistant message is already in the feed. */
   preamble?: string;
+  /** Screen-only: where the shown question sits among the TUI's tabs
+   *  (`←  ☒ Fruits  ☐ Color  ✔ Submit  →`). The screen holds one question at a time,
+   *  so this — not `questions.length` — says whether answering it is the last step. */
+  step?: { index: number; count: number };
 }
 
 /** An in-flight Monitor tool_use — emitted while the tool has no tool_result yet. */
 export interface ActiveMonitor {
   toolUseId: string;
-  target: string;        // best-effort: input.shellId ?? input.taskId ?? input.id ?? ''
+  target: string;        // best-effort: input.description ?? input.shellId ?? input.taskId ?? input.id ?? ''
   startedAt?: string;    // ISO timestamp of the tool_use
   until?: string;        // input.until regex, if any
+  /** Harness task id ("Monitor started (task X…") — join key with the
+   *  <task-id> of the event / stream-ended notifications. Absent for the
+   *  older streaming Monitor (no tool_result until it ends). */
+  taskId?: string;
+  /** Epoch ms when the harness expires the watch (input.timeout_ms, else the
+   *  "expires in Nm" of the launch result, else 30m). */
+  expiresAt?: number;
+  /** Newest `<event>` payload delivered for this monitor, and when. */
+  lastEvent?: string;
+  lastEventAt?: string;
 }
 
 /** A `Bash(run_in_background: true)` command that was launched and has not yet
@@ -85,10 +165,51 @@ export interface BackgroundTask {
   toolUseId: string;      // Bash tool_use id — join key with <tool-use-id>
   taskId: string;         // shell id, e.g. "bw5hy60h4"
   description?: string;   // Bash `description` input — label for the bubble
+  command?: string;       // Bash `command` input, first 500 chars — shown until the first output line
   startedAt?: string;     // ISO timestamp of the tool_use
   outputFile?: string;    // …/tasks/<taskId>.output
   lastOutputAt?: number;  // epoch ms — mtime of outputFile, liveness hint
 }
+
+/** One `::progress id=…::` row on a background-task card (see progressParser). */
+export interface ProgressRow {
+  id: string;
+  label?: string;
+  step?: number;
+  max?: number;
+  pct?: number;
+  state?: string;
+  message: string;
+  at: number;             // epoch ms the line was read
+  final?: 'done' | 'fail' | 'stopped';
+}
+
+export type BackgroundProgressStatus = 'running' | 'done' | 'failed' | 'stopped';
+
+/** Progress card for a background Bash command, live or finished. Built by
+ *  progressStore from the command's output file; persisted under
+ *  ~/.claude/overlord/progress so it outlives /tmp and server restarts. */
+export interface BackgroundProgress {
+  toolUseId: string;
+  taskId: string;
+  description?: string;
+  command?: string;
+  startedAt?: string;
+  endedAt?: number;
+  status: BackgroundProgressStatus;
+  rows: ProgressRow[];
+  lastLine?: string;
+  lineCount: number;
+  lastAt?: number;
+  /** 'push': reported over POST /api/progress (bin/ovr-watch, any provider) —
+   *  no launching tool call, so it lives only in the dock and history. */
+  source?: 'output' | 'push';
+}
+
+export type ProgressHistoryEntry =
+  | { t: 'meta'; toolUseId: string; taskId: string; description?: string; command?: string; startedAt?: string; source?: 'output' | 'push' }
+  | { t: 'line'; at: number; text: string; row?: ProgressRow }
+  | { t: 'end'; at: number; status: BackgroundProgressStatus };
 
 export interface Task {
   taskId: string;         // e.g. "{sessionId}-1"
@@ -137,13 +258,14 @@ export function isWorkerIcon(value: unknown): value is WorkerIcon {
 
 /** User-set review marker on a session. There is deliberately no 'done' — a
  *  session is never "finished" from the office's point of view. */
-export type SessionReview = 'read' | 'parked';
+export type SessionReview = 'read';
 
 export interface Session {
   sessionId: string;
   overlordId: string;   // stable identifier across /clear and compaction; assigned once per lineage
   sessionHistory?: Array<{ sessionId: string; attachedAt: number }>;  // all Claude UUIDs ever attached to this ovrId
-  provider?: SessionProvider;   // 'claude' | 'codex' | 'aider' | 'opencode'
+  provider?: SessionProvider;
+  claudeAuthMode?: 'subscription' | 'api';
   providerSessionId?: string;   // provider-native session ID (eg. OpenCode ses_...)
   slug?: string;
   proposedName?: string;
@@ -160,6 +282,17 @@ export interface Session {
    *  `activityFeed.length > 0` must use this instead. */
   hasActivity?: boolean;
   ptyCompactItems?: ActivityItem[];  // compact items sourced from PTY output, merged into activityFeed
+  /** Muted `say` calls (kind 'speech'), merged into activityFeed. In memory only. */
+  mutedSpeechItems?: ActivityItem[];
+  /** Summaries generated aside (kind 'summary'), merged into activityFeed.
+   *  Seeded from OverlordSession.sideSummaries on rebuild. */
+  sideItems?: ActivityItem[];
+  /** Snapshot only: the newest of `sideItems` (Q&A "Summary" tab). */
+  lastSummary?: { content: string; timestamp: string };
+  /** Summary history, newest first. Sent only for the focused session. */
+  summaryHistory?: { content: string; timestamp: string }[];
+  /** A title/summary running in the hidden query worker, or the last one failed. */
+  sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
   ptyCompactBaseline?: number;  // compactCount at the moment PTY detected "Compacting conversation"; keeps isCompacting sticky until a new boundary lands
   ptyCompactBaselineAt?: number;  // Date.now() of baseline snapshot; used for TTL safety release
   ptyCompactBoundarySeen?: boolean;  // transcript's isCompacting seen true while baseline held — release when it goes back to false
@@ -167,11 +300,30 @@ export interface Session {
   inputTokens?: number;
   compactCount?: number;
   isCompacting?: boolean;
+  /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
+  compactIdle?: boolean;
   ideName?: string;
-  sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw';
+  sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw' | 'note';
+  /** teammate_id of the Claude Code lead driving this session — set when the first
+   *  user turn is a `<teammate-message>` hand-off. Derived from the transcript head
+   *  on every read, never persisted. */
+  teammateId?: string;
+  /** This session's own name in its Claude Code team (e.g. "impl-2840"). */
+  teammateName?: string;
+  /** sessionId of the team's lead, from `~/.claude/teams/<team>/config.json`. */
+  teamLeadSessionId?: string;
   replacedBy?: string;
   color: string;
   icon?: WorkerIcon;
+  /** Desk card size in room grid cells (w 1–3, h 1–4). Unset = 1×1. */
+  deskSpan?: DeskSpan;
+  /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
+  group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room above the
+   *  room chips, on every device. Unset = not starred. */
+  starred?: boolean;
+  /** Pinned links, from the OverlordSession record. */
+  pins?: Pin[];
   subagents: Subagent[];
   resumedFrom?: string;
   needsPermission?: boolean;
@@ -203,36 +355,56 @@ export interface Session {
    *  "waiting". Survives user interjections (the wakeup still fires); cleared
    *  by a newer ScheduleWakeup (incl. stop) or expiry (fire time + 30s). */
   scheduledWakeupAt?: number;
+  /** Epoch ms when that ScheduleWakeup call was made — the desk badge shows the
+   *  elapsed sleep time measured from here. */
+  scheduledWakeupSetAt?: number;
   /** The `reason` string of that pending wakeup — one sentence, shown in the UI. */
   scheduledWakeupReason?: string;
   /** In-flight `Bash(run_in_background: true)` commands. Present ⇒ the session is
    *  waiting on the harness re-invoke, not on the user — UI shows "running"
    *  instead of "waiting". Cleared by the matching <task-notification>. */
   backgroundTasks?: BackgroundTask[];
+  /** Progress cards for background commands, live and recently finished. Only
+   *  the focused session carries finished ones (see composeSession). */
+  backgroundProgress?: BackgroundProgress[];
   /** JIRA-shaped ticket keys mined from this session's transcript. Union-merged
    *  across reads — keys seen earlier in the conversation but no longer in the
    *  tail window persist here. Wiped on /clear (transcriptTruncated). */
   jiraKeys?: string[];
   /** Pull requests this session touched, as `owner/repo#number`. Detected from PR
    *  URLs anywhere in the transcript (assistant + tool output included) and/or
-   *  pinned by hand. Union-merged across reads. Cap 5. */
+   *  pinned by hand. Union-merged across reads. Cap 10. */
   prRefs?: string[];
+  /** The prRefs this session opened itself (`gh pr create` output), as opposed
+   *  to PRs it only mentioned. Union across reads, wiped on /clear. Cap 10. */
+  prRefsAuthored?: string[];
+  /** Branches this session pushed, as `owner/repo:branch` — parsed from `git
+   *  push` output, so the repo is the push target, not the cwd. Union across
+   *  reads, newest last, wiped on /clear. Cap 10. */
+  branches?: string[];
   /** Skill/command names invoked in this session (union across transcript reads).
    *  Wiped on /clear (transcriptTruncated). */
   skillsUsed?: string[];
+  /** Per-session voice-control override, mirrored from the OverlordSession
+   *  record so the client can resolve the effective config without a fetch. */
+  voiceOverride?: Partial<VoiceInputConfig>;
   /** User-set review marker. 'read' silences the pulsing WAITING bubble and
-   *  auto-clears on the next turn; 'parked' is deliberate and sticky — it
-   *  survives new activity and only an explicit un-park clears it. */
+   *  auto-clears on the next turn. */
   review?: SessionReview;
-  /** Optional free text explaining the park. Only meaningful with review==='parked'. */
-  parkReason?: string;
-  /** Epoch ms the session was parked — drives the "parked 4h" label. */
-  parkedAt?: number;
+  /** Folder of the room this session is shown in, when the user (or the agent,
+   *  `ovr room move`) moved it out of its own `cwd` room. The process still
+   *  runs in `cwd`. Mirrored from the OverlordSession record. */
+  roomCwd?: string;
   latestPlan?: PlanSummary;
   /** ISO timestamp of the newest user message in the UNTRIMMED activity feed.
    *  Client uses it to confirm optimistic echoes even when the real message has
    *  scrolled out of the 30-item snapshot tail. */
   lastUserMessageTs?: string;
+  /** Who wrote the newest message: you or the agent. `lastUserText`: your newest message (300 chars). */
+  lastSpeaker?: 'user' | 'agent';
+  lastUserText?: string;
+  /** The agent's newest message for the list's hover card: head (150) + … + tail (500). */
+  lastAgentText?: string;
   /** Rolling Haiku-generated summary of what the session is working on. Replaces requestSummary and completionSummary on the worker card. */
   intent?: string;
   /** @deprecated Use Task.title instead. Kept for backwards-compat with aiClassifier. */
@@ -297,7 +469,7 @@ export interface PullRequestSnapshot {
  * Keyed by `overlordId` (stable across /clear and /compact). Each /clear or /compact
  * appends to `lineage.history` and updates `lineage.currentSessionId`.
  *
- * Durable work fields (intent, notes, tasks, review/park) are at the overlord level so
+ * Durable work fields (intent, notes, tasks, review) are at the overlord level so
  * they carry through clears; they never reset when a new sessionId attaches.
  *
  * Archived state is signalled two ways that must agree:
@@ -305,11 +477,22 @@ export interface PullRequestSnapshot {
  *   2. `archive` block is populated (frozen snapshot: roomId, name, gitBranch, PR, transcripts)
  */
 export interface OverlordSession {
+  /** Explicit per-session Claude billing; never selected automatically. */
+  claudeAuthMode?: 'subscription' | 'api';
+  /** Source conversation copied when continuing with a new agent. */
+  continuedFrom?: string;
   overlordId: string;
   cwd: string;
   startedAt: number;
   color: string;
   icon?: WorkerIcon;
+  /** Desk card size in room grid cells (w 1–3, h 1–4). Unset = 1×1. */
+  deskSpan?: DeskSpan;
+  /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
+  group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room above the
+   *  room chips, on every device. Unset = not starred. */
+  starred?: boolean;
   proposedName?: string;
 
   /** Atomic unit — currentSessionId and history must stay in sync. */
@@ -318,8 +501,8 @@ export interface OverlordSession {
     history: LineageEntry[];
   };
 
-  provider?: SessionProvider; // 'claude' | 'codex' | 'aider' | 'opencode'
-  sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw';
+  provider?: SessionProvider;
+  sessionType: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw' | 'note';
   providerSessionId?: string;
   model?: string;
   slug?: string;
@@ -328,6 +511,10 @@ export interface OverlordSession {
   bridgeMarker?: string;
   bridgePipeName?: string;
   historyOnly?: boolean;
+  /** Notepad sessions only: user closed the note (card dims). Editing reopens it. */
+  noteClosed?: boolean;
+  /** Links pinned to this session (ticket, PR, branch, any URL). */
+  pins?: Pin[];
 
   lastActivity?: string;
   lastMessage?: string;
@@ -336,6 +523,8 @@ export interface OverlordSession {
    *  Used to dedupe sentinel-driven renames across transcript rereads and restarts:
    *  the apply path is a no-op when the extracted title matches this. */
   titleSentinel?: string;
+  /** Summaries generated aside (newest last). Full history survives a restart. */
+  sideSummaries?: { content: string; timestamp: string }[];
 
   intent?: string;
   intentTurnCount?: number;
@@ -352,6 +541,9 @@ export interface OverlordSession {
    *  them; exempt from jiraKeysDismissed (pinning is the un-dismiss). Wiped on
    *  /clear. Cap 5. */
   jiraKeysPinned?: string[];
+  /** The user's ticket order (↑/↓ in the context column). Keys listed here
+   *  lead jiraKeys in this order; the rest keep their place. Cap 20. */
+  ticketOrder?: string[];
   /** Persisted PR refs (`owner/repo#number`), union across transcript reads.
    *  On /clear this is recomputed down to prRefsPinned — the scanner's history
    *  is gone, but a hand-pinned PR is a statement about the work, not about the
@@ -364,9 +556,18 @@ export interface OverlordSession {
    *  Lead the merge, exempt from prRefsDismissed (pinning is the un-dismiss),
    *  survive /clear. Cap 5. */
   prRefsPinned?: string[];
+  /** See Session.prRefsAuthored / Session.branches. */
+  prRefsAuthored?: string[];
+  branches?: string[];
   /** Persisted skill/command names invoked in this session (union across
    *  transcript reads). Wiped on /clear. */
   skillsUsed?: string[];
+
+  /** Per-session voice-control override. Merged over the global `voiceInput`
+   *  settings (defaults < global < this). Mainly `lang`, for a worker you
+   *  dictate to in another language, and `enabled: false` to make a worker
+   *  unaddressable by voice. */
+  voiceOverride?: Partial<VoiceInputConfig>;
 
   /** Pending --resume targeting this lineage from `cwd` started at `at` (epoch ms).
    *  Replaces the legacy ~/.claude/overlord/pending-resumes.json file. Cleared
@@ -374,10 +575,14 @@ export interface OverlordSession {
   pendingResume?: { cwd: string; at: number };
   currentTask?: Task;
   completionSummaries?: Task[];
-  /** @see Session.review — persisted so park/read survive a restart. */
+  /** @see Session.review — persisted so 'read' survives a restart. */
   review?: SessionReview;
-  parkReason?: string;
-  parkedAt?: number;
+  /** Last seen conversation message; terminal redraws must not clear read state. */
+  reviewMessageKey?: string;
+  /** Room override: the session is grouped under this folder's room instead of
+   *  `cwd`. Display only — spawn, resume and transcripts keep using `cwd`.
+   *  Absent = home room. Read it through `sessionRoomCwd()`. */
+  roomCwd?: string;
   /** @deprecated Superseded by `review`. Read-only: `readReview()` maps a legacy
    *  `true` to 'read'; every write path drops the field. Never write it again. */
   acknowledged?: boolean;
@@ -385,6 +590,9 @@ export interface OverlordSession {
   /** Presence = archived. Written when the record moves to the archive dir. */
   archive?: {
     archivedAt: string;
+    /** ISO time the archived transcript was last viewed or cloned. Absent until
+     *  the first open — age then counts from `archivedAt`. */
+    lastOpenedAt?: string;
     roomId: string;
     name: string;
     gitBranch?: string;
@@ -412,6 +620,8 @@ export interface LiveSession {
   inputTokens?: number;
   compactCount?: number;
   isCompacting?: boolean;
+  /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
+  compactIdle?: boolean;
   ideName?: string;
   needsPermission?: boolean;
   permissionPromptText?: string;
@@ -424,6 +634,8 @@ export interface LiveSession {
   activeMonitors?: ActiveMonitor[];
   jiraKeys?: string[];
   prRefs?: string[];
+  prRefsAuthored?: string[];
+  branches?: string[];
   skillsUsed?: string[];
   providerSessionId?: string;
   requestSummary?: string;
@@ -443,6 +655,12 @@ export interface Room {
   sessions: Session[];
   gitBranch?: string;
   gitAhead?: number;
+  /** Upstream commits not in HEAD, as of the last fetch. */
+  gitBehind?: number;
+  /** Upstream ref (`origin/main`); null = the branch tracks nothing; absent = unknown. */
+  gitUpstream?: string | null;
+  /** Tracked files with uncommitted changes. */
+  gitDirty?: number;
   pullRequest?: {
     number: number;
     url: string;
@@ -451,14 +669,18 @@ export interface Room {
     isDraft: boolean;
   };
   gitWarning?: string;  // present when gh/git pr lookup failed
+  /** `owner/repo` of the checkout's origin; absent until the PR lookup resolves it. */
+  repo?: string;
   description?: string;  // free-form per-room notes; first line renders in header
   hidden?: boolean;  // persisted room-config hidden flag; client union-seeds its local store from it
+  pins?: Pin[];  // room-config pinned links
 }
 
 export interface GlobalSettings {
   disableBackgroundLLM: boolean;
   autoResumeOnRestart: boolean;
   showStickyUserMessage: boolean;
+  showRoomTabSessions: boolean;
   jiraBaseUrl?: string;
   jiraProjects?: string;
   jiraEmail?: string;
@@ -476,6 +698,24 @@ export interface JiraIssueMeta {
   statusCategory?: string; // status.statusCategory.key: "new" | "indeterminate" | "done"
 }
 
+/** Atlassian Document Format node — passed through raw, rendered client-side. */
+export interface AdfNode {
+  type: string;
+  text?: string;
+  attrs?: Record<string, unknown>;
+  marks?: { type: string; attrs?: Record<string, unknown> }[];
+  content?: AdfNode[];
+}
+
+/** On-demand issue detail for the ticket hover card (`GET /api/jira/:key/detail`). */
+export interface JiraIssueDetail {
+  key: string;
+  meta: JiraIssueMeta;
+  description?: AdfNode;
+  lastComment?: { author?: string; created?: string; body?: AdfNode };
+  commentCount: number;
+}
+
 /** Resolved metadata for a single `owner/repo#number` PR ref. All fields
  *  optional — the ref renders as a bare chip when `gh` is missing, the repo is
  *  private to another account, or the fetch is still in flight. */
@@ -486,6 +726,8 @@ export interface PrRefMeta {
   isDraft?: boolean;
   /** Real URL, preserving the originating host (GitHub Enterprise). */
   url?: string;
+  /** The PR's head branch — lets a pushed branch fold into its PR's row. */
+  headRef?: string;
 }
 
 export interface OfficeSnapshot {
@@ -501,4 +743,53 @@ export interface OfficeSnapshot {
   /** Map of `owner/repo#number` → resolved PR metadata, for every ref currently
    *  attached to a session. Missing entries → bare chip, no state pill. */
   prMeta?: Record<string, PrRefMeta>;
+}
+
+/** One CI check on a PR's head commit (check run or old-style status). */
+export interface PrCheck {
+  name: string;
+  state: 'passed' | 'failed' | 'running' | 'skipped';
+  url?: string;
+}
+
+/** A reviewer's latest decision on a PR. */
+export interface PrReview {
+  user: string;
+  state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED';
+  at?: string;
+}
+
+/** Something an open PR is waiting on, for the hover card and the PR card line. */
+export interface PrBlocker {
+  kind: 'draft' | 'conflicts' | 'checks-failed' | 'checks-running' | 'changes-requested' | 'review' | 'behind' | 'blocked' | 'unknown' | 'ready';
+  tone: 'bad' | 'warn' | 'good' | 'muted';
+  text: string;
+}
+
+/** PR hover card payload, `GET /api/pr-detail?ref=owner/repo%23N`. */
+export interface PrDetail {
+  ref: string;
+  url?: string;
+  title?: string;
+  /** OPEN | CLOSED | MERGED. */
+  state?: string;
+  isDraft: boolean;
+  /** Markdown. */
+  body: string;
+  author?: string;
+  headRef?: string;
+  baseRef?: string;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  comments: number;
+  updatedAt?: string;
+  mergedAt?: string;
+  mergedBy?: string;
+  closedAt?: string;
+  reviews: PrReview[];
+  requestedReviewers: string[];
+  checks: PrCheck[];
+  /** Most blocking first; empty unless the PR is open. */
+  waitingOn: PrBlocker[];
 }

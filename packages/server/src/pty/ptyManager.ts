@@ -1,7 +1,13 @@
 import { EventEmitter } from 'events';
 import { execSync } from 'child_process';
+import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import { killProcessTree } from './processTree.js';
+import { ensureFolderTrusted, isAutoTrustEnabled } from './folderTrust.js';
+import { withLazyMcpConfig } from './lazyMcp.js';
+import { applyClaudeAuth, type ClaudeAuthMode } from './claudeAuth.js';
+import { sessionStore } from '../session/sessionStore.js';
 
 let pty: typeof import('node-pty') | null = null;
 try {
@@ -51,16 +57,37 @@ const PARENT_SESSION_ENV_VARS = [
   'CLAUDE_EFFORT',
 ];
 
-function sanitizedSpawnEnv(): Record<string, string> {
+function sanitizedSpawnEnv(ptyId: string): Record<string, string> {
   const env = { ...process.env, TERM: 'xterm-color' } as Record<string, string>;
   for (const key of PARENT_SESSION_ENV_VARS) delete env[key];
+  // Lets tools inside the session (bin/ovr-watch) report to Overlord without a
+  // provider-specific lookup — the only identity a Codex session can see.
+  env.OVERLORD_PTY_ID = ptyId;
+  env.OVERLORD_URL = `http://localhost:${Number(process.env.OVERLORD_PORT) || 3173}`;
+  delete env.OVERLORD_OVR_ID;
+  delete env.OVERLORD_ANTHROPIC_API_KEY;
   return env;
+}
+
+// `claude --resume` restores the transcript's last permission mode, which beats
+// `permissions.defaultMode` — a session once toggled to acceptEdits resumes there
+// forever, and bypassPermissions then drops out of the Shift+Tab cycle entirely.
+// Re-assert the user's configured default on every resume spawn.
+export function withDefaultPermissionMode(args: string[]): string[] {
+  if (!args.includes('--resume')) return args;
+  if (args.some(a => a === '--permission-mode' || a === '--dangerously-skip-permissions')) return args;
+  try {
+    const settings = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8'));
+    const mode = settings?.permissions?.defaultMode;
+    if (typeof mode === 'string' && mode) return [...args, '--permission-mode', mode];
+  } catch { /* no settings — keep claude's own resume behavior */ }
+  return args;
 }
 
 export class PtyManager extends EventEmitter {
   private sessions = new Map<string, import('node-pty').IPty>();
 
-  spawn(sessionId: string, cwd: string, cols: number, rows: number, args: string[] = [], executable?: string, _retryCount = 0): void {
+  spawn(sessionId: string, cwd: string, cols: number, rows: number, args: string[] = [], executable?: string, _retryCount = 0, authMode?: ClaudeAuthMode): void {
     if (!pty) {
       this.emit('error', sessionId, 'node-pty is not available on this system');
       return;
@@ -68,29 +95,45 @@ export class PtyManager extends EventEmitter {
     const MAX_RETRIES = 4;
     const spawnedAt = Date.now();
     const bin = executable ?? CLAUDE_BIN;
+    const resumeIndex = args.indexOf('--resume');
+    const effectiveAuthMode = authMode ?? (resumeIndex >= 0
+      ? sessionStore.getBySessionId(args[resumeIndex + 1])?.claudeAuthMode : undefined);
     // Raw shells don't retry on quick exit — user may deliberately type `exit`.
     const allowRetry = executable === undefined;
-    const ptyProcess = pty.spawn(bin, args, {
+    if (executable === undefined && _retryCount === 0 && isAutoTrustEnabled()) {
+      try {
+        if (ensureFolderTrusted(cwd)) console.log('[PtyManager] auto-trusted folder:', cwd);
+      } catch (err) {
+        console.warn('[PtyManager] auto-trust failed:', (err as Error).message);
+      }
+    }
+    const ptyProcess = pty.spawn(bin, executable === undefined ? withLazyMcpConfig(withDefaultPermissionMode(args)) : args, {
       name: 'xterm-color',
       cols,
       rows,
       cwd,
-      env: sanitizedSpawnEnv(),
+      env: executable === undefined ? applyClaudeAuth(sanitizedSpawnEnv(sessionId), effectiveAuthMode) : sanitizedSpawnEnv(sessionId),
     });
     this.sessions.set(sessionId, ptyProcess);
     this.emit('pid-ready', sessionId, ptyProcess.pid);
     let lastOutput = '';
     ptyProcess.onData((data) => {
       lastOutput = (lastOutput + data).slice(-500); // keep last 500 chars
+      // Displaced by a newer spawn under the same id: its frames would
+      // interleave with the live TUI's and make the terminal flicker.
+      if (this.sessions.get(sessionId) !== ptyProcess) return;
       this.emit('output', sessionId, data);
     });
     ptyProcess.onExit(({ exitCode }) => {
+      // A newer spawn under the same id owns the entry now — a displaced
+      // process exiting must not unlink (or report as exited) the live one.
+      if (this.sessions.get(sessionId) !== ptyProcess) return;
       this.sessions.delete(sessionId);
       const aliveMs = Date.now() - spawnedAt;
       // If PTY died within 3s, likely a ConPTY AttachConsole race — retry
       if (allowRetry && aliveMs < 3000 && _retryCount < MAX_RETRIES) {
         console.warn(`[PtyManager] PTY ${sessionId.slice(0, 12)} exited after ${aliveMs}ms (code ${exitCode}), retrying (${_retryCount + 1}/${MAX_RETRIES})...\n  lastOutput: ${JSON.stringify(lastOutput.trim().slice(-200))}`);
-        setTimeout(() => this.spawn(sessionId, cwd, cols, rows, args, executable, _retryCount + 1), 500 * (_retryCount + 1));
+        setTimeout(() => this.spawn(sessionId, cwd, cols, rows, args, executable, _retryCount + 1, effectiveAuthMode), 500 * (_retryCount + 1));
         return;
       }
       this.emit('exit', sessionId, exitCode ?? 0);

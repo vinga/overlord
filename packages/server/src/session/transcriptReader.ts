@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { readLinesBefore } from './linesBefore.js';
 import * as path from 'path';
 import * as os from 'os';
 import type { WorkerState, Subagent, ActivityItem, PendingQuestion, PendingQuestionSet, ActiveMonitor, BackgroundTask } from '../types.js';
@@ -6,6 +7,11 @@ import { sessionStore } from './sessionStore.js';
 import { shadowPathFor } from './transcriptShadow.js';
 import { globalSettingsStore } from './globalSettingsStore.js';
 import { parsePrUrl, prRefKey } from '../git/prRef.js';
+import { parseGitPushOutput } from '../git/pushRef.js';
+import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
+import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
+import { isAntigravityTranscriptPath } from './antigravitySession.js';
+import { antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
 
 const JIRA_MAX_KEYS = 5;
 
@@ -17,7 +23,7 @@ function getJiraProjectRegex(): RegExp | null {
     .map((s) => s.trim().toUpperCase())
     .filter((s) => /^[A-Z][A-Z0-9]{1,9}$/.test(s));
   if (tokens.length === 0) return null;
-  // One alternation matched anywhere in the line, e.g. /\b(PROJ|BACKEND|API)-(\d{1,6})\b/g
+  // One alternation matched anywhere in the line, e.g. /\b(PROJ|CORE|API)-(\d{1,6})\b/g
   return new RegExp(String.raw`\b(${tokens.join('|')})-(\d{1,6})\b`, 'g');
 }
 
@@ -48,12 +54,12 @@ function getJiraProjectRegex(): RegExp | null {
  *
  * Scans ONLY user-authored text. Assistant text blocks are deliberately NOT
  * scanned: the model frequently *mentions* a ticket in prose — often to dismiss
- * it ("a different ticket BACKEND-2279 — irrelevant") — and the raw regex has no
+ * it ("a different ticket CORE-2279 — irrelevant") — and the raw regex has no
  * notion of negation, so assistant prose was a major source of over-eager chips.
  * Tickets the user actually works on appear in their own messages / command args.
  *
  * Excludes tool_use input (file paths and skill-doc slugs cause false positives,
- * e.g. a Read of pr-start/SKILL.md picking up "BACKEND-2099-composer-integration"),
+ * e.g. a Read of pr-start/SKILL.md picking up "CORE-2099-composer-integration"),
  * tool_result content, thinking blocks, system events.
  *
  * Also excludes `isMeta` user messages: these are slash-command / skill-body
@@ -61,14 +67,52 @@ function getJiraProjectRegex(): RegExp | null {
  * which carry example ticket IDs and curl payloads with related-issue links —
  * a major source of over-eager chips. The real command invocation (and its
  * `<command-args>` ticket) is a plain, non-meta user message and is kept.
+ *
+ *   `created` — JIRA keys from issue-create responses in tool_result output
+ *            (see JIRA_CREATE_RESPONSE). A session that files a ticket owns it,
+ *            even though the user never typed the key.
+ *
+ *   `prCreates` / `pushes` — output of shell calls that ran `gh pr create` /
+ *            `git push`, paired to their call by tool-use id (Claude) or
+ *            call_id (Codex). A PR this session opened, or a branch it pushed,
+ *            is its own work rather than a mention.
  */
-export function gatherScanSegments(last30: string[]): { user: string[]; wide: string[] } {
+export function gatherScanSegments(last30: string[]): {
+  user: string[]; wide: string[]; created: string[]; prCreates: string[]; pushes: string[];
+} {
   const user: string[] = [];
   const wide: string[] = [];
+  const created: string[] = [];
+  const prCreates: string[] = [];
+  const pushes: string[] = [];
+  const shellCalls = new Map<string, 'pr' | 'push'>();
+  const noteShellCall = (id: unknown, command: unknown) => {
+    if (typeof id !== 'string' || typeof command !== 'string') return;
+    if (GH_PR_CREATE.test(command)) shellCalls.set(id, 'pr');
+    else if (GIT_PUSH.test(command)) shellCalls.set(id, 'push');
+  };
+  const takeShellOutput = (id: unknown, texts: string[]) => {
+    const kind = typeof id === 'string' ? shellCalls.get(id) : undefined;
+    if (!kind) return;
+    (kind === 'pr' ? prCreates : pushes).push(...texts);
+  };
   for (const line of last30) {
     if (!line) continue;
-    let parsed: { type?: string; isMeta?: boolean; message?: { content?: unknown } };
+    let parsed: {
+      type?: string; isMeta?: boolean; message?: { content?: unknown };
+      payload?: { type?: string; call_id?: unknown; arguments?: unknown; output?: unknown };
+    };
     try { parsed = JSON.parse(line) as typeof parsed; } catch { continue; }
+    if (parsed.type === 'response_item') {
+      // Codex: the command sits in the call's JSON-encoded arguments.
+      const p = parsed.payload;
+      if (p?.type === 'function_call') noteShellCall(p.call_id, p.arguments);
+      else if (p?.type === 'function_call_output') {
+        const out = typeof p.output === 'string' ? p.output : JSON.stringify(p.output ?? '');
+        takeShellOutput(p.call_id, [out]);
+      }
+      continue;
+    }
     if (parsed.type === 'user') {
       if (parsed.isMeta === true) continue;
       const c = parsed.message?.content;
@@ -76,13 +120,16 @@ export function gatherScanSegments(last30: string[]): { user: string[]; wide: st
         user.push(c);
         wide.push(c);
       } else if (Array.isArray(c)) {
-        for (const block of c as Array<{ type?: string; text?: string; content?: unknown }>) {
+        for (const block of c as Array<{ type?: string; text?: string; content?: unknown; tool_use_id?: unknown }>) {
           if (block.type === 'text' && typeof block.text === 'string') {
             user.push(block.text);
             wide.push(block.text);
           } else if (block.type === 'tool_result') {
             // wide-only: `gh pr create` prints the PR URL here
+            const from = wide.length;
             pushToolResultText(block.content, wide);
+            for (let i = from; i < wide.length; i++) pushCreatedJiraKeys(wide[i], created);
+            takeShellOutput(block.tool_use_id, wide.slice(from));
           }
         }
       }
@@ -93,14 +140,33 @@ export function gatherScanSegments(last30: string[]): { user: string[]; wide: st
       if (typeof c === 'string') {
         wide.push(c);
       } else if (Array.isArray(c)) {
-        for (const block of c as Array<{ type?: string; text?: string }>) {
+        for (const block of c as Array<{ type?: string; text?: string; id?: unknown; input?: { command?: unknown } }>) {
           if (block.type === 'text' && typeof block.text === 'string') wide.push(block.text);
-          // skip tool_use input, thinking
+          // tool_use input is never scanned, only remembered to classify its result
+          else if (block.type === 'tool_use') noteShellCall(block.id, block.input?.command);
         }
       }
     }
   }
-  return { user, wide };
+  return { user, wide, created, prCreates, pushes };
+}
+
+// `gh pr create`, or its REST stand-in `gh api repos/o/r/pulls -X POST`.
+const GH_PR_CREATE = /\bgh\s+pr\s+create\b|\bgh\s+api\b[^\n]*\/pulls(?=[\s'"]|$)[^\n]*(?:-X|--method)\s+POST\b/;
+const GIT_PUSH = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
+
+/**
+ * Jira's POST /issue response: `{"id":"150408","key":"BACKEND-2728","self":".../rest/api/3/issue/150408"}`
+ * (also each entry of a bulk create's `issues` array). Field order is the
+ * discriminator: GET /issue and search results serialize `self` *before* `key`,
+ * so reading or listing a ticket does not count as creating it.
+ */
+const JIRA_CREATE_RESPONSE =
+  /\{\s*"id"\s*:\s*"\d+"\s*,\s*"key"\s*:\s*"([A-Z][A-Z0-9]{1,9}-\d{1,6})"\s*,\s*"self"\s*:\s*"[^"]*\/rest\/api\/\d+\/issue\/\d+"/g;
+
+function pushCreatedJiraKeys(text: string, out: string[]): void {
+  if (!text.includes('"key"')) return;
+  for (const m of text.matchAll(JIRA_CREATE_RESPONSE)) out.push(m[1]);
 }
 
 /** tool_result `content` is either a plain string or a block array. */
@@ -211,6 +277,34 @@ export function extractSkillsUsed(segments: string[]): string[] {
 }
 
 /**
+ * Messages relayed from a Claude Code teammate arrive wrapped:
+ *   <teammate-message teammate_id="team-lead">\n…body…\n</teammate-message>
+ *
+ * The wrapper is transport, not content. It must never reach a display name
+ * (it eats the whole 50-char budget), an intent prompt (Haiku ends up
+ * summarizing XML), or a markdown renderer — `marked` passes it through as a
+ * raw HTML block and the browser turns it into an unknown custom element,
+ * swallowing the markdown inside.
+ */
+const TEAMMATE_MESSAGE_RE =
+  /^\s*<teammate-message\s+teammate_id="([^"]+)"\s*>([\s\S]*?)<\/teammate-message>\s*$/;
+/** Same shape, close tag missing — a tail-truncated or still-streaming entry. */
+const TEAMMATE_MESSAGE_OPEN_RE =
+  /^\s*<teammate-message\s+teammate_id="([^"]+)"\s*>([\s\S]*)$/;
+
+export function parseTeammateMessage(text: string): { teammateId: string; body: string } | null {
+  const m = TEAMMATE_MESSAGE_RE.exec(text) ?? TEAMMATE_MESSAGE_OPEN_RE.exec(text);
+  if (!m) return null;
+  return { teammateId: m[1], body: m[2].trim() };
+}
+
+/** The message body with any teammate wrapper stripped. Non-teammate text is returned as-is. */
+export function unwrapTeammateMessage(text: string): string {
+  const parsed = parseTeammateMessage(text);
+  return parsed ? parsed.body : text;
+}
+
+/**
  * Model-invoked skills: the assistant calls the `Skill` tool (input.skill) or
  * `SlashCommand` tool (input.command) without the user ever typing a slash, so
  * these never appear as `<command-name>` user entries.
@@ -265,7 +359,10 @@ interface TranscriptCache {
   fileModifiedMs: number; // raw mtime for age calculation
   lastCheckedAt: number; // wall-clock time of last stat() call
   /** Which state-determination branch to use when re-evaluating from time alone */
-  stateHint: 'tool_use' | 'ask_user_question' | 'assistant_text' | 'tool_result' | 'user_input' | 'none' | 'codex_reasoning';
+  stateHint: 'tool_use' | 'ask_user_question' | 'assistant_text' | 'tool_result' | 'user_input' | 'none' | 'codex_reasoning'
+    /** The transcript itself says the turn is over / still running — see turnState.ts.
+     *  Neither is timed, apart from the dead-turn cap on an open one. */
+    | 'turn_ended' | 'turn_open';
   result: ReturnType<typeof readTranscriptState>;
   dirty: boolean; // set by markDirty() when chokidar fires
   // Incremental-tail state (claude path only). parsedTailLines is exactly what
@@ -280,6 +377,11 @@ interface TranscriptCache {
    *  entries are carried forward and dropped only on an observed
    *  <task-notification>, on /clear, or by TTL. See BACKGROUND_TASK_TTL_MS. */
   pendingBackgroundTasks?: Map<string, BackgroundTask>;
+  /** Active harness Monitors, keyed by task id. Sticky for the same reason as
+   *  background tasks: a 30m watch outlives the tail window while its events
+   *  keep streaming in. Dropped on the stream-ended / expired notification, on
+   *  /clear, or when expiresAt (+ grace) has passed. */
+  pendingMonitors?: Map<string, ActiveMonitor>;
 }
 const transcriptCache = new Map<string, TranscriptCache>();
 
@@ -352,6 +454,10 @@ const subagentsDirCache = new Map<string, SubagentsDirCache>();
 
 const proposedNameCache = new Map<string, string>();
 
+/** sessionId → who drives this teammate session, or null for "not a teammate".
+ *  Derived from the transcript head, so it is stable for the life of the session. */
+const teammateIdCache = new Map<string, TeammateInfo | null>();
+
 export function clearTranscriptCache(filePath: string): void {
   transcriptCache.delete(filePath);
   compactCountCache.delete(filePath);
@@ -364,6 +470,7 @@ export function clearSessionCaches(
   cwd?: string,
 ): void {
   proposedNameCache.delete(sessionId);
+  teammateIdCache.delete(sessionId);
   if (transcriptPath) {
     transcriptCache.delete(transcriptPath);
     compactCountCache.delete(transcriptPath);
@@ -427,11 +534,66 @@ const BACKGROUND_TASK_TTL_MS = 6 * 60 * 60 * 1000;
 // sentence-ending period instead.
 const BACKGROUND_LAUNCH_RE = /Command running in background with ID: ([^\s.]+)\. Output is being written to: (\S+)\./;
 
+/**
+ * Short name for a background command launched without a `description`
+ * (skills often omit it), so the card and pill don't fall back to the shell id:
+ * `"${HOME}/…/wait_for_merge.sh" --interval 120 owner/repo#561` →
+ * `wait_for_merge.sh owner/repo#561`. Leading `cd …&&` and `VAR=…` are skipped;
+ * flags and their values are dropped.
+ */
+export function commandLabel(command: unknown): string | undefined {
+  if (typeof command !== 'string') return undefined;
+  const firstLine = command.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
+  if (!firstLine) return undefined;
+  // `for … do X; done` / `while … do X` / `if … then X`: the loop header says
+  // nothing ("for i in"), the body's first command does ("loop · docker info").
+  const compound = /^(for|while|until|select|if)\b/.exec(firstLine);
+  if (compound) {
+    const body = /\b(?:do|then)\s+(.*)$/.exec(firstLine)?.[1];
+    const inner = body ? simpleCommandLabel(body) : undefined;
+    const kind = compound[1] === 'if' ? 'if' : 'loop';
+    return inner ? `${kind} · ${inner}` : clip(firstLine.replace(/\s+/g, ' '));
+  }
+  return simpleCommandLabel(firstLine);
+}
+
+function clip(label: string): string {
+  return label.length > 80 ? `${label.slice(0, 79)}…` : label;
+}
+
+function simpleCommandLabel(line: string): string | undefined {
+  const segments = line.split(/\s*(?:&&|;|\|\|)\s*/).filter(Boolean);
+  const main = segments.find(s => !/^(cd|export|set|source|\.)\s/.test(s)) ?? segments[0];
+  if (!main) return undefined;
+  const tokens = (main.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(t => t.replace(/^["']|["']$/g, ''));
+  let i = 0;
+  while (i < tokens.length && (/^[A-Z_][A-Z0-9_]*=/.test(tokens[i]) || /^[{(!]$/.test(tokens[i]))) i++;
+  const exe = tokens[i];
+  if (!exe) return undefined;
+  const name = exe.split('/').pop() ?? exe;
+  const args: string[] = [];
+  for (let j = i + 1; j < tokens.length && args.length < 2; j++) {
+    const t = tokens[j];
+    if (t === '--') continue;
+    if (t.startsWith('-')) {
+      // Assume `--flag value` (most script flags take one); `--flag=value` is one
+      // token, and short bundles like `-sf` are switches.
+      if (t.startsWith('--') && !t.includes('=') && j + 1 < tokens.length && !tokens[j + 1].startsWith('-')) j++;
+      continue;
+    }
+    if (/^[|<>&]|^\d>/.test(t)) break;
+    args.push(t);
+  }
+  return clip([name, ...args].join(' '));
+}
+
 // Completion arrives as a <task-notification> block on three separate lines
 // (queue-operation enqueue, queue-operation remove, attachment/queued_command).
 // Statuses seen in the wild: completed, failed, stopped — all terminal, so the
 // presence of a notification is the signal and <status> is not parsed at all.
 const TASK_NOTIFICATION_TOOL_USE_RE = /<tool-use-id>([^<]+)<\/tool-use-id>/;
+// Read only for the progress card's end state (✓ / ✗ / ⏹).
+const TASK_NOTIFICATION_STATUS_RE = /<status>([^<]+)<\/status>/;
 
 /**
  * Extract the tool-use-id from any line shape carrying a <task-notification>.
@@ -452,6 +614,76 @@ function parseTaskNotificationToolUseId(parsed: {
   return TASK_NOTIFICATION_TOOL_USE_RE.exec(xml)?.[1];
 }
 
+// Models whose non-empty `thinking` text is a short visible narration (the
+// real reasoning arrives as an empty block carrying only a signature). Measured
+// across local transcripts: every non-empty thinking block is one of these, all
+// under ~450 chars; Opus / Haiku thinking text is always empty.
+const VISIBLE_THINKING_MODEL_RE = /^claude-(fable|mythos)/;
+export function isVisibleThinkingModel(model: string | undefined): boolean {
+  return typeof model === 'string' && VISIBLE_THINKING_MODEL_RE.test(model);
+}
+
+// Harness Monitor (Claude Code ≥ 2.1.27x): the tool_result confirms the launch
+// immediately — "Monitor started (task X, expires in 30m …)" — and each event
+// then arrives as a <task-notification> carrying <task-id> + <event>, with no
+// <tool-use-id>. The stream end / expiry are notifications on the same task id.
+const MONITOR_LAUNCH_RE = /^Monitor started \(task ([^,)\s]+)(?:, expires in (\d+)m)?/;
+const MONITOR_EVENT_SUMMARY_RE = /<summary>Monitor event: \\?"([\s\S]*?)\\?"<\/summary>/;
+const MONITOR_ENDED_SUMMARY_RE = /<summary>Monitor \\?"([\s\S]*?)\\?" stream ended<\/summary>/;
+const MONITOR_EXPIRED_EVENT_RE = /<event>\s*\[Monitor expired/;
+const MONITOR_DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
+// Keep an expired-by-clock monitor briefly: the harness writes the expiry
+// notification a moment after the deadline, and that is the authoritative end.
+const MONITOR_EXPIRY_GRACE_MS = 60_000;
+
+export interface MonitorNotification {
+  taskId: string;
+  kind: 'event' | 'ended' | 'expired';
+  description?: string;
+  event?: string;
+  timestamp?: string;
+}
+
+/**
+ * The <task-notification> XML from any line shape that carries one: the
+ * queue-operation enqueue/remove, the attachment/queued_command, or the user
+ * turn the harness injects (string content, origin.kind = 'task-notification').
+ */
+function taskNotificationXml(parsed: {
+  type?: string;
+  content?: unknown;
+  attachment?: { commandMode?: string; prompt?: string };
+  message?: { content?: unknown };
+}): string | undefined {
+  let xml: string | undefined;
+  if (parsed.type === 'queue-operation' && typeof parsed.content === 'string') {
+    xml = parsed.content;
+  } else if (parsed.attachment?.commandMode === 'task-notification' && typeof parsed.attachment.prompt === 'string') {
+    xml = parsed.attachment.prompt;
+  } else if (parsed.type === 'user') {
+    const c = parsed.message?.content;
+    if (typeof c === 'string') xml = c;
+    else if (Array.isArray(c)) {
+      const t = (c as Array<{ type?: string; text?: string }>).find(b => b.type === 'text' && typeof b.text === 'string');
+      xml = t?.text;
+    }
+  }
+  return xml && xml.includes('<task-notification>') ? xml : undefined;
+}
+
+/** Classify a <task-notification> that belongs to a harness Monitor; undefined for any other task. */
+export function parseMonitorNotification(xml: string, timestamp?: string): MonitorNotification | undefined {
+  const taskId = /<task-id>([^<]+)<\/task-id>/.exec(xml)?.[1]?.trim();
+  if (!taskId) return undefined;
+  const ended = MONITOR_ENDED_SUMMARY_RE.exec(xml);
+  if (ended) return { taskId, kind: 'ended', description: ended[1], timestamp };
+  const ev = MONITOR_EVENT_SUMMARY_RE.exec(xml);
+  if (!ev) return undefined;
+  const event = /<event>([\s\S]*?)<\/event>/.exec(xml)?.[1]?.trim();
+  if (MONITOR_EXPIRED_EVENT_RE.test(xml)) return { taskId, kind: 'expired', description: ev[1], event, timestamp };
+  return { taskId, kind: 'event', description: ev[1], event, timestamp };
+}
+
 /**
  * Re-evaluate the time-dependent state from a cached stateHint without any file I/O.
  * Returns null if the state hasn't changed (caller can skip broadcasting).
@@ -459,6 +691,10 @@ function parseTaskNotificationToolUseId(parsed: {
 function reEvalStateFromCache(cached: TranscriptCache): { state: WorkerState; needsPermission?: boolean } {
   const ageSec = (Date.now() - cached.fileModifiedMs) / 1000;
   const isBypass = cached.result.permissionMode === 'bypassPermissions';
+  // Turn boundaries read from the transcript are not a matter of timing. Ahead
+  // of the 2-minute rule below: a tool can run, and a model can think, longer.
+  if (cached.stateHint === 'turn_ended') return { state: 'waiting' };
+  if (cached.stateHint === 'turn_open') return { state: ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting' };
   // After 2 minutes of no file updates, assume the session/subagent is stale
   // But still check for pending tool_use → permission prompt
   if (ageSec > 120) {
@@ -493,12 +729,45 @@ function reEvalStateFromCache(cached: TranscriptCache): { state: WorkerState; ne
   }
 }
 
+// Codex rollouts are not always read from ~/.codex/sessions: archive copies,
+// shadow copies and stray hard links in ~/.claude/projects carry the same bytes
+// under another path. Judging by path alone parses those as an empty Claude
+// feed, so fall back to the first record — a rollout always opens with
+// `session_meta`, a Claude transcript never does. Cached: the answer for a
+// path never changes.
+const codexSniffCache = new Map<string, boolean>();
+const CODEX_SNIFF_CACHE_MAX = 500;
+
+/** Transcripts no Claude-format reader should touch (own parsers, other shapes). */
+function isForeignTranscript(filePath: string): boolean {
+  return isAntigravityTranscriptPath(filePath) || isCodexTranscript(filePath);
+}
+
 function isCodexTranscript(filePath: string): boolean {
-  return filePath.replace(/\\/g, '/').includes('/.codex/sessions/');
+  if (filePath.replace(/\\/g, '/').includes('/.codex/sessions/')) return true;
+  const cached = codexSniffCache.get(filePath);
+  if (cached !== undefined) return cached;
+  let isCodex = false;
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(256);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.toString('utf8', 0, n);
+    isCodex = /^\{[^\n]*"type":"session_meta"/.test(head);
+  } catch {
+    return false; // unreadable now — don't cache, it may appear later
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  if (codexSniffCache.size >= CODEX_SNIFF_CACHE_MAX) codexSniffCache.clear();
+  codexSniffCache.set(filePath, isCodex);
+  return isCodex;
 }
 
 export function clearProposedNameCache(sessionId: string): void {
   proposedNameCache.delete(sessionId);
+  teammateIdCache.delete(sessionId);
 }
 
 /** Look up shadow path for a sessionId via sessionStore (ovrId required). */
@@ -614,6 +883,9 @@ export function readFirstUserMessage(transcriptPath: string): string {
           const textBlock = arr.find((b: { type?: string; text?: string }) => b.type === 'text');
           text = (typeof textBlock?.text === 'string' ? textBlock.text : typeof c === 'string' ? c : '').trim();
           if (text.startsWith('<environment_details') || text.startsWith('<local-command') || text.startsWith('<command-name>')) text = '';
+          // A teammate hand-off carries the real task inside the wrapper — hand
+          // Haiku the task, not the XML.
+          text = unwrapTeammateMessage(text);
           // Strip trailing environment/system blocks appended to user messages
           const envIdx = text.indexOf('<environment_details');
           if (envIdx > 0) text = text.slice(0, envIdx).trim();
@@ -810,6 +1082,9 @@ function readFileTailIncremental(
   return { lines: trimmed, parsedUpToBytes: fileSize - partialBytes };
 }
 
+/** Read size for the compact_boundary scan — far below V8's ~512MB string cap. */
+const COMPACT_SCAN_CHUNK_BYTES = 16 * 1024 * 1024;
+
 /**
  * Incrementally scan for compact_boundary events.
  * Only reads new content since the last scan, caching the count.
@@ -826,31 +1101,45 @@ function detectCompactionIncremental(filePath: string, fileSize: number): { comp
   const scanFrom = fileShrank ? 0 : (cached?.fileSize ?? 0);
 
   if (scanFrom < fileSize) {
-    // Read only the new portion of the file
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const chunkSize = fileSize - scanFrom;
-      const buf = Buffer.alloc(chunkSize);
-      fs.readSync(fd, buf, 0, chunkSize, scanFrom);
-      const raw = buf.toString('utf-8');
-      // Quick string check before JSON parsing — much faster for large chunks
-      if (raw.includes('compact_boundary')) {
-        for (const line of raw.split('\n')) {
-          if (!line.includes('compact_boundary')) continue;
-          try {
-            const parsed = JSON.parse(line) as { type?: string; subtype?: string; timestamp?: string };
-            if (parsed.type === 'system' && parsed.subtype === 'compact_boundary') {
-              compactCount++;
-              if (parsed.timestamp) {
-                const ts = new Date(parsed.timestamp).getTime();
-                if (!isNaN(ts) && (lastCompactTimestamp === undefined || ts > lastCompactTimestamp)) {
-                  lastCompactTimestamp = ts;
-                }
+    // Read only the new portion of the file, in chunks: a first scan of a
+    // >512MB transcript as one string throws ERR_STRING_TOO_LONG, and the
+    // caller's catch then reports a live session as closed.
+    const scan = (part: Buffer) => {
+      // Quick byte check before decoding/JSON parsing — most chunks have none.
+      if (part.indexOf('compact_boundary') === -1) return;
+      for (const line of part.toString('utf-8').split('\n')) {
+        if (!line.includes('compact_boundary')) continue;
+        try {
+          const parsed = JSON.parse(line) as { type?: string; subtype?: string; timestamp?: string };
+          if (parsed.type === 'system' && parsed.subtype === 'compact_boundary') {
+            compactCount++;
+            if (parsed.timestamp) {
+              const ts = new Date(parsed.timestamp).getTime();
+              if (!isNaN(ts) && (lastCompactTimestamp === undefined || ts > lastCompactTimestamp)) {
+                lastCompactTimestamp = ts;
               }
             }
-          } catch { /* skip */ }
-        }
+          }
+        } catch { /* skip */ }
       }
+    };
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      let carry: Buffer = Buffer.alloc(0);
+      for (let pos = scanFrom; pos < fileSize; ) {
+        const len = Math.min(COMPACT_SCAN_CHUNK_BYTES, fileSize - pos);
+        const chunk = Buffer.alloc(len);
+        const n = fs.readSync(fd, chunk, 0, len, pos);
+        if (n <= 0) break;
+        pos += n;
+        const buf = carry.length ? Buffer.concat([carry, chunk.subarray(0, n)]) : chunk.subarray(0, n);
+        // Scan whole lines only; carry a trailing partial line into the next chunk.
+        const nl = buf.lastIndexOf(10);
+        if (nl === -1) { carry = buf; continue; }
+        scan(buf.subarray(0, nl));
+        carry = buf.subarray(nl + 1);
+      }
+      if (carry.length) scan(carry);
     } finally {
       fs.closeSync(fd);
     }
@@ -987,6 +1276,59 @@ function buildToolResults(lines: string[]): Map<string, { content: string; isErr
   return results;
 }
 
+/** Fills a Claude tool_use feed item with what the detail panel expands:
+ *  Edit/Write diff strings, the full input JSON, duration and result. Shared by
+ *  the live tail and the "load older" page so both rows stay clickable. */
+function attachToolDetails(
+  item: ActivityItem,
+  block: { name?: string; input?: unknown; id?: unknown },
+  toolDurations: Map<string, number>,
+  toolResults: Map<string, { content: string; isError: boolean }>,
+  maxContentLength: number,
+): void {
+  if (block.input && typeof block.input === 'object') {
+    const inp = block.input as Record<string, unknown>;
+    if (block.name === 'Edit') {
+      if (typeof inp.old_string === 'string') {
+        item.oldString = inp.old_string.slice(0, maxContentLength);
+        if (inp.old_string.length > maxContentLength) item.oldStringTruncated = true;
+      }
+      if (typeof inp.new_string === 'string') {
+        item.newString = inp.new_string.slice(0, maxContentLength);
+        if (inp.new_string.length > maxContentLength) item.newStringTruncated = true;
+      }
+    } else if (block.name === 'Write') {
+      if (typeof inp.content === 'string') {
+        item.oldString = '';
+        item.newString = inp.content.slice(0, maxContentLength);
+        if (inp.content.length > maxContentLength) item.newStringTruncated = true;
+      }
+    }
+    // Full input JSON. Only a pathological string value (a Write of a
+    // whole file beyond the message cap) is cut — a long Bash command
+    // must stay readable end to end.
+    const trimmed: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(inp)) {
+      if (typeof v === 'string' && v.length > MAX_MESSAGE_LENGTH) {
+        trimmed[k] = v.slice(0, MAX_MESSAGE_LENGTH) + '…';
+      } else {
+        trimmed[k] = v;
+      }
+    }
+    item.inputJson = JSON.stringify(trimmed, null, 2);
+  }
+  const blockId = typeof block.id === 'string' ? block.id : undefined;
+  if (blockId) {
+    const dur = toolDurations.get(blockId);
+    if (dur !== undefined) item.durationMs = dur;
+    const res = toolResults.get(blockId);
+    if (res !== undefined && res.content.length > 0) {
+      item.resultJson = res.content;
+      if (res.isError) item.isError = true;
+    }
+  }
+}
+
 /** One ScheduleWakeup call mined from the transcript tail — for the on-demand
  *  Detail-panel stats endpoint. Not part of the WS snapshot. */
 export interface ScheduledWakeupInfo {
@@ -1084,6 +1426,8 @@ export function readTranscriptState(filePath: string): {
   activeMonitors?: ActiveMonitor[];
   // Epoch ms when a pending ScheduleWakeup fires — see the ScheduleWakeup block below.
   scheduledWakeupAt?: number;
+  // Epoch ms of the ScheduleWakeup call itself — the badge shows elapsed since this.
+  scheduledWakeupSetAt?: number;
   // The `reason` input of that pending call — one sentence, shown in the UI.
   scheduledWakeupReason?: string;
   // Launched-but-unfinished `Bash(run_in_background: true)` commands. Sticky across
@@ -1094,9 +1438,19 @@ export function readTranscriptState(filePath: string): {
   jiraKeys?: string[];
   // `owner/repo#number` refs from PR URLs in the tail (wider scan). Capped at 5.
   prRefs?: string[];
+  // The subset printed by this session's own `gh pr create`.
+  prRefsAuthored?: string[];
+  // `owner/repo:branch` refs this session pushed (from `git push` output).
+  branches?: string[];
   // Skill/command names from slash-command invocations in the tail. Capped at 12.
   skillsUsed?: string[];
+  // <status> of background-task notifications seen in this window, by tool-use-id.
+  // Not sticky: progressStore latches the end state itself.
+  backgroundTaskStatuses?: Record<string, string>;
 } {
+  if (isAntigravityTranscriptPath(filePath)) {
+    return readAntigravityTranscriptState(filePath);
+  }
   if (isCodexTranscript(filePath)) {
     return readCodexTranscriptState(filePath);
   }
@@ -1113,7 +1467,7 @@ export function readTranscriptState(filePath: string): {
           || reEval.needsPermission !== cached.result.needsPermission
           || isCompacting !== cached.result.isCompacting
           || scheduledWakeupAt !== cached.result.scheduledWakeupAt) {
-        cached.result = { ...cached.result, state: reEval.state, needsPermission: reEval.needsPermission, isCompacting, scheduledWakeupAt, scheduledWakeupReason: scheduledWakeupAt ? cached.result.scheduledWakeupReason : undefined };
+        cached.result = { ...cached.result, state: reEval.state, needsPermission: reEval.needsPermission, isCompacting, scheduledWakeupAt, scheduledWakeupSetAt: scheduledWakeupAt ? cached.result.scheduledWakeupSetAt : undefined, scheduledWakeupReason: scheduledWakeupAt ? cached.result.scheduledWakeupReason : undefined };
       }
       return cached.result;
     }
@@ -1138,7 +1492,7 @@ export function readTranscriptState(filePath: string): {
           || reEval.needsPermission !== cached.result.needsPermission
           || isCompacting !== cached.result.isCompacting
           || scheduledWakeupAt !== cached.result.scheduledWakeupAt) {
-        cached.result = { ...cached.result, state: reEval.state, needsPermission: reEval.needsPermission, isCompacting, scheduledWakeupAt, scheduledWakeupReason: scheduledWakeupAt ? cached.result.scheduledWakeupReason : undefined };
+        cached.result = { ...cached.result, state: reEval.state, needsPermission: reEval.needsPermission, isCompacting, scheduledWakeupAt, scheduledWakeupSetAt: scheduledWakeupAt ? cached.result.scheduledWakeupSetAt : undefined, scheduledWakeupReason: scheduledWakeupAt ? cached.result.scheduledWakeupReason : undefined };
       }
       return cached.result;
     }
@@ -1189,6 +1543,14 @@ export function readTranscriptState(filePath: string): {
       }
     }
 
+    // The state is decided by the last entry of the conversation. Claude writes
+    // bookkeeping entries (api-request, attachment, mode, …) after almost every
+    // event; taking whichever entry came last made a running turn read as idle.
+    const turnScan = scanTurn(last30);
+    const phase = turnPhase(turnScan);
+    if (turnScan.last) lastTypedEvent = turnScan.last;
+    const openState = (): WorkerState => (ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting');
+
     // Pre-pass: build tool_use_id → duration map
     const toolDurations = buildToolDurations(last30);
     // Pre-pass: build tool_use_id → result map
@@ -1207,6 +1569,7 @@ export function readTranscriptState(filePath: string): {
     // expiry (fireAt + grace) plus the state gate (session is working while it
     // processes the fired prompt, and the badge only renders on 'waiting').
     let scheduledWakeupAt: number | undefined;
+    let scheduledWakeupSetAt: number | undefined;
     let scheduledWakeupReason: string | undefined;
     let scheduleWakeupChecked = false;
     // Background-task tracking. Starts found in this window, plus the tool-use-ids
@@ -1214,6 +1577,15 @@ export function readTranscriptState(filePath: string): {
     // pending map after the loop — see the merge block below.
     const backgroundStarts = new Map<string, BackgroundTask>();
     const terminatedToolUseIds = new Set<string>();
+    const backgroundTaskStatuses: Record<string, string> = {};
+    // Shell ids stopped with TaskStop / KillShell. A stopped task writes NO
+    // <task-notification>, so without this it stays "running" until the TTL.
+    const stoppedTaskIds = new Set<string>();
+    // Harness-Monitor tracking, same sticky pattern, keyed by task id. Reverse
+    // scan ⇒ the first event seen per task is the newest one.
+    const monitorStarts = new Map<string, ActiveMonitor>();
+    const endedMonitorTaskIds = new Set<string>();
+    const latestMonitorEvents = new Map<string, MonitorNotification>();
 
     // Extract model and inputTokens from the last assistant event
     let model: string | undefined;
@@ -1238,6 +1610,22 @@ export function readTranscriptState(filePath: string): {
         // enqueue + remove, then attachment/queued_command) — the Set dedupes.
         const notifiedToolUseId = parseTaskNotificationToolUseId(parsed);
         if (notifiedToolUseId) terminatedToolUseIds.add(notifiedToolUseId);
+        // Monitor events / stream end / expiry ride the same notification shapes.
+        const notifXml = taskNotificationXml(parsed);
+        if (notifiedToolUseId && notifXml && !backgroundTaskStatuses[notifiedToolUseId]) {
+          const status = TASK_NOTIFICATION_STATUS_RE.exec(notifXml)?.[1];
+          if (status) backgroundTaskStatuses[notifiedToolUseId] = status;
+        }
+        if (notifXml) {
+          const mn = parseMonitorNotification(notifXml, parsed.timestamp ?? parsed.attachment?.timestamp);
+          if (mn) {
+            if (mn.kind === 'event') {
+              if (!latestMonitorEvents.has(mn.taskId)) latestMonitorEvents.set(mn.taskId, mn);
+            } else {
+              endedMonitorTaskIds.add(mn.taskId);
+            }
+          }
+        }
         if (parsed && parsed.type === 'system' && parsed.subtype === 'compact_boundary') {
           activityFeed.unshift({
             kind: 'compact',
@@ -1281,7 +1669,17 @@ export function readTranscriptState(filePath: string): {
               text = textBlock?.text;
             }
             if (text) {
-              activityFeed.unshift({ kind: 'message', role: 'user', ...capMessage(text), timestamp: parsed.timestamp });
+              // Unwrap a teammate relay so the body renders as markdown (the raw
+              // wrapper reaches the client as a raw HTML block) and tag the item
+              // with its sender so the bubble can be labelled.
+              const relay = parseTeammateMessage(text);
+              activityFeed.unshift({
+                kind: 'message',
+                role: 'user',
+                ...capMessage(relay ? relay.body : text),
+                ...(relay ? { teammateId: relay.teammateId } : {}),
+                timestamp: parsed.timestamp,
+              });
             }
           } else if (parsed.type === 'assistant') {
             // Assistant message: extract text and tool_use blocks
@@ -1315,6 +1713,10 @@ export function readTranscriptState(filePath: string): {
                 if (block.type === 'tool_use' && block.name) {
                   const desc = describeInput(block.input);
                   const item: ActivityItem = { kind: 'tool', toolName: block.name as string, content: desc };
+                  if (block.name === 'Bash' && block.input && typeof block.input === 'object'
+                      && (block.input as Record<string, unknown>).run_in_background === true) {
+                    item.toolUseId = (block as Record<string, unknown>).id as string | undefined;
+                  }
                   // Capture approved plans from ExitPlanMode tool_use
                   if (block.name === 'ExitPlanMode' && block.input && typeof block.input === 'object') {
                     const planText = (block.input as Record<string, unknown>).plan;
@@ -1336,15 +1738,35 @@ export function readTranscriptState(filePath: string): {
                   // Reverse-chronological loop: first occurrence per id wins, superseded blocks with results are skipped.
                   if (block.name === 'Monitor') {
                     const toolUseId = (block as Record<string, unknown>).id as string | undefined;
-                    if (toolUseId && !seenMonitorIds.has(toolUseId) && !toolResults.has(toolUseId)) {
+                    if (toolUseId && !seenMonitorIds.has(toolUseId)) {
                       seenMonitorIds.add(toolUseId);
                       const inp = (block.input && typeof block.input === 'object') ? block.input as Record<string, unknown> : {};
-                      const target = (typeof inp.shellId === 'string' && inp.shellId)
+                      const target = (typeof inp.description === 'string' && inp.description)
+                        || (typeof inp.shellId === 'string' && inp.shellId)
                         || (typeof inp.taskId === 'string' && inp.taskId)
                         || (typeof inp.id === 'string' && inp.id)
                         || '';
                       const until = typeof inp.until === 'string' ? inp.until : undefined;
-                      activeMonitors.push({ toolUseId, target: target as string, startedAt: parsed.timestamp, until });
+                      const res = toolResults.get(toolUseId);
+                      if (!res) {
+                        // Streaming Monitor: in flight until its tool_result lands.
+                        activeMonitors.push({ toolUseId, target: target as string, startedAt: parsed.timestamp, until });
+                      } else if (!res.isError) {
+                        // Harness Monitor: the result confirms the launch and names the
+                        // task; events + the end arrive as notifications on that id.
+                        const launch = MONITOR_LAUNCH_RE.exec(res.content);
+                        if (launch) {
+                          const taskId = launch[1];
+                          const startedMs = parsed.timestamp ? Date.parse(parsed.timestamp) : NaN;
+                          const timeoutMs = typeof inp.timeout_ms === 'number' ? inp.timeout_ms
+                            : launch[2] ? Number(launch[2]) * 60_000
+                            : MONITOR_DEFAULT_TIMEOUT_MS;
+                          const expiresAt = Number.isFinite(startedMs) ? startedMs + timeoutMs : undefined;
+                          if (!monitorStarts.has(taskId)) {
+                            monitorStarts.set(taskId, { toolUseId, target: target as string, startedAt: parsed.timestamp, until, taskId, expiresAt });
+                          }
+                        }
+                      }
                     }
                   }
                   // Launched background Bash. The tool_result text is the confirmation
@@ -1360,11 +1782,22 @@ export function readTranscriptState(filePath: string): {
                       backgroundStarts.set(toolUseId, {
                         toolUseId,
                         taskId: m[1],
-                        description: typeof desc === 'string' ? desc : undefined,
+                        description: typeof desc === 'string' && desc.trim()
+                          ? desc
+                          : commandLabel((block.input as Record<string, unknown>).command),
+                        command: typeof (block.input as Record<string, unknown>).command === 'string'
+                          ? ((block.input as Record<string, unknown>).command as string).slice(0, 500)
+                          : undefined,
                         startedAt: parsed.timestamp ?? new Date(now).toISOString(),
                         outputFile: m[2],
                       });
                     }
+                  }
+                  if (block.name === 'TaskStop' || block.name === 'KillShell' || block.name === 'KillBash') {
+                    const inp = (block.input && typeof block.input === 'object') ? block.input as Record<string, unknown> : {};
+                    const target = typeof inp.task_id === 'string' ? inp.task_id : typeof inp.shell_id === 'string' ? inp.shell_id : undefined;
+                    const res = toolResults.get((block as Record<string, unknown>).id as string);
+                    if (target && res && !res.isError) stoppedTaskIds.add(target);
                   }
                   // Active ScheduleWakeup: most recent call, confirmed by a non-error
                   // tool_result, not a stop, fire time (+ grace) still ahead.
@@ -1376,53 +1809,16 @@ export function readTranscriptState(filePath: string): {
                     const res = toolUseId ? toolResults.get(toolUseId) : undefined;
                     if (inp.stop !== true && typeof inp.delaySeconds === 'number' && res && !res.isError && parsed.timestamp) {
                       const clampedDelay = Math.min(3600, Math.max(60, inp.delaySeconds));
-                      const fireAt = Date.parse(parsed.timestamp) + clampedDelay * 1000;
+                      const setAt = Date.parse(parsed.timestamp);
+                      const fireAt = setAt + clampedDelay * 1000;
                       if (Number.isFinite(fireAt) && Date.now() < fireAt + SCHEDULED_WAKEUP_GRACE_MS) {
                         scheduledWakeupAt = fireAt;
+                        scheduledWakeupSetAt = setAt;
                         scheduledWakeupReason = typeof inp.reason === 'string' ? inp.reason : undefined;
                       }
                     }
                   }
-                  if (block.input && typeof block.input === 'object') {
-                    const inp = block.input as Record<string, unknown>;
-                    if (block.name === 'Edit') {
-                      if (typeof inp.old_string === 'string') {
-                        item.oldString = inp.old_string.slice(0, MAX_CONTENT_LENGTH);
-                        if (inp.old_string.length > MAX_CONTENT_LENGTH) item.oldStringTruncated = true;
-                      }
-                      if (typeof inp.new_string === 'string') {
-                        item.newString = inp.new_string.slice(0, MAX_CONTENT_LENGTH);
-                        if (inp.new_string.length > MAX_CONTENT_LENGTH) item.newStringTruncated = true;
-                      }
-                    } else if (block.name === 'Write') {
-                      if (typeof inp.content === 'string') {
-                        item.oldString = '';
-                        item.newString = inp.content.slice(0, MAX_CONTENT_LENGTH);
-                        if (inp.content.length > MAX_CONTENT_LENGTH) item.newStringTruncated = true;
-                      }
-                    }
-                    // Store trimmed input JSON (truncate large string values)
-                    const trimmed: Record<string, unknown> = {};
-                    for (const [k, v] of Object.entries(inp)) {
-                      if (typeof v === 'string' && v.length > 500) {
-                        trimmed[k] = v.slice(0, 500) + '…';
-                      } else {
-                        trimmed[k] = v;
-                      }
-                    }
-                    item.inputJson = JSON.stringify(trimmed, null, 2);
-                  }
-                  // Compute duration and result from pre-pass maps
-                  const blockId = (block as Record<string, unknown>).id as string | undefined;
-                  if (blockId) {
-                    const dur = toolDurations.get(blockId);
-                    if (dur !== undefined) item.durationMs = dur;
-                    const res = toolResults.get(blockId);
-                    if (res !== undefined && res.content.length > 0) {
-                      item.resultJson = res.content;
-                      if (res.isError) item.isError = true;
-                    }
-                  }
+                  attachToolDetails(item, block as { name?: string; input?: unknown; id?: unknown }, toolDurations, toolResults, MAX_CONTENT_LENGTH);
                   if (parsed.timestamp) item.timestamp = parsed.timestamp;
                   activityFeed.unshift(item);
                 }
@@ -1434,10 +1830,16 @@ export function readTranscriptState(filePath: string): {
                 if (block.type === 'thinking') {
                   const thinkingText = typeof (block as Record<string, unknown>).thinking === 'string' ? (block as Record<string, unknown>).thinking as string : '';
                   if (thinkingText.trim().length > 0) {
+                    // Fable / Mythos ship encrypted reasoning (empty text + signature)
+                    // and, separately, a one-line *visible* narration that the TUI
+                    // prints inline, not collapsed. Flag it so the client shows it as
+                    // text instead of behind a "Show thinking" toggle.
+                    const visible = isVisibleThinkingModel(parsed.message?.model) || undefined;
                     activityFeed.unshift({
                       kind: 'thinking',
                       content: thinkingText.slice(0, MAX_CONTENT_LENGTH),
                       timestamp: parsed.timestamp,
+                      ...(visible ? { visible } : {}),
                     });
                   }
                 }
@@ -1547,10 +1949,16 @@ export function readTranscriptState(filePath: string): {
             const desc = toolInput ? describeInput(toolInput) : '';
             permissionPromptText = desc ? `${toolName}: ${desc}` : toolName;
           }
-          if (isMcpTool || isLongRunning) {
-            // MCP tools and known long-running tools — show working until idle, never flag as permission.
-            // Real permission prompts are detected by the screen-based permissionChecker.
-            state = ageSec < 8 ? 'working' : 'waiting';
+          if (phase === 'ended') {
+            // The turn was closed with the call still on record (interrupted).
+            stateHint = 'turn_ended';
+            state = 'waiting';
+          } else if (isMcpTool || isLongRunning || permissionMode === 'bypassPermissions') {
+            // The tool is running: no permission prompt is possible in bypass
+            // mode, and for MCP / long-running tools the screen-based
+            // permissionChecker is the detector. Working until the result lands.
+            stateHint = 'turn_open';
+            state = openState();
           } else if (ageSec < 5) {
             state = 'working';
           } else {
@@ -1562,6 +1970,13 @@ export function readTranscriptState(filePath: string): {
             }
           }
         }
+      } else if (phase === 'ended') {
+        stateHint = 'turn_ended';
+        state = 'waiting';
+      } else if (phase === 'open') {
+        // Thinking, or text ahead of a tool call: the turn goes on.
+        stateHint = 'turn_open';
+        state = openState();
       } else {
         stateHint = 'assistant_text';
         state = ageSec < 5 ? 'working' : 'waiting';
@@ -1580,6 +1995,14 @@ export function readTranscriptState(filePath: string): {
       if (isInterrupted) {
         stateHint = 'none';
         state = 'waiting';
+      } else if (phase === 'ended') {
+        stateHint = 'turn_ended';
+        state = 'waiting';
+      } else if (phase === 'open') {
+        // A tool result or the user's message: the model owes the next step,
+        // however long it thinks.
+        stateHint = 'turn_open';
+        state = openState();
       } else if (isToolResult) {
         stateHint = 'tool_result';
         state = ageSec < 8 ? 'working' : 'waiting';
@@ -1595,7 +2018,7 @@ export function readTranscriptState(filePath: string): {
     // Evidence-based 'thinking': Claude just emitted a thinking block (within 6s).
     // Without this override, assistant messages containing thinking+text get assistant_text
     // hint and would fall through to working/waiting. Only override when ageSec is fresh.
-    if ((state === 'working' || state === 'waiting') && ageSec < 6 && activityFeed[0]?.kind === 'thinking') {
+    if ((state === 'working' || state === 'waiting') && stateHint !== 'turn_ended' && ageSec < 6 && activityFeed[0]?.kind === 'thinking') {
       state = 'thinking';
     }
 
@@ -1610,6 +2033,11 @@ export function readTranscriptState(filePath: string): {
       if (!pendingBackgroundTasks.has(id)) pendingBackgroundTasks.set(id, task);
     }
     for (const id of terminatedToolUseIds) pendingBackgroundTasks.delete(id);
+    for (const [id, task] of pendingBackgroundTasks) {
+      if (!stoppedTaskIds.has(task.taskId)) continue;
+      pendingBackgroundTasks.delete(id);
+      backgroundTaskStatuses[id] ??= 'killed';
+    }
     for (const [id, task] of pendingBackgroundTasks) {
       const startedMs = task.startedAt ? Date.parse(task.startedAt) : NaN;
       if (!Number.isFinite(startedMs) || now - startedMs > BACKGROUND_TASK_TTL_MS) {
@@ -1628,13 +2056,40 @@ export function readTranscriptState(filePath: string): {
     }
     const backgroundTasks = Array.from(pendingBackgroundTasks.values());
 
+    // Same sticky merge for harness Monitors: carry forward, add launches seen in
+    // this window, drop the ones whose stream ended / expired, TTL by expiresAt,
+    // then pin the newest event onto each survivor.
+    const pendingMonitors = new Map<string, ActiveMonitor>(
+      transcriptTruncated ? [] : (cached?.pendingMonitors ?? []),
+    );
+    for (const [taskId, mon] of monitorStarts) {
+      if (!pendingMonitors.has(taskId)) pendingMonitors.set(taskId, mon);
+    }
+    for (const taskId of endedMonitorTaskIds) pendingMonitors.delete(taskId);
+    for (const [taskId, mon] of pendingMonitors) {
+      if (mon.expiresAt !== undefined && now > mon.expiresAt + MONITOR_EXPIRY_GRACE_MS) {
+        pendingMonitors.delete(taskId);
+        continue;
+      }
+      const ev = latestMonitorEvents.get(taskId);
+      if (ev?.event !== undefined && ev.event !== mon.lastEvent) {
+        pendingMonitors.set(taskId, { ...mon, lastEvent: ev.event.slice(0, 500), lastEventAt: ev.timestamp });
+      }
+    }
+    for (const mon of pendingMonitors.values()) activeMonitors.push(mon);
+
     const scanSegments = gatherScanSegments(last30);
-    const jiraKeys = extractJiraKeys(scanSegments.user, getJiraProjectRegex());
+    const jiraKeys = extractJiraKeys([...scanSegments.user, ...scanSegments.created], getJiraProjectRegex());
     const prRefs = extractPrRefs(scanSegments.wide);
+    const prRefsAuthored = extractPrRefs(scanSegments.prCreates);
+    const branches = scanSegments.pushes.flatMap(parseGitPushOutput);
     const skillsUsed = unionSkillNames(extractSkillsUsed(scanSegments.user), extractSkillToolUses(last30));
 
     const result = {
       state,
+      /** Epoch ms of the entry that left the turn open. A process started after
+       *  it did not inherit the turn — stateManager checks. */
+      turnOpenSince: stateHint === 'turn_open' ? turnOpenSince(turnScan) : undefined,
       lastActivity,
       lastMessage,
       activityFeed: activityFeed.length > 0 ? activityFeed : undefined,
@@ -1651,13 +2106,17 @@ export function readTranscriptState(filePath: string): {
       detectedPlans: detectedPlans.length > 0 ? detectedPlans : undefined,
       activeMonitors: activeMonitors.length > 0 ? activeMonitors : undefined,
       scheduledWakeupAt,
+      scheduledWakeupSetAt,
       scheduledWakeupReason,
       backgroundTasks: backgroundTasks.length > 0 ? backgroundTasks : undefined,
       jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
       prRefs: prRefs.length > 0 ? prRefs : undefined,
+      prRefsAuthored: prRefsAuthored.length > 0 ? prRefsAuthored : undefined,
+      branches: branches.length > 0 ? branches : undefined,
       skillsUsed: skillsUsed.length > 0 ? skillsUsed : undefined,
+      backgroundTaskStatuses: Object.keys(backgroundTaskStatuses).length > 0 ? backgroundTaskStatuses : undefined,
     };
-    transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false, parsedTailLines: tailLines, parsedUpToBytes, pendingBackgroundTasks });
+    transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false, parsedTailLines: tailLines, parsedUpToBytes, pendingBackgroundTasks, pendingMonitors });
     evictTranscriptCache(now);
     return result;
   } catch {
@@ -1665,6 +2124,213 @@ export function readTranscriptState(filePath: string): {
       state: 'closed' as WorkerState,
       lastActivity: new Date().toISOString(),
     };
+  }
+}
+
+/** Codex rollout lines → conversation feed (oldest first): a newest-first
+ *  scan capped at `maxMessages` messages. Shared by the live tail and the
+ *  "load older" page. */
+function codexFeed(lines: string[], maxMessages: number): {
+  activityFeed: ActivityItem[];
+  lastMessage?: string;
+  model?: string;
+  inputTokens?: number;
+  activeMonitors: ActiveMonitor[];
+} {
+  const MAX_CONTENT_LENGTH = 10000;
+  let lastMessage: string | undefined;
+  const activityFeed: ActivityItem[] = [];
+  let model: string | undefined;
+  let inputTokens: number | undefined;
+  const callDurations = new Map<string, number>();
+  // A Codex function call and its output are separate rollout records.  Keep
+  // the completed ids so a long-running Monitor is surfaced only until it
+  // actually returns, just like the Claude transcript path above.
+  const completedCallIds = new Set<string>();
+  const callOutputs = new Map<string, { text: string; wallMs?: number; isError: boolean }>();
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as {
+        type?: string;
+        payload?: {
+          type?: string;
+          call_id?: string;
+          output?: unknown;
+          duration?: { secs?: number; nanos?: number };
+          info?: { last_token_usage?: { input_tokens?: number; cached_input_tokens?: number } };
+        };
+      };
+      if (parsed.type === 'event_msg' && parsed.payload?.type === 'exec_command_end' && parsed.payload.call_id) {
+        const secs = parsed.payload.duration?.secs ?? 0;
+        const nanos = parsed.payload.duration?.nanos ?? 0;
+        callDurations.set(parsed.payload.call_id, Math.round((secs * 1000) + (nanos / 1_000_000)));
+      }
+      if (parsed.type === 'response_item' && parsed.payload?.type === 'function_call_output' && parsed.payload.call_id) {
+        completedCallIds.add(parsed.payload.call_id);
+      }
+      if (parsed.type === 'response_item'
+          && (parsed.payload?.type === 'function_call_output' || parsed.payload?.type === 'custom_tool_call_output')
+          && parsed.payload.call_id) {
+        callOutputs.set(parsed.payload.call_id, codexOutputText(parsed.payload.output));
+      }
+      if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count' && inputTokens === undefined) {
+        const usage = parsed.payload.info?.last_token_usage;
+        if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
+      }
+      if (parsed.type === 'session_meta' && model === undefined) {
+        const payload = parsed.payload as { model?: string } | undefined;
+        model = payload?.model;
+      }
+    } catch {
+      // skip
+    }
+  }
+
+  const activeMonitors: ActiveMonitor[] = [];
+  const seenMonitorCallIds = new Set<string>();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(lines[i]) as {
+        timestamp?: string;
+        type?: string;
+        payload?: {
+          type?: string;
+          role?: string;
+          phase?: string;
+          message?: string;
+          name?: string;
+          arguments?: string;
+          input?: string | Record<string, unknown>;
+          call_id?: string;
+          output?: string;
+          status?: string;
+        };
+      };
+
+      if (parsed.type === 'response_item' && parsed.payload?.type === 'message') {
+        const role = parsed.payload.role;
+        if (role !== 'user' && role !== 'assistant') continue;
+        const blocks = Array.isArray((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content)
+          ? ((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content ?? [])
+          : [];
+        const text = blocks
+          .map(block => block.text ?? '')
+          .join('\n')
+          .trim();
+        if (!text) continue;
+        if (role === 'assistant' && lastMessage === undefined) lastMessage = text.slice(0, 300);
+        activityFeed.unshift({
+          kind: 'message',
+          role: role as 'user' | 'assistant',
+          ...capMessage(text),
+          timestamp: parsed.timestamp,
+        });
+      } else if (parsed.type === 'response_item' && (parsed.payload?.type === 'function_call' || parsed.payload?.type === 'custom_tool_call') && parsed.payload.name) {
+        const item: ActivityItem = {
+          kind: 'tool',
+          toolName: parsed.payload.name,
+          content: parsed.payload.name,
+          timestamp: parsed.timestamp,
+        };
+        if (parsed.payload.name === 'exec' && typeof parsed.payload.input === 'string') {
+          const summary = summarizeCodexExec(parsed.payload.input);
+          item.toolName = summary.toolName;
+          item.content = summary.content;
+          item.inputJson = parsed.payload.input.slice(0, MAX_CONTENT_LENGTH);
+        } else if (parsed.payload.arguments) {
+          item.inputJson = parsed.payload.arguments;
+          try {
+            const args = JSON.parse(parsed.payload.arguments) as Record<string, unknown>;
+            item.content = describeInput(args);
+          } catch {
+            item.content = parsed.payload.arguments.slice(0, 300);
+          }
+        }
+        const output = parsed.payload.call_id ? callOutputs.get(parsed.payload.call_id) : undefined;
+        if (output) {
+          if (output.text) item.resultJson = output.text.slice(0, 2000);
+          if (output.isError) item.isError = true;
+        }
+        const durationMs = (parsed.payload.call_id ? callDurations.get(parsed.payload.call_id) : undefined) ?? output?.wallMs;
+        if (durationMs !== undefined) item.durationMs = durationMs;
+        activityFeed.unshift(item);
+
+        // Codex's tool calls use call_id rather than Claude's tool_use id.
+        // Both regular and custom calls occur in rollout files; a custom
+        // Monitor remains in_progress while it streams, whereas a regular
+        // function call is complete once its function_call_output is logged.
+        if (parsed.payload.name === 'Monitor' && parsed.payload.call_id
+            && !seenMonitorCallIds.has(parsed.payload.call_id)
+            && !completedCallIds.has(parsed.payload.call_id)
+            && parsed.payload.status !== 'completed') {
+          seenMonitorCallIds.add(parsed.payload.call_id);
+          let args: Record<string, unknown> = {};
+          const rawArgs = parsed.payload.arguments ?? parsed.payload.input;
+          if (typeof rawArgs === 'string') {
+            try { args = JSON.parse(rawArgs) as Record<string, unknown>; } catch { /* best effort */ }
+          } else if (rawArgs && typeof rawArgs === 'object') {
+            args = rawArgs;
+          }
+          const target = (typeof args.target === 'string' && args.target)
+            || (typeof args.threadName === 'string' && args.threadName)
+            || (typeof args.threadId === 'string' && args.threadId)
+            || (typeof args.id === 'string' && args.id)
+            || '';
+          const until = typeof args.until === 'string' ? args.until : undefined;
+          activeMonitors.push({ toolUseId: parsed.payload.call_id, target, startedAt: parsed.timestamp, until });
+        }
+      } else if (parsed.type === 'event_msg' && parsed.payload?.type === 'agent_message' && parsed.payload.message && lastMessage === undefined) {
+        lastMessage = parsed.payload.message.slice(0, 300);
+      }
+
+      const messageCount = activityFeed.filter(item => item.kind === 'message').length;
+      if (messageCount >= maxMessages) break;
+    } catch {
+      // skip
+    }
+  }
+  return { activityFeed, lastMessage, model, inputTokens, activeMonitors };
+}
+/** Antigravity (`agy`) transcript → state + feed. Cached like the others; the
+ *  open-turn state is re-evaluated from time alone between file changes. */
+function readAntigravityTranscriptState(filePath: string): ReturnType<typeof readCodexTranscriptState> {
+  try {
+    const now = Date.now();
+    const cached = transcriptCache.get(filePath);
+    const stat = fs.statSync(filePath);
+    if (cached && !cached.dirty && cached.mtimeMs === stat.mtimeMs && cached.fileSize === stat.size) {
+      cached.lastCheckedAt = now;
+      const reEval = reEvalStateFromCache(cached);
+      if (reEval.state !== cached.result.state) cached.result = { ...cached.result, state: reEval.state };
+      return cached.result;
+    }
+    const lines = readFileTail(filePath, stat.size);
+    const steps = parseAntigravityLines(lines);
+    const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100);
+    const open = antigravityTurnOpen(steps);
+    const pendingQuestion = antigravityPendingQuestion(steps);
+    const stateHint: TranscriptCache['stateHint'] = open ? 'turn_open' : steps.length > 0 ? 'turn_ended' : 'none';
+    const ageSec = (now - stat.mtimeMs) / 1000;
+    const userTexts = activityFeed.filter(i => i.kind === 'message' && i.role === 'user').map(i => i.content);
+    const allTexts = activityFeed.map(i => [i.content, i.resultJson ?? ''].join('\n'));
+    const jiraKeys = extractJiraKeys(userTexts, getJiraProjectRegex());
+    const prRefs = extractPrRefs(allTexts);
+    const result = {
+      state: (open && ageSec < OPEN_TURN_MAX_SEC ? 'working' : 'waiting') as WorkerState,
+      lastActivity: new Date(stat.mtimeMs).toISOString(),
+      lastMessage,
+      activityFeed: activityFeed.length > 0 ? activityFeed : undefined,
+      model,
+      inputTokens,
+      jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
+      prRefs: prRefs.length > 0 ? prRefs : undefined,
+      pendingQuestion,
+    };
+    transcriptCache.set(filePath, { mtimeMs: stat.mtimeMs, fileSize: stat.size, fileModifiedMs: stat.mtimeMs, lastCheckedAt: now, stateHint, result, dirty: false });
+    evictTranscriptCache(now);
+    return result;
+  } catch {
+    return { state: 'waiting', lastActivity: new Date().toISOString() };
   }
 }
 
@@ -1684,6 +2350,8 @@ function readCodexTranscriptState(filePath: string): {
   activeMonitors?: ActiveMonitor[];
   jiraKeys?: string[];
   prRefs?: string[];
+  prRefsAuthored?: string[];
+  branches?: string[];
 } {
   try {
     const now = Date.now();
@@ -1714,143 +2382,10 @@ function readCodexTranscriptState(filePath: string): {
     const tailLines = readFileTail(filePath, stat.size);
     const last30 = tailLines.slice(-(MAX_FEED_MESSAGES * 20));
 
-    let lastMessage: string | undefined;
-    const activityFeed: ActivityItem[] = [];
-    let model: string | undefined;
-    let inputTokens: number | undefined;
+    const { lastMessage, activityFeed, model, inputTokens, activeMonitors } = codexFeed(last30, MAX_FEED_MESSAGES);
     let stateHint: TranscriptCache['stateHint'] = 'none';
     let state: WorkerState = 'waiting';
 
-    const callDurations = new Map<string, number>();
-    // A Codex function call and its output are separate rollout records.  Keep
-    // the completed ids so a long-running Monitor is surfaced only until it
-    // actually returns, just like the Claude transcript path above.
-    const completedCallIds = new Set<string>();
-    for (const line of last30) {
-      try {
-        const parsed = JSON.parse(line) as {
-          type?: string;
-          payload?: {
-            type?: string;
-            call_id?: string;
-            duration?: { secs?: number; nanos?: number };
-            info?: { last_token_usage?: { input_tokens?: number; cached_input_tokens?: number } };
-          };
-        };
-        if (parsed.type === 'event_msg' && parsed.payload?.type === 'exec_command_end' && parsed.payload.call_id) {
-          const secs = parsed.payload.duration?.secs ?? 0;
-          const nanos = parsed.payload.duration?.nanos ?? 0;
-          callDurations.set(parsed.payload.call_id, Math.round((secs * 1000) + (nanos / 1_000_000)));
-        }
-        if (parsed.type === 'response_item' && parsed.payload?.type === 'function_call_output' && parsed.payload.call_id) {
-          completedCallIds.add(parsed.payload.call_id);
-        }
-        if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count' && inputTokens === undefined) {
-          const usage = parsed.payload.info?.last_token_usage;
-          if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
-        }
-        if (parsed.type === 'session_meta' && model === undefined) {
-          const payload = parsed.payload as { model?: string } | undefined;
-          model = payload?.model;
-        }
-      } catch {
-        // skip
-      }
-    }
-
-    const activeMonitors: ActiveMonitor[] = [];
-    const seenMonitorCallIds = new Set<string>();
-    for (let i = last30.length - 1; i >= 0; i--) {
-      try {
-        const parsed = JSON.parse(last30[i]) as {
-          timestamp?: string;
-          type?: string;
-          payload?: {
-            type?: string;
-            role?: string;
-            phase?: string;
-            message?: string;
-            name?: string;
-            arguments?: string;
-            input?: string | Record<string, unknown>;
-            call_id?: string;
-            output?: string;
-            status?: string;
-          };
-        };
-
-        if (parsed.type === 'response_item' && parsed.payload?.type === 'message') {
-          const role = parsed.payload.role;
-          if (role !== 'user' && role !== 'assistant') continue;
-          const blocks = Array.isArray((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content)
-            ? ((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content ?? [])
-            : [];
-          const text = blocks
-            .map(block => block.text ?? '')
-            .join('\n')
-            .trim();
-          if (!text) continue;
-          if (role === 'assistant' && lastMessage === undefined) lastMessage = text.slice(0, 300);
-          activityFeed.unshift({
-            kind: 'message',
-            role: role as 'user' | 'assistant',
-            ...capMessage(text),
-            timestamp: parsed.timestamp,
-          });
-        } else if (parsed.type === 'response_item' && (parsed.payload?.type === 'function_call' || parsed.payload?.type === 'custom_tool_call') && parsed.payload.name) {
-          const item: ActivityItem = {
-            kind: 'tool',
-            toolName: parsed.payload.name,
-            content: parsed.payload.name,
-            timestamp: parsed.timestamp,
-          };
-          if (parsed.payload.arguments) {
-            item.inputJson = parsed.payload.arguments;
-            try {
-              const args = JSON.parse(parsed.payload.arguments) as Record<string, unknown>;
-              item.content = describeInput(args);
-            } catch {
-              item.content = parsed.payload.arguments.slice(0, 300);
-            }
-          }
-          const durationMs = parsed.payload.call_id ? callDurations.get(parsed.payload.call_id) : undefined;
-          if (durationMs !== undefined) item.durationMs = durationMs;
-          activityFeed.unshift(item);
-
-          // Codex's tool calls use call_id rather than Claude's tool_use id.
-          // Both regular and custom calls occur in rollout files; a custom
-          // Monitor remains in_progress while it streams, whereas a regular
-          // function call is complete once its function_call_output is logged.
-          if (parsed.payload.name === 'Monitor' && parsed.payload.call_id
-              && !seenMonitorCallIds.has(parsed.payload.call_id)
-              && !completedCallIds.has(parsed.payload.call_id)
-              && parsed.payload.status !== 'completed') {
-            seenMonitorCallIds.add(parsed.payload.call_id);
-            let args: Record<string, unknown> = {};
-            const rawArgs = parsed.payload.arguments ?? parsed.payload.input;
-            if (typeof rawArgs === 'string') {
-              try { args = JSON.parse(rawArgs) as Record<string, unknown>; } catch { /* best effort */ }
-            } else if (rawArgs && typeof rawArgs === 'object') {
-              args = rawArgs;
-            }
-            const target = (typeof args.target === 'string' && args.target)
-              || (typeof args.threadName === 'string' && args.threadName)
-              || (typeof args.threadId === 'string' && args.threadId)
-              || (typeof args.id === 'string' && args.id)
-              || '';
-            const until = typeof args.until === 'string' ? args.until : undefined;
-            activeMonitors.push({ toolUseId: parsed.payload.call_id, target, startedAt: parsed.timestamp, until });
-          }
-        } else if (parsed.type === 'event_msg' && parsed.payload?.type === 'agent_message' && parsed.payload.message && lastMessage === undefined) {
-          lastMessage = parsed.payload.message.slice(0, 300);
-        }
-
-        const messageCount = activityFeed.filter(item => item.kind === 'message').length;
-        if (messageCount >= MAX_FEED_MESSAGES) break;
-      } catch {
-        // skip
-      }
-    }
 
     for (let i = last30.length - 1; i >= 0; i--) {
       try {
@@ -1894,8 +2429,10 @@ function readCodexTranscriptState(filePath: string): {
     }
 
     const codexSegments = gatherScanSegments(last30);
-    const jiraKeys = extractJiraKeys(codexSegments.user, getJiraProjectRegex());
+    const jiraKeys = extractJiraKeys([...codexSegments.user, ...codexSegments.created], getJiraProjectRegex());
     const prRefs = extractPrRefs(codexSegments.wide);
+    const prRefsAuthored = extractPrRefs(codexSegments.prCreates);
+    const branches = codexSegments.pushes.flatMap(parseGitPushOutput);
 
     const result = {
       state,
@@ -1907,6 +2444,8 @@ function readCodexTranscriptState(filePath: string): {
       activeMonitors: activeMonitors.length > 0 ? activeMonitors : undefined,
       jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
       prRefs: prRefs.length > 0 ? prRefs : undefined,
+      prRefsAuthored: prRefsAuthored.length > 0 ? prRefsAuthored : undefined,
+      branches: branches.length > 0 ? branches : undefined,
     };
     transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false });
     evictTranscriptCache(now);
@@ -1937,7 +2476,7 @@ const SLUG_MISS_TTL_MS = 60_000;
  *  4% of server CPU — synchronous, on the thread that also carries PTY bytes.
  *  Cached, the scan runs at most once per file. */
 export function readSlug(filePath: string): string | undefined {
-  if (isCodexTranscript(filePath)) return undefined;
+  if (isForeignTranscript(filePath)) return undefined;
 
   let size = 0;
   try {
@@ -1992,6 +2531,7 @@ export function readProposedName(sessionId: string, transcriptPath: string): str
   // Strategy 0: authoritative customTitle header in transcript (set at spawn
   // via --name). Strip ___OVR:/___BRG: markers. This is the most reliable
   // source — survives PID file deletion on session close.
+  if (isAntigravityTranscriptPath(transcriptPath)) return undefined;
   if (!isCodexTranscript(transcriptPath)) {
     try {
       const fd = fs.openSync(transcriptPath, 'r');
@@ -2117,8 +2657,11 @@ export function readProposedName(sessionId: string, transcriptPath: string): str
             text = block?.text;
           }
           if (text) {
-            // Clean up and truncate
-            const cleaned = text.replace(/\s+/g, ' ').trim();
+            // A teammate-relayed prompt is wrapped in <teammate-message …>; the
+            // wrapper alone is longer than the 50-char budget, so naming from the
+            // raw text yields `<teammate-message teammate_id="team-lead"> Commu`.
+            // Name from the body — the sender is surfaced separately, see readTeammateId.
+            const cleaned = unwrapTeammateMessage(text).replace(/\s+/g, ' ').trim();
             if (cleaned.length > 5) {
               const result = cleaned.slice(0, 50);
               proposedNameCache.set(sessionId, result);
@@ -2135,6 +2678,95 @@ export function readProposedName(sessionId: string, transcriptPath: string): str
   }
 
   return undefined;
+}
+
+export interface TeammateInfo {
+  /** teammate_id of the sender of the hand-off — usually the role "team-lead". */
+  teammateId: string;
+  /** This session's own name in the team (`agentName`, e.g. "impl-2840"). */
+  teammateName?: string;
+  /** sessionId of the team's lead, from `~/.claude/teams/<teamName>/config.json`. */
+  teamLeadSessionId?: string;
+}
+
+/** `leadSessionId` from the team config, or undefined when it is missing or unreadable. */
+function readTeamLeadSessionId(teamName: string): string | undefined {
+  try {
+    const configPath = path.join(os.homedir(), '.claude', 'teams', teamName, 'config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { leadSessionId?: unknown };
+    return typeof config.leadSessionId === 'string' ? config.leadSessionId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The teammate_id of the lead driving this session, or undefined for an ordinary one. */
+export function readTeammateId(sessionId: string, transcriptPath: string): string | undefined {
+  return readTeammate(sessionId, transcriptPath)?.teammateId;
+}
+
+/**
+ * Who drives this session when it is a Claude Code teammate, or undefined for an ordinary one.
+ *
+ * Head-read, not tail-read: a teammate session's FIRST user message is the lead's
+ * task hand-off, and the tail window loses it within a few turns. Cached per
+ * sessionId (cleared by clearSessionCaches) so the per-tick cost is a Map lookup.
+ */
+export function readTeammate(sessionId: string, transcriptPath: string): TeammateInfo | undefined {
+  const cached = teammateIdCache.get(sessionId);
+  if (cached !== undefined) return cached ?? undefined;
+  if (isForeignTranscript(transcriptPath)) {
+    teammateIdCache.set(sessionId, null);
+    return undefined;
+  }
+
+  let info: TeammateInfo | null = null;
+  try {
+    const fd = fs.openSync(transcriptPath, 'r');
+    let content: string;
+    try {
+      const stat = fs.fstatSync(fd);
+      const readSize = Math.min(stat.size, 64 * 1024);
+      const buf = Buffer.alloc(readSize);
+      fs.readSync(fd, buf, 0, readSize, 0);
+      content = buf.toString('utf-8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    for (const line of content.split('\n')) {
+      if (!line.trim()) continue;
+      let parsed: {
+        type?: string;
+        teamName?: string;
+        agentName?: string;
+        message?: { content?: string | Array<{ type?: string; text?: string }> };
+      };
+      try { parsed = JSON.parse(line) as typeof parsed; } catch { continue; }
+      if (parsed.type !== 'user') continue;
+      const raw = parsed.message?.content;
+      const text = typeof raw === 'string'
+        ? raw
+        : Array.isArray(raw) ? raw.find(b => b.type === 'text')?.text : undefined;
+      if (!text?.trim()) continue;
+      // First substantive user turn decides. A teammate hand-off is always first;
+      // anything else means this session is driven by a human.
+      const teammateId = parseTeammateMessage(text)?.teammateId;
+      if (teammateId) {
+        info = {
+          teammateId,
+          ...(parsed.agentName ? { teammateName: parsed.agentName } : {}),
+          ...(parsed.teamName ? { teamLeadSessionId: readTeamLeadSessionId(parsed.teamName) } : {}),
+        };
+      }
+      break;
+    }
+  } catch {
+    // transcript unreadable — treat as not-a-teammate, but don't cache the miss
+    return undefined;
+  }
+
+  teammateIdCache.set(sessionId, info);
+  return info ?? undefined;
 }
 
 export function readSubagents(cwd: string, sessionId: string, transcriptPath?: string | null): Subagent[] {
@@ -2236,44 +2868,42 @@ export function readSubagents(cwd: string, sessionId: string, transcriptPath?: s
  * Used by the search tab to load earlier conversation context when the feed is trimmed.
  */
 export function readActivityBefore(filePath: string, beforeTimestamp: string, limit = 50): { items: ActivityItem[]; hasMore: boolean } {
-  let content: string;
-  try {
-    // Cap read at 32MB to avoid stalling on huge transcripts
-    const stat = fs.statSync(filePath);
-    const MAX_BYTES = 32 * 1024 * 1024;
-    if (stat.size > MAX_BYTES) {
-      const buf = Buffer.alloc(MAX_BYTES);
-      const fd = fs.openSync(filePath, 'r');
-      fs.readSync(fd, buf, 0, MAX_BYTES, 0); // read from start
-      fs.closeSync(fd);
-      content = buf.toString('utf8');
-    } else {
-      content = fs.readFileSync(filePath, 'utf8');
-    }
-  } catch { return { items: [], hasMore: false }; }
-
-  const allLines = content.split('\n').filter(l => l.trim());
-
-  // Collect lines with timestamp < beforeTimestamp (forward scan, stop at first match)
-  const beforeLines: string[] = [];
-  for (const line of allLines) {
+  if (isAntigravityTranscriptPath(filePath)) {
+    // Small files: parse it all, keep what precedes the timestamp.
     try {
-      const parsed = JSON.parse(line) as { timestamp?: string };
-      if (parsed.timestamp && parsed.timestamp >= beforeTimestamp) break;
-    } catch { /* keep line, can't parse */ }
-    beforeLines.push(line);
+      const steps = parseAntigravityLines(fs.readFileSync(filePath, 'utf-8').split('\n'));
+      const before = Date.parse(beforeTimestamp);
+      const older = steps.filter(st => !st.created_at || Date.parse(st.created_at) < before);
+      const all = antigravityFeed(older, Number.MAX_SAFE_INTEGER).activityFeed;
+      const items = antigravityFeed(older, limit).activityFeed;
+      return { items, hasMore: items.length < all.length };
+    } catch { return { items: [], hasMore: false }; }
   }
-
-  if (beforeLines.length === 0) return { items: [], hasMore: false };
-
-  // Parse the tail of beforeLines (reverse scan, same logic as readTranscriptState)
+  // Parse the tail of the lines before the timestamp (reverse scan, same
+  // logic as readTranscriptState). Streamed: no size cap on the transcript.
   const windowSize = limit * 20;
-  const window = beforeLines.slice(-windowSize);
-  const hasMoreBefore = beforeLines.length > windowSize;
+  let window: string[];
+  let hasMoreBefore: boolean;
+  try {
+    const { lines, total } = readLinesBefore(filePath, beforeTimestamp, windowSize);
+    window = lines;
+    hasMoreBefore = total > windowSize;
+  } catch { return { items: [], hasMore: false }; }
+  if (window.length === 0) return { items: [], hasMore: false };
+  if (isCodexTranscript(filePath)) {
+    const { activityFeed: items } = codexFeed(window, limit);
+    const messages = items.filter(it => it.kind === 'message').length;
+    return { items, hasMore: hasMoreBefore || messages >= limit };
+  }
   const MAX_CONTENT = 10000;
   const activityFeed: ActivityItem[] = [];
   let messageCount = 0;
   let hitLimit = false;
+  // Same pre-pass as the live tail, so older tool rows expand to args/result.
+  // A result past the window's end (already in the loaded feed) is not found —
+  // that row still shows its args.
+  const toolDurations = buildToolDurations(window);
+  const toolResults = buildToolResults(window);
 
   for (let i = window.length - 1; i >= 0; i--) {
     try {
@@ -2328,9 +2958,16 @@ export function readActivityBefore(filePath: string, beforeTimestamp: string, li
         }
         if (contentBlocks) {
           for (let j = contentBlocks.length - 1; j >= 0; j--) {
-            const block = contentBlocks[j] as { type?: string; name?: string; input?: unknown };
+            const block = contentBlocks[j] as { type?: string; name?: string; input?: unknown; id?: string };
             if (block.type === 'tool_use' && block.name) {
-              activityFeed.unshift({ kind: 'tool', toolName: block.name as string, content: block.name as string, timestamp: parsed.timestamp });
+              const isBackgroundBash = block.name === 'Bash' && !!block.input && typeof block.input === 'object'
+                && (block.input as Record<string, unknown>).run_in_background === true;
+              const item: ActivityItem = {
+                kind: 'tool', toolName: block.name as string, content: describeInput(block.input), timestamp: parsed.timestamp,
+                ...(isBackgroundBash && block.id ? { toolUseId: block.id } : {}),
+              };
+              attachToolDetails(item, block, toolDurations, toolResults, MAX_CONTENT);
+              activityFeed.unshift(item);
             }
           }
         }

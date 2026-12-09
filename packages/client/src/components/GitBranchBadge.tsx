@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import styles from './GitBranchBadge.module.css';
+import { PrPeek, prRefFromUrl } from './PrChips';
+import { PrHoverCard } from './PrHoverCard';
 
 interface GitStatus {
   branch: string | null;
@@ -19,6 +21,8 @@ interface GitStatus {
   branchCommits: Array<{ hash: string; subject: string; relativeTime: string; filesChanged: number; pushed: boolean }>;
   modifiedCount: number;
   addedCount: number;
+  /** owner/name from the origin remote. */
+  repo?: string | null;
 }
 
 interface PrInfo { number: number; url: string; title: string; state: string; isDraft: boolean }
@@ -41,12 +45,16 @@ interface Props {
 export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead }: Props) {
   const prResolved = pullRequest?.state === 'MERGED' || pullRequest?.state === 'CLOSED';
   const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number; placement: 'bottom' | 'top' } | null>(null);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prData, setPrData] = useState<PrData | null>(null);
+  // The PR chip beside the branch opens the same PR card as the context column.
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const prRef = pullRequest ? prRefFromUrl(pullRequest.url) : undefined;
   const [prLoading, setPrLoading] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
   const [history, setHistory] = useState<PrHistoryEntry[]>([]);
@@ -54,18 +62,34 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
   const tooltipRef = useRef<HTMLDivElement>(null);
   const fetchIdRef = useRef(0);
 
-  const open = pinned;
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+  };
+  const close = () => {
+    clearHoverTimer();
+    setHovered(false);
+    setPinned(false);
+  };
+  const leave = () => {
+    clearHoverTimer();
+    hoverTimerRef.current = setTimeout(() => setHovered(false), 180);
+  };
+  useEffect(() => () => clearHoverTimer(), []);
+
+  const open = pinned || hovered;
 
   useEffect(() => {
-    if (!pinned) return;
+    if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node | null;
       if (tooltipRef.current?.contains(t)) return;
       if (spanRef.current?.contains(t)) return;
-      setPinned(false);
+      close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPinned(false);
+      if (e.key === 'Escape') close();
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -73,7 +97,7 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [pinned]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -127,6 +151,8 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
 
   const handleBadgeClick = (e: React.MouseEvent<HTMLSpanElement>) => {
     e.stopPropagation();
+    clearHoverTimer();
+    setHovered(false);
     setAnchor(e.currentTarget.getBoundingClientRect());
     setPos(null);
     setPinned(p => !p);
@@ -153,13 +179,32 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
     top = Math.max(margin, Math.min(top, vh - height - margin));
 
     setPos({ left, top, placement });
-  }, [open, anchor, status, loading, error]);
+  }, [open, anchor, status, loading, error, prData, prLoading, prError, history]);
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} ref={setWrapEl}>
+      {prRef && <PrHoverCard container={wrapEl} />}
       <span
         ref={spanRef}
         className={styles.badge}
+        role="button"
+        tabIndex={0}
+        aria-label={`Branch ${branch} details`}
+        aria-expanded={open}
+        onMouseEnter={e => {
+          clearHoverTimer();
+          if (open) return;
+          setAnchor(e.currentTarget.getBoundingClientRect());
+          setPos(null);
+          hoverTimerRef.current = setTimeout(() => setHovered(true), 300);
+        }}
+        onMouseLeave={leave}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.currentTarget.click();
+          }
+        }}
         onClick={handleBadgeClick}
         title={gitWarning ?? undefined}
       >
@@ -173,22 +218,30 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
         )}
       </span>
       {pullRequest && (
-        <a
-          className={`${styles.pillPr} ${prStateClass(pullRequest)}`}
-          href={pullRequest.url}
-          target="_blank"
-          rel="noreferrer"
-          onClick={e => e.stopPropagation()}
-          onMouseDown={e => e.stopPropagation()}
-          title={`Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state}\n${pullRequest.title}`}
-        >
-          <PullRequestIcon/>
-          <span>#{pullRequest.number}</span>
-        </a>
+        <span className={styles.prWrap} data-pr-ref={prRef}>
+          <a
+            className={`${styles.pillPr} ${prStateClass(pullRequest)}`}
+            href={pullRequest.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={e => e.stopPropagation()}
+            onMouseDown={e => e.stopPropagation()}
+            aria-label={`Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state} — ${pullRequest.title}`}
+            title={prRef ? undefined : `Open PR #${pullRequest.number} · ${pullRequest.isDraft ? 'Draft' : pullRequest.state}\n${pullRequest.title}`}
+          >
+            <PullRequestIcon/>
+            <span>#{pullRequest.number}</span>
+          </a>
+          {prRef && <PrPeek />}
+        </span>
       )}
       {open && ReactDOM.createPortal(
         <div
           ref={tooltipRef}
+          role="dialog"
+          aria-label={`Branch ${branch} details`}
+          onMouseEnter={clearHoverTimer}
+          onMouseLeave={leave}
           className={`${styles.tooltip} ${pinned ? styles.tooltipPinned : ''}`}
           style={{
             left: pos?.left ?? -9999,
@@ -197,6 +250,7 @@ export function GitBranchBadge({ branch, cwd, gitWarning, pullRequest, gitAhead 
           }}
         >
           <TooltipBody
+            cwd={cwd}
             branch={branch}
             status={status}
             loading={loading}
@@ -258,7 +312,11 @@ function prStateClass(pr: { state: string; isDraft: boolean }): string {
   return styles.pillPrOpen;
 }
 
-function TooltipBody({ branch, status, loading, error, gitWarning, prResolved, prData, prLoading, prError, history }: { branch: string; status: GitStatus | null; loading: boolean; error: string | null; gitWarning?: string; prResolved?: boolean; prData: PrData | null; prLoading: boolean; prError: string | null; history: PrHistoryEntry[] }) {
+function cwdName(cwd: string): string {
+  return cwd.split('/').filter(Boolean).pop() ?? cwd;
+}
+
+function TooltipBody({ cwd, branch, status, loading, error, gitWarning, prResolved, prData, prLoading, prError, history }: { cwd: string; branch: string; status: GitStatus | null; loading: boolean; error: string | null; gitWarning?: string; prResolved?: boolean; prData: PrData | null; prLoading: boolean; prError: string | null; history: PrHistoryEntry[] }) {
   if (error) {
     return (
       <>
@@ -285,6 +343,7 @@ function TooltipBody({ branch, status, loading, error, gitWarning, prResolved, p
     <>
       {gitWarning && <WarningBanner text={gitWarning}/>}
       <div className={styles.header}>
+        <div className={styles.repoLine} title="Repository (origin remote)">{status.repo ?? cwdName(cwd)}</div>
         <BranchHeading branch={status.branch ?? branch} upstream={status.upstream} ahead={status.ahead} behind={status.behind} base={status.base} baseAhead={status.baseAhead} baseBehind={status.baseBehind} prResolved={prResolved} />
         {(status.modifiedCount > 0 || status.addedCount > 0) && (
           <div className={styles.fileSummary}>

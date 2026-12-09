@@ -1,14 +1,20 @@
+import type { VoiceInputConfig } from './lib/voiceConfig';
+
 type WorkerState = 'working' | 'waiting' | 'thinking' | 'closed';
-type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode';
+type SessionProvider = 'claude' | 'codex' | 'aider' | 'opencode' | 'antigravity';
 
 /** How a new terminal session should be spawned */
-type TerminalSpawnMode = 'embedded' | 'bridge' | 'plain' | 'raw';
+type TerminalSpawnMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
 
-type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap';
+/** 'speech': a `say` call swallowed while agents' voice is muted — shown as text.
+ *  'summary': a conversation summary generated aside by the server. */
+type ActivityItemKind = 'message' | 'tool' | 'thinking' | 'compact' | 'recap' | 'speech' | 'summary';
 
 interface ActivityItem {
   kind: ActivityItemKind;
   role?: 'user' | 'assistant';  // for kind='message'
+  /** kind='speech': true = swallowed or cut off by mute; false = heard aloud. Absent = muted (older items). */
+  speechMuted?: boolean;
   content: string;               // message text OR tool description
   toolName?: string;             // for kind='tool'
   oldString?: string;            // for kind='tool' + toolName='Edit' | 'Write' (Write sets '' to mean "new file")
@@ -16,14 +22,19 @@ interface ActivityItem {
   oldStringTruncated?: boolean;  // server cut it at 10k — diff context can't be located
   newStringTruncated?: boolean;
   isRedacted?: boolean;          // for kind='thinking'
+  visible?: boolean;             // for kind='thinking': inline one-line narration (Fable/Mythos), shown as text, not collapsed
   contentTruncated?: boolean;    // message text was cut at 32k; full text only in the transcript/pty
   inputJson?: string;            // full tool input as JSON (truncated)
   resultJson?: string;           // tool result content (truncated to 2000 chars)
   isError?: boolean;             // true if tool_result had is_error: true
+  toolUseId?: string;            // Bash(run_in_background) only: join key with BackgroundProgress
   durationMs?: number;           // for kind='tool': how long the tool call took
   timestamp?: string;            // ISO timestamp of when this entry occurred
   pending?: boolean;             // optimistic locally-sent message, not yet processed
   compactMeta?: { trigger: string; preTokens: number }; // for kind='compact'
+  /** for kind='message', role='user': relayed from a Claude Code teammate with
+   *  this teammate_id. `content` is already the unwrapped body. */
+  teammateId?: string;
 }
 
 interface Subagent {
@@ -43,6 +54,13 @@ interface PendingQuestionOption {
   /** TUI-appended option ("Type something" / "Chat about this") — answering it
    *  opens a free-text field instead of committing the choice. */
   builtin?: boolean;
+  /** The "Type something" row (inline text field in the TUI). A builtin without it
+   *  is "Chat about this". */
+  freeText?: boolean;
+  /** Screen-only, multi-select: checkbox ticked on screen. */
+  checked?: boolean;
+  /** Screen-only: text already typed into the "Type something" row. */
+  value?: string;
 }
 
 interface PendingQuestion {
@@ -50,6 +68,9 @@ interface PendingQuestion {
   header?: string;
   multiSelect?: boolean;
   options: PendingQuestionOption[];
+  /** Screen-only: TUI row under the `❯` caret. A multi-select's unnumbered
+   *  "Next"/"Submit" row counts as a row, between "Type something" and "Chat about this". */
+  cursor?: number;
 }
 
 interface PendingQuestionSet {
@@ -57,18 +78,26 @@ interface PendingQuestionSet {
   /** Absent/'ask' = the AskUserQuestion tool menu. 'system' = a CLI-owned modal (the
    *  resume-from-summary / compaction choice). A system modal has no built-in
    *  "Type something" rows and no review/submit step — don't add either. */
-  kind?: 'ask' | 'system';
+  /** 'agy' = Antigravity's ask_question menu (see server types). */
+  kind?: 'ask' | 'system' | 'agy';
   /** Assistant text rendered above the menu in the TUI. Only present on screen-derived
    *  sets — the transcript holds nothing of an unanswered AskUserQuestion turn, so this
    *  is the only copy of that message while the menu is up. */
   preamble?: string;
+  /** Screen-only: position of the shown question among the TUI's tabs. The screen
+   *  holds one question at a time, so this decides whether answering is the last step. */
+  step?: { index: number; count: number };
 }
 
 interface ActiveMonitor {
   toolUseId: string;
-  target: string;
+  target: string;          // Monitor description when the harness form; shell/task id otherwise
   startedAt?: string;
   until?: string;
+  taskId?: string;         // harness task id (join key with the <task-id> of its notifications)
+  expiresAt?: number;      // epoch ms the harness expires the watch
+  lastEvent?: string;      // newest <event> payload delivered
+  lastEventAt?: string;
 }
 
 /** A `Bash(run_in_background: true)` command still running — the session is idle
@@ -77,10 +106,47 @@ export interface BackgroundTask {
   toolUseId: string;
   taskId: string;
   description?: string;
+  command?: string;
   startedAt?: string;
   outputFile?: string;
   lastOutputAt?: number;
 }
+
+/** One `::progress id=…::` row (server: progressParser). */
+export interface ProgressRow {
+  id: string;
+  label?: string;
+  step?: number;
+  max?: number;
+  pct?: number;
+  state?: string;
+  message: string;
+  at: number;
+  final?: 'done' | 'fail' | 'stopped';
+}
+
+export type BackgroundProgressStatus = 'running' | 'done' | 'failed' | 'stopped';
+
+/** Progress card for a background Bash command (server: progressStore). */
+export interface BackgroundProgress {
+  toolUseId: string;
+  taskId: string;
+  description?: string;
+  command?: string;
+  startedAt?: string;
+  endedAt?: number;
+  status: BackgroundProgressStatus;
+  rows: ProgressRow[];
+  lastLine?: string;
+  lineCount: number;
+  lastAt?: number;
+  source?: 'output' | 'push';     // 'push': POSTed by ovr-watch (any provider); dock + history only
+}
+
+export type ProgressHistoryEntry =
+  | { t: 'meta'; toolUseId: string; taskId: string; description?: string; startedAt?: string }
+  | { t: 'line'; at: number; text: string; row?: ProgressRow }
+  | { t: 'end'; at: number; status: BackgroundProgressStatus };
 
 interface Task {
   taskId: string;
@@ -110,13 +176,33 @@ export const WORKER_ICONS = ['user', 'ticket', 'story', 'bug', 'task', 'investig
 export type WorkerIcon = typeof WORKER_ICONS[number];
 
 /** User-set review marker. There is deliberately no 'done'. */
-export type SessionReview = 'read' | 'parked';
+export type SessionReview = 'read';
+
+export type PinKind = 'ticket' | 'pr' | 'branch' | 'link' | 'file' | 'text' | 'todo';
+/** A link pinned to a session or a room. */
+export interface Pin {
+  id: string;
+  url: string;
+  title: string;
+  kind: PinKind;
+  /** Text and TODO pins: the pinned text; `url` is ''. */
+  text?: string;
+  /** TODO pins: checked off, when, and by whom. */
+  done?: boolean;
+  doneAt?: number;
+  doneBy?: 'user' | 'agent';
+  /** TODO pins: whose item it is. Absent = the user's. Anyone may check it. */
+  owner?: 'user' | 'agent';
+  createdAt: number;
+}
 
 interface Session {
   sessionId: string;
   overlordId?: string;       // stable identity across /clear and compaction
   sessionHistory?: Array<{ sessionId: string; attachedAt: number }>;  // all Claude UUIDs ever attached
   provider?: SessionProvider;
+  /** Explicit Claude billing selected for this session; absent on older sessions. */
+  claudeAuthMode?: 'subscription' | 'api';
   providerSessionId?: string;
   slug?: string;
   proposedName?: string;
@@ -128,6 +214,17 @@ interface Session {
   lastMessage?: string;   // last assistant message, max 300 chars
   activityFeed?: ActivityItem[];
   feedTruncated?: boolean;
+  /** Lite snapshot only (phone): index of `activityFeed[0]` in the full feed. */
+  feedOffset?: number;
+  /** Lite snapshot only: background task, monitor or wakeup in flight — the
+   *  lists themselves are not sent. */
+  liteBackground?: boolean;
+  /** Status-only update for an off-screen starred conversation. */
+  liteStatus?: 'question' | 'permission' | 'working' | 'background' | 'unread' | 'idle' | 'closed';
+  /** Lite snapshot only: what that background work is, e.g. "Watch the deploy +1". */
+  liteBackgroundLabel?: string;
+  /** Per-session voice-control override, merged over the global voiceInput. */
+  voiceOverride?: Partial<VoiceInputConfig>;
   /** True when this session has any activity at all. Sent for EVERY session;
    *  `activityFeed` is sent only for the focused one, so cards that used to test
    *  `activityFeed.length > 0` must use this instead. */
@@ -135,13 +232,28 @@ interface Session {
   ideName?: string;
   color: string;          // e.g. "hsl(120, 65%, 55%)"
   icon?: WorkerIcon;      // avatar glyph; undefined = 'user'
+  /** Desk card size in room grid cells (w 1–3, h 1–4). Unset = 1×1. */
+  deskSpan?: DeskSpan;
+  /** Group (tag) the session is filed under in the side room list. Unset = ungrouped. */
+  group?: string;
+  /** Starred by the user: also listed in the virtual "Starred" room. Unset = not starred. */
+  starred?: boolean;
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;
   compactCount?: number;
   isCompacting?: boolean;
+  /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
+  compactIdle?: boolean;
   resumedFrom?: string;
-  sessionType?: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw';
+  sessionType?: 'embedded' | 'bridge' | 'plain' | 'ide' | 'raw' | 'note';
+  /** teammate_id of the Claude Code lead driving this session — set when its first
+   *  user turn is a `<teammate-message>` hand-off. Derived, never persisted. */
+  teammateId?: string;
+  /** This session's own name in its Claude Code team (e.g. "impl-2840"). */
+  teammateName?: string;
+  /** sessionId of the team's lead — resolve its display name client-side. */
+  teamLeadSessionId?: string;
   /** True when sessionType==='embedded' and the server has a live PTY for this ovrId. */
   ptyAlive?: boolean;
   bridgeTty?: string;         // e.g. "/dev/ttys003" — TTY of the Terminal.app tab (macOS only)
@@ -159,21 +271,39 @@ interface Session {
   questionStale?: boolean;
   activeMonitors?: ActiveMonitor[];
   scheduledWakeupAt?: number;  // epoch ms a pending ScheduleWakeup fires; present ⇒ show "scheduled" instead of "waiting"
+  scheduledWakeupSetAt?: number;  // epoch ms the ScheduleWakeup call was made; the badge shows elapsed since this
   scheduledWakeupReason?: string;  // why it's sleeping (the ScheduleWakeup `reason`)
   backgroundTasks?: BackgroundTask[];  // in-flight background Bash commands; present ⇒ show "running" instead of "waiting"
+  backgroundProgress?: BackgroundProgress[];  // progress cards; finished ones only on the focused session
   jiraKeys?: string[];
   /** `owner/repo#number` refs for PRs this session touched — autodetected from PR
    *  URLs in the transcript and/or pinned via the `+` on a PR link in the feed. */
   prRefs?: string[];
+  /** The prRefs this session opened itself (`gh pr create`). */
+  prRefsAuthored?: string[];
+  /** A title/summary running aside in the server's hidden worker, or the last one failed. */
+  sideTask?: { kind: 'title' | 'summary'; state: 'running' | 'failed'; error?: string };
+  /** The newest summary generated aside (Q&A "Summary" tab). */
+  lastSummary?: { content: string; timestamp: string };
+  /** Summary history, newest first. Sent only for the focused session. */
+  summaryHistory?: { content: string; timestamp: string }[];
+  /** Branches this session pushed, as `owner/repo:branch`. */
+  branches?: string[];
   skillsUsed?: string[];         // skill/command names invoked in this session, accumulated server-side
   /** User-set review marker. 'read' silences the pulsing WAITING bubble and
-   *  auto-clears on the next turn; 'parked' is deliberate and sticky. */
+   *  auto-clears on the next turn. */
   review?: SessionReview;
-  parkReason?: string;     // optional free text; only meaningful with review==='parked'
-  parkedAt?: number;       // epoch ms the session was parked
+  /** Folder of the room the session is shown in, when it was moved out of its
+   *  own `cwd` room. The process still runs in `cwd`. Absent = home room. */
+  roomCwd?: string;
   /** Metadata only — the plan `body` is fetched on demand via GET /api/artifacts/:artifactId. */
   latestPlan?: { artifactId: string; title: string; status: string; claudePlanToolUseId?: string; updatedAt: string; };
   lastUserMessageTs?: string;     // newest user-message ts from untrimmed feed; confirms optimistic echoes past the tail
+  /** Who wrote the newest message; `lastUserText`: your newest message (300 chars). */
+  lastSpeaker?: 'user' | 'agent';
+  lastUserText?: string;
+  /** The agent's newest message for the list's hover card: head (150) + … + tail (500). */
+  lastAgentText?: string;
   intent?: string;                // rolling Haiku-generated summary of what the session is doing
   isWorker?: boolean;
   ptyInputPendingSince?: number;  // ms epoch when pending terminal input started; cleared on Enter
@@ -181,6 +311,8 @@ interface Session {
   archivedAt?: string;            // ISO timestamp of archival (only when isArchived)
   archivedGitBranch?: string;     // snapshot of branch at archive time
   archivedPullRequest?: { number: number; url: string; title: string; state: string; isDraft: boolean };
+  /** Pinned links, from the OverlordSession record. */
+  pins?: Pin[];
 }
 
 interface Room {
@@ -190,6 +322,12 @@ interface Room {
   sessions: Session[];
   gitBranch?: string;
   gitAhead?: number;
+  /** Upstream commits not in HEAD, as of the last fetch. */
+  gitBehind?: number;
+  /** Upstream ref (`origin/main`); null = the branch tracks nothing; absent = unknown. */
+  gitUpstream?: string | null;
+  /** Tracked files with uncommitted changes. */
+  gitDirty?: number;
   pullRequest?: {
     number: number;
     url: string;
@@ -198,8 +336,14 @@ interface Room {
     isDraft: boolean;
   };
   gitWarning?: string;
+  /** `owner/repo` of the checkout's origin; absent until the server resolves it. */
+  repo?: string;
   description?: string;
   hidden?: boolean;       // server-persisted hidden flag (room config)
+  /** Lite snapshot only (phone): how many closed sessions the room has. The
+   *  sessions themselves are fetched from `/api/lite/inactive`. */
+  inactiveCount?: number;
+  pins?: Pin[];           // room-config pinned links
 }
 
 interface ArchiveEntry {
@@ -208,6 +352,8 @@ interface ArchiveEntry {
   cwd: string;
   name: string;
   archivedAt: string;       // ISO
+  /** ISO — last time the archived transcript was viewed or cloned. Absent = never since archiving. */
+  lastOpenedAt?: string;
   pid: number;
   provider?: SessionProvider;
   providerSessionId?: string;
@@ -232,13 +378,48 @@ interface ArchiveEntry {
 interface GlobalSettings {
   disableBackgroundLLM: boolean;
   autoResumeOnRestart: boolean;
+  /** Sessions survive a server restart (PTY host). Takes effect on the next start. */
+  persistentPtys?: boolean;
   /** Absent in settings.json written before this existed — read as `!== false`. */
   showStickyUserMessage: boolean;
+  /** Session dots in room tab chips. Absent ⇒ on; read as `!== false`. */
+  showRoomTabSessions?: boolean;
+  /** Agents' `say` is muted: the text goes to the conversation instead. Absent ⇒ off. */
+  agentSpeechMuted?: boolean;
   jiraBaseUrl?: string;
   jiraProjects?: string;
   jiraEmail?: string;
   /** Masked from the server: "" when unset, "***" when set. */
   jiraApiToken?: string;
+  /** Room order shared by every device. Absent until a loopback client seeds
+   *  it; see `lib/syncedLayoutStore.ts`. */
+  roomsListOrder?: string[];
+  /** Session order per room slug, shared the same way. */
+  roomSessionOrder?: Record<string, string[]>;
+  /** Hands-free voice control. Absent keys read as VOICE_DEFAULTS; see
+   *  `lib/voiceConfig.ts`. */
+  voiceInput?: Partial<VoiceInputConfig>;
+  /** Lazy MCP stand-in for spawned sessions; partial, see LazyMcpSettings. */
+  lazyMcp?: LazyMcpStored;
+  /** Default provider for new sessions (quick spawn, spawn dialog). Absent ⇒ claude. */
+  defaultProvider?: 'claude' | 'codex' | 'opencode' | 'antigravity';
+  /** Default mode for new claude sessions. Absent ⇒ embedded; non-claude is always embedded. */
+  defaultMode?: 'embedded' | 'bridge' | 'plain';
+}
+
+export type LazyMcpBrowser = 'shared' | 'isolated' | 'none';
+
+/** Stored partial of the server's LazyMcpConfig (pty/lazyMcpConfig.ts). A PATCH
+ *  merges per server; null removes a custom server. */
+export interface LazyMcpStored {
+  enabled?: boolean;
+  servers?: Record<string, {
+    enabled?: boolean;
+    command?: string;
+    args?: string[];
+    browser?: LazyMcpBrowser;
+    sharedBrowser?: { port?: number; userDataDir?: string; chromePath?: string };
+  } | null>;
 }
 
 /** Resolved metadata for a single Jira issue key. All fields optional. */
@@ -249,6 +430,24 @@ export interface JiraIssueMeta {
   statusCategory?: string; // status.statusCategory.key: "new" | "indeterminate" | "done"
 }
 
+/** Atlassian Document Format node, as Jira returns it. */
+export interface AdfNode {
+  type: string;
+  text?: string;
+  attrs?: Record<string, unknown>;
+  marks?: { type: string; attrs?: Record<string, unknown> }[];
+  content?: AdfNode[];
+}
+
+/** `GET /api/jira/:key/detail` — the ticket hover card. */
+export interface JiraIssueDetail {
+  key: string;
+  meta: JiraIssueMeta;
+  description?: AdfNode;
+  lastComment?: { author?: string; created?: string; body?: AdfNode };
+  commentCount: number;
+}
+
 /** Resolved metadata for one `owner/repo#number` ref. All fields optional — the
  *  chip degrades to a bare ref when `gh` can't resolve it. */
 export interface PrRefMeta {
@@ -256,6 +455,7 @@ export interface PrRefMeta {
   state?: string;    // OPEN | CLOSED | MERGED
   isDraft?: boolean;
   url?: string;      // real URL, preserving a GitHub Enterprise host
+  headRef?: string;  // the PR's head branch
 }
 
 interface OfficeSnapshot {
@@ -421,10 +621,14 @@ interface ArtifactChangedEvent {
   op: 'create' | 'update' | 'delete';
 }
 
-const SESSION_PROVIDERS: SessionProvider[] = ['claude', 'codex', 'aider', 'opencode'];
-const SPAWNABLE_SESSION_PROVIDERS: SessionProvider[] = ['claude', 'opencode', 'codex'];
+const SESSION_PROVIDERS: SessionProvider[] = ['claude', 'codex', 'aider', 'opencode', 'antigravity'];
+const SPAWNABLE_SESSION_PROVIDERS: SessionProvider[] = ['claude', 'opencode', 'codex', 'antigravity'];
+
+/** Desk card size in room grid cells. */
+interface DeskSpan { w: number; h: number }
 
 export type {
+  DeskSpan,
   WorkerState,
   SessionProvider,
   ActivityItemKind,
@@ -464,7 +668,7 @@ export type {
 
 // ── Session type helpers ──────────────────────────────────
 
-type LaunchCategory = 'pty' | 'bridge' | 'ide' | 'terminal' | 'shell';
+type LaunchCategory = 'pty' | 'bridge' | 'ide' | 'terminal' | 'shell' | 'note';
 
 interface LaunchInfo {
   category: LaunchCategory;
@@ -482,6 +686,9 @@ function getLaunchInfo(
 
   if (session.sessionType === 'raw') {
     return { category: 'shell', name: 'Shell' };
+  }
+  if (session.sessionType === 'note') {
+    return { category: 'note', name: 'Notepad' };
   }
   if (session.sessionType === 'bridge') {
     const ideLabel = session.ideName ? shortIde(session.ideName) : undefined;
@@ -502,3 +709,52 @@ function getLaunchInfo(
 
 export { getLaunchInfo };
 export type { LaunchCategory, LaunchInfo };
+
+/** One CI check on a PR's head commit (check run or old-style status). */
+export interface PrCheck {
+  name: string;
+  state: 'passed' | 'failed' | 'running' | 'skipped';
+  url?: string;
+}
+
+/** A reviewer's latest decision on a PR. */
+export interface PrReview {
+  user: string;
+  state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED';
+  at?: string;
+}
+
+/** Something an open PR is waiting on, for the hover card and the PR card line. */
+export interface PrBlocker {
+  kind: 'draft' | 'conflicts' | 'checks-failed' | 'checks-running' | 'changes-requested' | 'review' | 'behind' | 'blocked' | 'unknown' | 'ready';
+  tone: 'bad' | 'warn' | 'good' | 'muted';
+  text: string;
+}
+
+/** PR hover card payload, `GET /api/pr-detail?ref=owner/repo%23N`. */
+export interface PrDetail {
+  ref: string;
+  url?: string;
+  title?: string;
+  /** OPEN | CLOSED | MERGED. */
+  state?: string;
+  isDraft: boolean;
+  /** Markdown. */
+  body: string;
+  author?: string;
+  headRef?: string;
+  baseRef?: string;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  comments: number;
+  updatedAt?: string;
+  mergedAt?: string;
+  mergedBy?: string;
+  closedAt?: string;
+  reviews: PrReview[];
+  requestedReviewers: string[];
+  checks: PrCheck[];
+  /** Most blocking first; empty unless the PR is open. */
+  waitingOn: PrBlocker[];
+}

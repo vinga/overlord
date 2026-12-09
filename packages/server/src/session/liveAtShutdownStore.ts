@@ -6,6 +6,10 @@ import * as path from 'path';
 export interface LiveAtShutdownEntry {
   ovrId: string;
   sessionId: string;
+  /** When this session was last seen with a live PTY. Persisted only on
+   *  entries carried over un-resumed (see `mergeForShutdown`); on read, every
+   *  entry gets one, defaulting to the capture's own timestamp. */
+  capturedAt?: string;
 }
 
 /** Heartbeat variant — carries the PTY child's pid so an unclean-death
@@ -33,19 +37,78 @@ export function writeLiveAtShutdown(entries: LiveAtShutdownEntry[]): void {
   }
 }
 
-/** Consume-once read: the file is deleted after a successful parse so a later
- *  restart (with no fresh capture) never resumes a stale set. Returns null
- *  when no capture exists (crash / kill -9 / pre-feature shutdown) — callers
- *  must treat null as "unknown", not "nothing was live". */
-export function consumeLiveAtShutdown(): LiveAtShutdownEntry[] | null {
+/**
+ * The set to persist at shutdown: sessions live right now, plus `pending` —
+ * sessions the previous capture listed that auto-resume has not brought back
+ * yet. Without the second half, a restart in the middle of a resume (2 at a
+ * time, so ~40 sessions take over a minute) records only the ones already
+ * back and silently drops the rest.
+ *
+ * Deduped by ovrId, live first. Live entries are written without a timestamp
+ * (the file's own is theirs); pending ones keep theirs so the 24h guard in
+ * `readLiveAtShutdown` counts from when the session was last really live.
+ */
+export function mergeForShutdown(
+  live: LiveAtShutdownEntry[],
+  pending: LiveAtShutdownEntry[],
+  nowIso: string = new Date().toISOString(),
+): LiveAtShutdownEntry[] {
+  const out: LiveAtShutdownEntry[] = [];
+  const seen = new Set<string>();
+  for (const { ovrId, sessionId } of live) {
+    if (seen.has(ovrId)) continue;
+    seen.add(ovrId);
+    out.push({ ovrId, sessionId });
+  }
+  for (const e of pending) {
+    if (seen.has(e.ovrId)) continue;
+    seen.add(e.ovrId);
+    out.push({ ovrId: e.ovrId, sessionId: e.sessionId, capturedAt: e.capturedAt ?? nowIso });
+  }
+  return out;
+}
+
+/** Delete the capture: the resume queue has drained, or auto-resume is off
+ *  (a capture is then good for one boot only). */
+export function clearLiveAtShutdown(): void {
+  try { fs.unlinkSync(FILE); } catch { /* ENOENT is the normal case */ }
+}
+
+/**
+ * Read the capture WITHOUT deleting it. The file is a durable queue: it stays
+ * on disk until the sessions it names are actually back (the boot code rewrites
+ * it as the resume queue advances and clears it when the queue drains).
+ * Deleting it on read lost every session whenever the server died again before
+ * resuming them — a second restart during boot, a kill -9 — because the set
+ * then lived only in the memory of a process that never ran shutdown().
+ * Staleness is bounded per entry (24h), not by deleting the file.
+ *
+ * Returns null when no capture exists — callers must treat null as "unknown",
+ * not "nothing was live".
+ */
+export function readLiveAtShutdown(): LiveAtShutdownEntry[] | null {
   try {
     if (!fs.existsSync(FILE)) return null;
-    const raw = JSON.parse(fs.readFileSync(FILE, 'utf-8')) as { entries?: unknown };
-    fs.unlinkSync(FILE);
-    if (!Array.isArray(raw.entries)) return null;
-    return raw.entries.filter((e): e is LiveAtShutdownEntry =>
+    const raw = JSON.parse(fs.readFileSync(FILE, 'utf-8')) as { capturedAt?: unknown; entries?: unknown };
+    if (!Array.isArray(raw.entries)) { clearLiveAtShutdown(); return null; }
+    const valid = raw.entries.filter((e): e is LiveAtShutdownEntry =>
       !!e && typeof (e as LiveAtShutdownEntry).ovrId === 'string'
         && typeof (e as LiveAtShutdownEntry).sessionId === 'string');
+    // A carried entry keeps the time it was last live; one that has waited
+    // through restarts for over 24h is too stale to resume unprompted.
+    const fresh = valid.filter(e => {
+      const t = typeof e.capturedAt === 'string' ? Date.parse(e.capturedAt) : NaN;
+      return Number.isNaN(t) || Date.now() - t <= HEARTBEAT_MAX_AGE_MS;
+    });
+    if (fresh.length < valid.length) {
+      console.log(`[live-at-shutdown] dropped ${valid.length - fresh.length} carried session(s) older than 24h`);
+    }
+    const fileAt = typeof raw.capturedAt === 'string' ? raw.capturedAt : new Date().toISOString();
+    return fresh.map(e => ({
+      ovrId: e.ovrId,
+      sessionId: e.sessionId,
+      capturedAt: typeof e.capturedAt === 'string' ? e.capturedAt : fileAt,
+    }));
   } catch (err) {
     console.warn('[live-at-shutdown] failed to read capture:', (err as Error).message);
     try { fs.unlinkSync(FILE); } catch { /* ignore */ }
@@ -65,6 +128,17 @@ export function writeLivePtyHeartbeat(entries: LivePtyEntry[]): void {
   } catch (err) {
     console.warn('[live-pty] failed to persist heartbeat:', (err as Error).message);
   }
+}
+
+/** Bump the heartbeat's mtime without rewriting it. The 24h age guard reads
+ *  mtime as "when the server was last alive"; a write-on-change file alone
+ *  goes stale while the live set stays the same (an overnight idle office),
+ *  and the next unclean restart then refuses a perfectly current set. */
+export function touchLivePtyHeartbeat(): void {
+  try {
+    const now = new Date();
+    fs.utimesSync(HEARTBEAT_FILE, now, now);
+  } catch { /* ENOENT: next changed tick rewrites it */ }
 }
 
 export function clearLivePtyHeartbeat(): void {

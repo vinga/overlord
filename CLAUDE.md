@@ -2,7 +2,7 @@
 
 ## Project
 
-**Claude Office Monitor** — real-time visualization of Claude Code sessions as office workers in a 2D top-down view. Sessions grouped into rooms by workspace (cwd). Subagents appear as smaller characters near their parent. Click a worker to open a detail panel.
+**Overlord — Session Monitor** — command center for Claude Code, Codex and OpenCode sessions. Sidebar: one room per folder (`cwd`, or `roomCwd` after a move), live sessions on top, inactive folded below, plus a virtual "Starred" room. Main area: the session panel (`DetailPanel`) or the room panel (`RoomPanel`), each with a context column. The old office grid of desk cards survives only behind `VITE_OVERLORD_ROOM_GRID`.
 
 ## UI Standard
 
@@ -32,12 +32,36 @@ packages/
 
 **Key files:**
 - `server/src/session/stateManager.ts` — central state, snapshot broadcast
+- `server/src/session/feedMerge.ts`, `titleRules.ts` — stateManager's pure helpers (feed/ticket/PR merges, title rules)
 - `server/src/api/wsHandler.ts` — all WebSocket message handling
 - `server/src/pty/injectScheduler.ts` — `scheduleInject()` / `shouldUseExtraEnter()`
 - `client/src/components/DetailPanel.tsx` — chat UI, activity feed, terminal embed
+- `client/src/components/detail/` — DetailPanel's parts: `FeedSegments`, `ToolEntry`, `questions`, `markdown` (linkify), status and nav parts
 - `client/src/hooks/useTerminal.ts` — PTY lifecycle hook
 
 Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
+
+**Background progress:** `bin/ovr-watch` prints `::progress …::` markers; `progressStore` tails background-task output files (Claude) or takes them over `POST /api/progress` (Codex, `OVERLORD_PTY_ID`) into cards pinned above the composer, zero tokens. Default agent rules: `GET /api/agent-instructions` → Claude `SessionStart` hook / Codex `~/.codex/AGENTS.md` block / Antigravity `~/.gemini/config/GEMINI.md` block. See `docs/architecture.md#background-progress`.
+
+**Cleanup:** Settings → General → Cleanup and the room Archive / Plans tabs bulk-archive or delete items older than N days; manual, previewed, no timer. See `docs/session-lifecycle.md` ("Archive: last opened & bulk delete").
+
+**PTY host (optional):** `persistentPtys` → terminals live in `ptyd` (`server/src/ptyd/`), so a server restart keeps sessions running. See `docs/session-lifecycle.md` ("PTY host").
+
+**Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
+
+**Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
+
+**Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.
+
+**Mobile shell:** viewport ≤ 820 px mounts `packages/client/src/mobile/` (session list + conversation); `?desktop=1` / `?mobile=1` force a shell. Room and session order are shared across devices via `GlobalSettings`. See `docs/architecture.md#mobile-shell`, `#shared-room-order`.
+
+**Starred sessions:** `OverlordSession.starred` via `PUT /api/sessions/:id/star`; listed in a virtual "Starred" room above the chips (desktop + phone) and still in their own room. See `docs/architecture.md#starred-sessions`.
+
+**Prompt links:** agent markdown `[label](ask:<prompt>)` → chip in assistant messages; click sends the prompt at once (`client/src/lib/askLink.ts`). See `docs/architecture.md#clickable-prompt-links`.
+
+**Antigravity provider:** `agy` (Gemini 4 Argon) as a managed PTY provider; conversation id from the process's open `presence/<id>.lock`, feed from its `transcript_full.jsonl`. See `docs/architecture.md#antigravity-provider`.
+
+**Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
 
 ## Bridge Binary
 
@@ -47,6 +71,14 @@ After any Go change:
 ```bash
 cd packages/bridge && go build -o overlord-bridge . && cp overlord-bridge ../../bridge/overlord-bridge
 ```
+
+## Lazy MCP Shim
+
+Source: `packages/lazy-mcp/` (Go). Binary: `packages/lazy-mcp/overlord-lazy-mcp` (gitignored), resolved by `getLazyMcpBinaryPath()` in `packages/server/src/pty/lazyMcp.ts`. After any Go change: `cd packages/lazy-mcp && go test ./... && go build -o overlord-lazy-mcp .` See `docs/architecture.md#lazy-mcp`.
+
+## macOS Speech Helper
+
+Source: `packages/speech-mac/main.swift` (Swift). Binary: `packages/speech-mac/overlord-speech` (gitignored), resolved by `getSpeechHelperPath()` in `packages/server/src/speech/macSpeech.ts`. Build: `packages/speech-mac/build.sh`. Check a language: `overlord-speech --selftest pl-PL`. See `docs/architecture.md#macos-speech`.
 
 ## Session Matching Rules
 
@@ -92,11 +124,19 @@ Delegate to subagents whenever independent work parallelizes. Prefer parallel to
 
 - `OVERLORD_ARCHIVE_PR_REFRESH` (default ON; set `0`/`false` to disable): hourly REST refresh of PR state for archived/closed rooms only, non-MERGED entries only. Live rooms already poll on the 15-min TTL. Non-destructive (records into `prHistoryStore`); kill switch exists for perf-sensitive machines. See `stateManager.refreshArchivedPrs` / `selectArchivedPrTargets`.
 
+- `OVERLORD_PROGRESS_NOTIFY` (default: Codex and Antigravity sessions; `1`/`true` all providers, `0`/`false` none): when a pushed progress card (`ovr-watch` over `POST /api/progress`) ends, inject one `[ovr-watch] …` line into its session once it is idle — their stand-in for Claude's task-notification. See `session/progressNotify.ts`.
+
+- `OVERLORD_AUTO_TRUST_FOLDERS` (default OFF; set `1`/`true` to enable): before each claude PTY spawn, sets `projects[cwd].hasTrustDialogAccepted` in `~/.claude.json` so a new folder skips the trust dialog. Best-effort — a racing write from a running claude can drop it. See `pty/folderTrust.ts`.
+
+- `lazyMcp` setting (default OFF; Settings → Integrations → MCP Servers; `OVERLORD_LAZY_MCP=0` forces off): claude spawns get `--mcp-config` pointing stdio MCP servers (default `chrome-devtools`) at the lazy shim — real server starts on first tool call. No timer; `/api/lazy-mcp` runs one `ps` per request. See `docs/architecture.md#lazy-mcp`.
+
 ## Client Feature Flags (Vite env)
 
 Declared in `packages/client/src/config/featureFlags.ts`. Vite bakes these in — a change needs a **client restart**, not just a reload.
 
 - `VITE_OVERLORD_ROOM_PREFIX` (default OFF; set `1`/`true` to enable): per-room session name prefix. When off, the `prefix…` input in the room spawn dialog is hidden, no prefix is prepended to spawned names, and `useRoomPrefix` makes no `/api/room-config` request. The server still stores and returns the `prefix` field, so saved values return unchanged when the flag is turned back on.
+- `VITE_OVERLORD_LIGHT_ANIMATIONS` (default ON; set `0`/`false` to disable): GPU-friendly busy pulses (static glow, animate only `transform`/`opacity`). Off restores the original `box-shadow` animations exactly — light rules are scoped under `:root[data-light-anim]`, set in `main.tsx`.
+- `VITE_OVERLORD_ROOM_GRID` (default OFF; set `1` to enable): the legacy multi-room grid. Off, the session and room panels fill the office under its header (`.panelFill`), each with a context column right of its tabs (`SessionContextPanel`; room: sessions, branch, PR, pins), and the room panel has no ×.
 
 ## Interrupts
 
@@ -105,7 +145,7 @@ When the user sends a message mid-tool-call, finish the in-flight call only if i
 ## Options & Restarts
 
 - When the user picks an option by number/letter, implement THAT option. If you deviate, say so before coding.
-- Server code changes (`packages/server/**`) do NOT hot-reload — `tsx watch` was removed. After editing any `packages/server/**` file, invoke the `restart-server` skill yourself before asking the user to verify. Do not tell the user to restart manually unless they opted out. Do not claim a server feature "works" until restart returns `server:200`.
+- Server code changes (`packages/server/**`) do NOT hot-reload — `tsx watch` was removed. After editing any `packages/server/**` file, restart with `bin/ovr-restart` (the `restart-server` skill) yourself before asking the user to verify — never a hand-written kill/start script; it refuses within 90 s of the last restart, so batch changes. Do not tell the user to restart manually unless they opted out. Do not claim a server feature "works" until restart returns `server:200`.
 - Before editing any file that shows a `<system-reminder>` "was modified" notice, re-read it.
 
 ## React Render Hygiene
