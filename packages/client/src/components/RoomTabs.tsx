@@ -399,8 +399,7 @@ export const RoomTabs = React.memo(function RoomTabs({
 
   // One click to star: an outline star at the end of every session row, shown
   // on hover; solid and always visible once the session is starred. A span, not
-  // a button — the row itself is one.
-  // Starred rows omit this control; their context menu still offers Unstar.
+  // a button — the row itself is one. Starred-room rows carry it too.
   const starToggle = (d: SessionDot) => (
     <span
       role="button"
@@ -495,6 +494,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                     <span className={styles.statusDot} aria-hidden="true" />
                     <MarqueeText className={styles.sessionName} text={d.name} />
                     {d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                    {starToggle(d)}
                   </button>
                 ))}
               </span>

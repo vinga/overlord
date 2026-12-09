@@ -515,6 +515,15 @@
   color: #f2c94c;
 }
 
+/* Every row here is starred: show the stars only while hovering the room. */
+.starredTab .starToggle {
+  opacity: 0;
+}
+.starredTab:hover .starToggle,
+.starredTab .session:focus-visible .starToggle {
+  opacity: 1;
+}
+
 .star {
   color: #f2c94c;
   font-size: 11px;
