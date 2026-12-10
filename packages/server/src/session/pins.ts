@@ -101,7 +101,9 @@ export function frontPin(
   const pins = [...(list ?? [])];
   const i = pins.findIndex(p => p.url === input.url);
   const pin = i >= 0 ? pins.splice(i, 1)[0] : { id: newPinId(now), ...input, createdAt: now };
-  return [pin, ...pins].slice(0, MAX_PINS);
+  // The cap is on links only: TODOs (and step groups) have their own.
+  let links = 0;
+  return [pin, ...pins].filter(p => p.kind === 'todo' || links++ < MAX_PINS);
 }
 
 export interface PinInput { url: unknown; title?: unknown; kind?: unknown; text?: unknown; owner?: unknown }
@@ -161,7 +163,7 @@ export function upsertPin(
   // Text and TODO pins are the same pin when kind and text match; link pins when the url does.
   const byText = input.kind === 'text' || input.kind === 'todo';
   const i = byText
-    ? pins.findIndex(p => p.kind === input.kind && p.text === input.text)
+    ? pins.findIndex(p => p.kind === input.kind && p.text === input.text && p.group === undefined)
     : pins.findIndex(p => p.kind !== 'text' && p.kind !== 'todo' && p.url === input.url);
   if (i >= 0) {
     const pin = { ...pins[i], title: input.title, kind: input.kind };
@@ -170,7 +172,7 @@ export function upsertPin(
   }
   const isTodo = (p: { kind: PinKind }) => p.kind === 'todo';
   if (isTodo(input)) {
-    if (pins.filter(isTodo).length >= MAX_TODOS) return { error: `at most ${MAX_TODOS} TODOs` };
+    if (pins.filter(p => isTodo(p) && p.group === undefined).length >= MAX_TODOS) return { error: `at most ${MAX_TODOS} TODOs` };
   } else if (pins.filter(p => !isTodo(p)).length >= MAX_PINS) return { error: `at most ${MAX_PINS} pins` };
   const pin: Pin = { id: newPinId(now), url: input.url, title: input.title, kind: input.kind, createdAt: now };
   if (byText) pin.text = input.text;
@@ -228,4 +230,85 @@ export function sanitizePins(v: unknown): Pin[] | undefined {
     && (((p as Pin).kind !== 'text' && (p as Pin).kind !== 'todo') || typeof (p as Pin).text === 'string'))
     .map(p => (p.owner === undefined || p.owner === 'agent' ? p : (({ owner: _o, ...rest }) => rest)(p)));
   return out.length ? out : undefined;
+}
+
+// ── Step groups: a script's checklist as read-only agent TODOs ──────────────
+export const MAX_GROUP_ITEMS = 60;
+export const MAX_TODO_GROUPS = 5;
+const MAX_GROUP_TITLE = 60;
+const MAX_STEP_TITLE = 200;
+const MAX_STEP_NOTE = 300;
+
+export type StepStatus = 'open' | 'done' | 'skipped';
+export interface TodoGroupInput {
+  group: string;
+  title: string;
+  items: Array<{ id: string; title: string; status: StepStatus; note?: string }>;
+}
+
+const oneLine = (s: string) => s.trim().replace(/\s*\n\s*/g, ' ');
+
+/** Validate a PUT /api/todos/group body. Over-long titles and notes are cut,
+ *  not refused: the caller is a fire-and-forget script. */
+export function validateTodoGroupInput(raw: { group?: unknown; title?: unknown; items?: unknown }): TodoGroupInput | { error: string } {
+  const { group, title, items } = raw;
+  if (typeof group !== 'string' || !/^[\w.-]{1,40}$/.test(group)) return { error: 'group must match [\\w.-]{1,40}' };
+  if (title !== undefined && title !== null && typeof title !== 'string') return { error: 'title must be a string' };
+  if (!Array.isArray(items)) return { error: 'items must be an array' };
+  if (items.length > MAX_GROUP_ITEMS) return { error: `at most ${MAX_GROUP_ITEMS} items` };
+  const seen = new Set<string>();
+  const out: TodoGroupInput['items'] = [];
+  for (const it of items as Array<Record<string, unknown> | null>) {
+    if (!it || typeof it !== 'object') return { error: 'each item must be an object' };
+    const id = typeof it.id === 'number' ? String(it.id) : it.id;
+    if (typeof id !== 'string' || !/^[\w.-]{1,20}$/.test(id)) return { error: 'item id must match [\\w.-]{1,20}' };
+    if (seen.has(id)) return { error: `duplicate item id ${id}` };
+    seen.add(id);
+    if (typeof it.title !== 'string' || !it.title.trim()) return { error: `item ${id}: title required` };
+    if (it.status !== 'open' && it.status !== 'done' && it.status !== 'skipped') return { error: `item ${id}: status must be open, done or skipped` };
+    if (it.note !== undefined && it.note !== null && typeof it.note !== 'string') return { error: `item ${id}: note must be a string` };
+    const note = typeof it.note === 'string' ? oneLine(it.note).slice(0, MAX_STEP_NOTE) : '';
+    out.push({ id, title: oneLine(it.title).slice(0, MAX_STEP_TITLE), status: it.status, ...(note ? { note } : {}) });
+  }
+  const label = typeof title === 'string' && title.trim() ? oneLine(title).slice(0, MAX_GROUP_TITLE) : group;
+  return { group, title: label, items: out };
+}
+
+/** The group a pin belongs to, when it is a step — such a pin is read-only
+ *  outside replaceTodoGroup. */
+export function groupOfPin(list: readonly Pin[] | undefined, pinId: string): string | undefined {
+  return (list ?? []).find(p => p.id === pinId)?.group;
+}
+
+/** Replace one group's steps wholesale (empty `items` removes the group). The
+ *  group keeps its place in the list; an unchanged step keeps its timestamps. */
+export function replaceTodoGroup(
+  list: readonly Pin[] | undefined,
+  input: TodoGroupInput,
+  now = Date.now(),
+): { pins: Pin[] } | { error: string } {
+  const pins = [...(list ?? [])];
+  const prev = new Map(pins.filter(p => p.group === input.group).map(p => [p.id, p]));
+  if (prev.size === 0 && input.items.length > 0
+    && new Set(pins.map(p => p.group).filter(g => g !== undefined)).size >= MAX_TODO_GROUPS) {
+    return { error: `at most ${MAX_TODO_GROUPS} step groups` };
+  }
+  const steps = input.items.map((it): Pin => {
+    const id = `grp-${input.group}-${it.id}`;
+    const old = prev.get(id);
+    const text = `${it.id} ${it.title}`;
+    return {
+      id, url: '', title: text.slice(0, MAX_TITLE), kind: 'todo', text, owner: 'agent',
+      group: input.group, groupTitle: input.title,
+      ...(it.status === 'done' ? { done: true, doneAt: old?.done ? old.doneAt ?? now : now, doneBy: 'agent' as const } : {}),
+      ...(it.status === 'skipped' ? { skipped: true } : {}),
+      ...(it.note ? { note: it.note } : {}),
+      createdAt: old?.createdAt ?? now,
+    };
+  });
+  const at = pins.findIndex(p => p.group === input.group);
+  const rest = pins.filter(p => p.group !== input.group);
+  const insertAt = at < 0 ? rest.length : pins.slice(0, at).filter(p => p.group !== input.group).length;
+  rest.splice(insertAt, 0, ...steps);
+  return { pins: rest };
 }

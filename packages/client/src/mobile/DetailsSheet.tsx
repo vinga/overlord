@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ago } from './roomActions';
+import { TodoGroup, groupSteps } from '../components/TodoGroup';
 import styles from './mobile.module.css';
 
 /** What `/api/lite/details` returns — loaded when the sheet opens, never streamed. */
@@ -11,6 +12,11 @@ interface Pin {
   text?: string;
   done?: boolean;
   owner?: 'user' | 'agent';
+  /** Step groups (`ovr todo steps`): read-only, listed as one collapsible row. */
+  group?: string;
+  groupTitle?: string;
+  skipped?: boolean;
+  note?: string;
 }
 
 interface Details {
@@ -102,9 +108,17 @@ export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void 
   };
 
   const todos = details ? [
-    ...details.pins.filter(p => p.kind === 'todo').map(p => ({ pin: p, room: false })),
+    ...details.pins.filter(p => p.kind === 'todo' && p.group === undefined).map(p => ({ pin: p, room: false })),
     ...details.roomPins.filter(p => p.kind === 'todo').map(p => ({ pin: p, room: true })),
   ] : [];
+  const stepGroups = groupSteps(details?.pins.filter(p => p.kind === 'todo'));
+  const hasSteps = stepGroups.length > 0;
+  // Steps tick while the sheet is open: re-read them. Nothing polls without a group.
+  useEffect(() => {
+    if (!hasSteps) return;
+    const timer = setInterval(() => setAttempt(a => a + 1), 5000);
+    return () => clearInterval(timer);
+  }, [hasSteps]);
   const pins = details?.pins.filter(p => p.kind !== 'todo') ?? [];
   const roomPins = details?.roomPins.filter(p => p.kind !== 'todo') ?? [];
 
@@ -155,9 +169,10 @@ export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void 
               </section>
             )}
 
-            {todos.length > 0 && (
+            {(todos.length > 0 || hasSteps) && (
               <section className={styles.detailSection}>
                 <h3 className={styles.detailHeading}>To do</h3>
+                {stepGroups.map(g => <TodoGroup key={g.key} title={g.title} steps={g.steps} variant="mobile" />)}
                 {todos.map(({ pin, room }) => (
                   <label key={pin.id} className={`${styles.detailTodo} ${pin.done ? styles.detailTodoDone : ''}`}>
                     <input type="checkbox" checked={!!pin.done} onChange={() => toggleTodo(pin, room)} />

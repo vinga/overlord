@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Pin } from '../types';
 import { deletePin, copyPinToRoom, pinInRoom, ToRoomButton } from './PinBar';
+import { TodoGroup, groupSteps } from './TodoGroup';
 import styles from './TodoList.module.css';
 
 interface Props {
@@ -55,13 +56,25 @@ export function setTodoDone(pinId: string, done: boolean, t: { overlordId?: stri
   });
 }
 
+/** Remove a whole step group: its full-replace endpoint with no items. */
+export function removeStepGroup(group: string, overlordId: string): Promise<Response> {
+  return fetch('/api/todos/group', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ overlordId, group, items: [] }),
+  });
+}
+
 /** TODO pins as a checklist: open items first (oldest on top), checked ones
  *  struck through below. Each item is the user's or the agent's (bot icon;
  *  click the icon to hand it over); anyone may check any item. Tabs filter by
  *  owner, and a new item belongs to the active tab's owner (All → user).
- *  The agent works its side with `ovr todo ls --agent` / `ovr todo done`. */
+ *  The agent works its side with `ovr todo ls --agent` / `ovr todo done`.
+ *  Step groups (`ovr todo steps`) sit on top, one collapsed row each. */
 export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPins }: Props) {
-  const todos = useMemo(() => (pins ?? []).filter(p => p.kind === 'todo'), [pins]);
+  // Manual items only: a step group (pushed by a script) is listed apart, read-only.
+  const todos = useMemo(() => (pins ?? []).filter(p => p.kind === 'todo' && p.group === undefined), [pins]);
+  const groups = useMemo(() => groupSteps((pins ?? []).filter(p => p.kind === 'todo')), [pins]);
   // Optimistic ticks until the snapshot carries the change.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [pendingOwner, setPendingOwner] = useState<Record<string, Owner>>({});
@@ -74,13 +87,17 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
   const owner = (p: Pin) => pendingOwner[p.id] ?? ownerOf(p);
   const shown = tab === 'all' ? todos : todos.filter(p => owner(p) === tab);
   const ordered = [...shown.filter(p => !isDone(p)), ...shown.filter(isDone)];
+  // Steps are the agent's items: they count under All and Agent, closed = done or skipped.
+  const stepCount = groups.reduce((n, g) => n + g.steps.length, 0);
+  const stepsClosed = groups.reduce((n, g) => n + g.steps.filter(p => p.done || p.skipped).length, 0);
+  const total = todos.length + stepCount;
   const agentCount = todos.filter(p => owner(p) === 'agent').length;
   const tabs: Array<{ key: Tab; label: string; n: number }> = [
-    { key: 'all', label: 'All', n: todos.length },
+    { key: 'all', label: 'All', n: total },
     { key: 'user', label: 'User', n: todos.length - agentCount },
-    { key: 'agent', label: 'Agent', n: agentCount },
+    { key: 'agent', label: 'Agent', n: agentCount + stepCount },
   ];
-  const doneCount = todos.filter(isDone).length;
+  const doneCount = todos.filter(isDone).length + stepsClosed;
   const t = target(overlordId, cwd);
 
   const add = async () => {
@@ -115,9 +132,9 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
   return (
     <div className={styles.list}>
       <h3 className={headClassName}>
-        TODO{todos.length > 0 && <span className={styles.count}>{doneCount}/{todos.length}</span>}
+        TODO{total > 0 && <span className={styles.count}>{doneCount}/{total}</span>}
       </h3>
-      {todos.length > 0 && (
+      {total > 0 && (
         <div className={styles.tabs} role="tablist" aria-label="Filter TODOs by owner">
           {tabs.map(x => (
             <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} data-tab={x.key}
@@ -127,6 +144,10 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
           ))}
         </div>
       )}
+      {tab !== 'user' && groups.map(g => (
+        <TodoGroup key={g.key} title={g.title} steps={g.steps}
+          onRemove={overlordId !== undefined ? () => void removeStepGroup(g.key, overlordId) : undefined} />
+      ))}
       {ordered.map(p => {
         const done = isDone(p);
         const mine = owner(p) === 'agent';

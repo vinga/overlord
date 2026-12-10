@@ -1,0 +1,160 @@
+.group {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -4px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #d8d8e0;
+  font: 400 12.5px/1.45 'Inter', system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.toggle:hover { background: rgba(255, 255, 255, 0.04); }
+.toggle:focus-visible { outline: 2px solid rgba(212, 175, 55, 0.6); outline-offset: -2px; }
+
+.chevron {
+  flex-shrink: 0;
+  width: 10px;
+  color: #a0a0ac;
+}
+.title {
+  flex-shrink: 0;
+  color: #ececf2;
+  font-weight: 600;
+}
+.count {
+  flex-shrink: 0;
+  color: #a0a0ac;
+  font-variant-numeric: tabular-nums;
+}
+/* Its own line: the context column is narrow, and a cut-off step says nothing. */
+.next {
+  flex-basis: 100%;
+  min-width: 0;
+  padding-left: 16px;
+  color: #d8d8e0;
+  overflow-wrap: anywhere;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.remove {
+  flex-shrink: 0;
+  width: 20px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+.group:hover .remove,
+.remove:focus-visible { opacity: 1; }
+.remove:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 2px 8px 7px;
+  list-style: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 3px 0;
+}
+.icon {
+  flex-shrink: 0;
+  width: 16px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.text {
+  color: #d8d8e0;
+  font: 400 12.5px/1.45 'Inter', system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.step[data-state='done'] .text,
+.step[data-state='skipped'] .text { color: #9a9aa6; }
+.step[data-state='next'] .text { color: #fff; font-weight: 600; }
+.note {
+  color: #a0a0ac;
+  font: 400 11.5px/1.4 'Inter', system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+/* Phone (details sheet): 16px text, full tap-height rows, the sheet's colours. */
+.group[data-variant='mobile'] {
+  margin: 0 0 0.4rem;
+  border: 2px solid var(--m-border);
+  border-radius: 0.5rem;
+  background: none;
+}
+.group[data-variant='mobile'] .toggle {
+  flex-wrap: wrap;
+  min-height: var(--m-tap);
+  padding: 0.5rem 0.6rem;
+  gap: 0.15rem 0.5rem;
+  color: var(--m-text);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.group[data-variant='mobile'] .title { color: var(--m-text); font-weight: 700; }
+.group[data-variant='mobile'] .chevron,
+.group[data-variant='mobile'] .count { color: var(--m-text-2); }
+.group[data-variant='mobile'] .next {
+  padding-left: 0;
+  color: var(--m-text);
+}
+.group[data-variant='mobile'] .steps {
+  padding: 0.2rem 0.6rem 0.5rem;
+  border-top: 2px solid var(--m-border);
+}
+.group[data-variant='mobile'] .step { gap: 0.6rem; padding: 0.45rem 0; }
+.group[data-variant='mobile'] .icon { width: 1.4rem; font-size: 1rem; line-height: 1.4; }
+.group[data-variant='mobile'] .text { color: var(--m-text); font-size: 1rem; line-height: 1.4; }
+.group[data-variant='mobile'] .step[data-state='done'] .text,
+.group[data-variant='mobile'] .step[data-state='skipped'] .text { color: var(--m-text-2); }
+.group[data-variant='mobile'] .step[data-state='next'] .text { color: var(--m-text); font-weight: 700; }
+.group[data-variant='mobile'] .note { color: var(--m-text-2); font-size: 0.89rem; }

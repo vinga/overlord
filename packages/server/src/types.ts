@@ -19,6 +19,14 @@ export interface Pin {
   doneBy?: 'user' | 'agent';
   /** TODO pins: whose item it is. Absent = the user's. Anyone may check it. */
   owner?: 'user' | 'agent';
+  /** Step-group TODOs (PUT /api/todos/group): the group's key and label. A
+   *  grouped pin is written only by its group — read-only everywhere else. */
+  group?: string;
+  groupTitle?: string;
+  /** Step-group TODOs: closed without doing it. */
+  skipped?: boolean;
+  /** Step-group TODOs: why it was skipped, or a remark on a done step. */
+  note?: string;
   createdAt: number;
 }
 export const DESK_SPAN_MAX = { w: 3, h: 4 } as const;
