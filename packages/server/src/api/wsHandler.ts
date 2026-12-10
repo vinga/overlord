@@ -99,13 +99,13 @@ function managedProviderBinary(p: ManagedProvider): string {
 
 function managedSpawnArgs(p: ManagedProvider, ptyId: string): string[] {
   if (p === 'codex') return buildCodexSpawnArgs(ptyId);
-  if (p === 'antigravity') return buildAntigravitySpawnArgs();
+  if (p === 'antigravity') return buildAntigravitySpawnArgs(ptyId);
   return [];
 }
 
 function managedResumeArgs(p: ManagedProvider, providerSessionId: string | undefined, ptyId: string): string[] {
   if (p === 'opencode') return buildOpencodeResumeArgs(providerSessionId);
-  if (p === 'antigravity') return buildAntigravityResumeArgs(providerSessionId);
+  if (p === 'antigravity') return buildAntigravityResumeArgs(providerSessionId, ptyId);
   return buildCodexResumeArgs(providerSessionId, ptyId);
 }
 
@@ -745,7 +745,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const safeCwdName = cwdName.replace(/"/g, '');
         console.log(`[open-new] cwd=${cwd} name=${cwdName} mode=${mode ?? 'default'}`);
         const command = provider === 'antigravity'
-          ? [AGY_BIN, ...buildAntigravitySpawnArgs()].join(' ')
+          ? ['agy', ...buildAntigravitySpawnArgs()].join(' ')
           : isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${cwdName}`, undefined, mode !== 'plain')
           .then(() => sendToClient(ws, { type: 'terminal:new-opened' }))

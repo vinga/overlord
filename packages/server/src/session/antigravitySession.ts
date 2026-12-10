@@ -15,7 +15,22 @@ import type { StateManager } from './stateManager.js';
  * open for as long as the conversation runs.
  */
 
-export const AGY_BIN = 'agy';
+/** On Windows, `agy` as an absolute path: the server's PATH can predate the
+ *  install, which puts it under LOCALAPPDATA. Elsewhere the bare name. */
+export function resolveAgyBin(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform !== 'win32') return 'agy';
+  const dirs = (env.PATH ?? env.Path ?? '').split(';').filter(Boolean);
+  if (env.LOCALAPPDATA) dirs.push(path.win32.join(env.LOCALAPPDATA, 'agy', 'bin'));
+  for (const dir of dirs) {
+    for (const ext of ['.exe', '.cmd']) {
+      const candidate = path.join(dir, 'agy' + ext);
+      try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* keep looking */ }
+    }
+  }
+  return 'agy';
+}
+
+export const AGY_BIN = resolveAgyBin();
 /** Gemini 4 Argon, as `agy models` names it. */
 export const ANTIGRAVITY_DEFAULT_MODEL = 'gemini-pro-orchestrator-argon';
 /** Same stance as Codex: sessions Overlord launches do not stop for approvals. */
@@ -33,24 +48,53 @@ export function antigravityTranscriptPath(conversationId: string): string {
 
 /** Path test used by the transcript reader to pick the parser. */
 export function isAntigravityTranscriptPath(filePath: string): boolean {
-  return filePath.includes(`${path.sep}.gemini${path.sep}antigravity-cli${path.sep}brain${path.sep}`);
+  return /[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/.test(filePath);
 }
 
-export function buildAntigravitySpawnArgs(): string[] {
-  return ['--model', ANTIGRAVITY_DEFAULT_MODEL, AGY_FULL_ACCESS_FLAG];
+/**
+ * Windows has no `lsof` to see which presence lock a process holds (and the
+ * lock files stay after exit), so each PTY gets its own agy log, keyed by the
+ * PTY id: the log names the conversation the process runs.
+ */
+export function antigravityLogFile(ptyId: string): string {
+  return path.join(antigravityRoot(), 'log', `overlord-${ptyId.replace(/[^\w.-]/g, '_')}.log`);
+}
+
+export function buildAntigravitySpawnArgs(ptyId?: string, platform: NodeJS.Platform = process.platform): string[] {
+  const args = ['--model', ANTIGRAVITY_DEFAULT_MODEL, AGY_FULL_ACCESS_FLAG];
+  if (ptyId && platform === 'win32') args.push('--log-file', antigravityLogFile(ptyId));
+  return args;
 }
 
 /** Resume a specific conversation; `--continue` (newest one) only as a fallback. */
-export function buildAntigravityResumeArgs(conversationId?: string): string[] {
+export function buildAntigravityResumeArgs(conversationId?: string, ptyId?: string, platform: NodeJS.Platform = process.platform): string[] {
   const target = conversationId && CONVERSATION_ID.test(conversationId)
     ? ['--conversation', conversationId]
     : ['--continue'];
-  return [...target, ...buildAntigravitySpawnArgs()];
+  return [...target, ...buildAntigravitySpawnArgs(ptyId, platform)];
+}
+
+/** The conversation an agy log is about: the first one it streams (later
+ *  ones are subagents), else the first one it created. */
+export function parseAgyLogConversationId(log: string): string | null {
+  const streamed = log.match(/Streaming conversation ([0-9a-f-]{36})\b/i);
+  if (streamed && CONVERSATION_ID.test(streamed[1])) return streamed[1];
+  const created = log.match(/Created conversation ([0-9a-f-]{36})\b/i);
+  return created && CONVERSATION_ID.test(created[1]) ? created[1] : null;
+}
+
+function conversationFromLog(ptyId: string): string | null {
+  try {
+    return parseAgyLogConversationId(fs.readFileSync(antigravityLogFile(ptyId), 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /** Shell form for external / bridged terminal windows. */
 export function buildAntigravityResumeCommand(conversationId?: string): string {
-  return [AGY_BIN, ...buildAntigravityResumeArgs(conversationId)].join(' ');
+  // A new terminal window has the current PATH, so the bare name is enough.
+  return ['agy', ...buildAntigravityResumeArgs(conversationId)].join(' ');
 }
 
 /** Conversation ids from `lsof -Fn` output: open `presence/<id>.lock` files. */
@@ -78,7 +122,8 @@ async function processTree(pid: number): Promise<number[]> {
 }
 
 /** The conversation the agy process `pid` is running, from its open lock file. */
-export async function findAntigravityConversationForPid(pid: number): Promise<string | null> {
+export async function findAntigravityConversationForPid(pid: number, ptyId?: string): Promise<string | null> {
+  if (process.platform === 'win32') return ptyId ? conversationFromLog(ptyId) : null;
   if (process.platform !== 'darwin' && process.platform !== 'linux') return null;
   if (!Number.isSafeInteger(pid) || pid <= 1) return null;
   const pids = await processTree(pid);
@@ -104,7 +149,7 @@ export function scheduleAntigravityTranscriptCapture(
     const session = stateManager.getSession(sessionId);
     if (!session || session.state === 'closed') return;
     if (session.transcriptPath && fs.existsSync(session.transcriptPath) && !opts.replaceExisting) return;
-    const conversationId = await findAntigravityConversationForPid(session.pid)
+    const conversationId = await findAntigravityConversationForPid(session.pid, sessionId)
       ?? (session.providerSessionId && CONVERSATION_ID.test(session.providerSessionId) ? session.providerSessionId : null);
     const current = stateManager.getSession(sessionId);
     if (current !== session || current?.state === 'closed') return;

@@ -299,7 +299,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
     }
     if (provider === 'antigravity') {
       try {
-        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId), AGY_BIN);
+        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId, sessionId), AGY_BIN);
         const pid = ptyManager.getPid(sessionId) ?? 0;
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);

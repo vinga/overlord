@@ -498,6 +498,7 @@ An agent may write `[label](ask:<url-encoded prompt>)`. The feed (`detail/markdo
 
 - **Spawn:** `agy --model gemini-pro-orchestrator-argon --dangerously-skip-permissions`. **Resume:** `agy --conversation <id> …`, falling back to `--continue`.
 - **Conversation id by PID, never by cwd:** the agy process keeps `~/.gemini/antigravity-cli/presence/<id>.lock` open; `lsof` over the PTY pid and its children finds it. Polled 1 s × 30, then every 10 s until linked or closed.
+- **Windows:** no `lsof`, and presence locks stay after exit. Each PTY gets `--log-file ~/.gemini/antigravity-cli/log/overlord-<ptyId>.log`; its first `Streaming conversation <id>` line names the conversation (`parseAgyLogConversationId`). `agy.exe` is resolved from PATH, then `%LOCALAPPDATA%\agy\bin` (`resolveAgyBin`), since the server's PATH can predate the install.
 - **Transcript:** `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`, one line per DONE step: `USER_INPUT` (text inside `<USER_REQUEST>`), `PLANNER_RESPONSE` (text and/or `tool_calls`), `GENERIC` (tool output, in call order). Tools map onto the feed's Bash / Read / Write / LS / Grep / Glob rows.
 - **State:** a step is written only when done, so a turn is open (working) after your message, a tool call or a tool output, and ends with a text reply without tool calls. An open turn idle for `OPEN_TURN_MAX_SEC` (600 s) reads as waiting.
 - **PTY host:** adopted antigravity PTYs are revived by PTY id and get the transcript capture again (`index.ts`).

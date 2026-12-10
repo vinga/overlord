@@ -5,7 +5,9 @@ import {
   buildAntigravityResumeCommand,
   buildAntigravitySpawnArgs,
   isAntigravityTranscriptPath,
+  parseAgyLogConversationId,
   parsePresenceLockIds,
+  resolveAgyBin,
 } from '../session/antigravitySession.js';
 import { antigravityFeed, antigravityPendingQuestion, antigravityState, antigravityUserText, parseAntigravityLines } from '../session/antigravityTranscript.js';
 
@@ -20,6 +22,34 @@ const LINES = [
   { step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-04T12:40:57Z', content: 'Created At: 2026-12-04T14:40:56+02:00\nCompleted At: 2026-12-04T14:40:57+02:00\nCommand exited with code 1.\n\nNo output from the command.' },
   { step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:41:00Z', model: 'gemini-pro-orchestrator-argon', input_tokens: 300, cache_read_tokens: 50, content: 'finished' },
 ].map(o => JSON.stringify(o));
+
+describe('antigravity on Windows', () => {
+  it('adds a per-PTY --log-file only on win32 with a PTY id', () => {
+    const win = buildAntigravitySpawnArgs('pty-1', 'win32');
+    expect(win.slice(-2)[0]).toBe('--log-file');
+    expect(win.slice(-1)[0]).toMatch(/overlord-pty-1\.log$/);
+    expect(buildAntigravitySpawnArgs('pty-1', 'darwin')).not.toContain('--log-file');
+    expect(buildAntigravitySpawnArgs(undefined, 'win32')).not.toContain('--log-file');
+    expect(buildAntigravityResumeArgs(ID, 'pty-1', 'win32')).toContain('--log-file');
+  });
+
+  it('reads the conversation id from an agy log (first streamed wins)', () => {
+    const OTHER = '8e01273b-26df-4f05-a19b-1c880a814abc';
+    const log = [
+      `I1210 21:53:00.564507       1 server.go:1373] Created conversation ${ID} (backend=BACKEND_TYPE_UNSPECIFIED)`,
+      `I1210 21:53:00.566495       1 conversation_manager.go:1783] Streaming conversation ${ID}`,
+      `I1210 21:53:09.000000       1 conversation_manager.go:1783] Streaming conversation ${OTHER}`,
+    ].join('\n');
+    expect(parseAgyLogConversationId(log)).toBe(ID);
+    expect(parseAgyLogConversationId(log.split('\n')[0])).toBe(ID);
+    expect(parseAgyLogConversationId('ListConversations returning 1 summaries')).toBeNull();
+  });
+
+  it('keeps the bare name off Windows', () => {
+    expect(resolveAgyBin('darwin', { PATH: '/usr/local/bin' })).toBe('agy');
+    expect(resolveAgyBin('win32', { PATH: '' })).toBe('agy');
+  });
+});
 
 describe('antigravity launch args', () => {
   it('spawns Argon without approval prompts', () => {
