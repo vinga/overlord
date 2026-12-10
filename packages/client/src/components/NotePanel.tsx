@@ -260,7 +260,7 @@ export function NotePanel({
               }}
               onBlur={commitEdit}
               autoFocus
-              maxLength={60}
+              maxLength={80}
             />
           ) : <div className={panelStyles.nameRow}>
             {room && <button type="button" className={panelStyles.roomCrumb}

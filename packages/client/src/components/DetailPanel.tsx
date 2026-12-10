@@ -1671,7 +1671,7 @@ const currentDisplayName =
                           onKeyDown={handleEditKeyDown}
                           onBlur={commitEdit}
                           autoFocus
-                          maxLength={60}
+                          maxLength={80}
                         />
                         <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={commitEdit} title="Save">✓</button>
                         <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={() => setIsEditing(false)} title="Cancel">✕</button>
