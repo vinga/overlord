@@ -61,7 +61,7 @@ export interface VoiceInputConfig {
 }
 
 export const VOICE_DEFAULTS: VoiceInputConfig = {
-  enabled: false,
+  enabled: true,
   provider: 'webspeech',
   activation: 'push',
   lang: 'en-US',

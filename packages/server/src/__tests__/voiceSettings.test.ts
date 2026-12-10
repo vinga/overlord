@@ -145,8 +145,8 @@ describe('resolveVoiceConfig', () => {
     expect(resolveVoiceConfig(undefined)).toEqual(VOICE_DEFAULTS);
   });
 
-  it('is off by default', () => {
-    expect(VOICE_DEFAULTS.enabled).toBe(false);
+  it('is on by default', () => {
+    expect(VOICE_DEFAULTS.enabled).toBe(true);
   });
 
   it('layers defaults < global < per-session override', () => {
