@@ -2488,10 +2488,13 @@ const currentDisplayName =
                     <div className={styles.contextTop}>
                       {room?.gitBranch && (
                         <div className={styles.contextBranch}>
-                          <div className={styles.contextBranchRow}>
+                          {/* Sync status sits on the label's line, so the badge row stays alone. */}
+                          <div className={styles.contextBranchHead}>
                             <span className={styles.contextLabel}>Branch</span>
-                            {branchBadge}
                             <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
+                          </div>
+                          <div className={styles.contextBranchRow}>
+                            {branchBadge}
                           </div>
                         </div>
                       )}
