@@ -7,6 +7,11 @@ import type { PrDetail } from '../types';
 const CLIENT_TTL_MS = 30_000;
 /** How often an open PR card on screen refreshes its waiting-on line. */
 export const PR_REFRESH_MS = 60_000;
+/** Sooner while GitHub is still computing mergeability (the server re-asks after 5s). */
+export const PR_UNKNOWN_REFRESH_MS = 6_000;
+const UNKNOWN_RETRIES = 20;
+
+const isUnknown = (d: PrDetail) => !!d.waitingOn?.some(b => b.kind === 'unknown');
 
 export type PrLoaded = { detail: PrDetail } | { error: string };
 
@@ -28,7 +33,8 @@ export function loadPrDetail(ref: string): Promise<PrLoaded> {
       return { error: 'network' };
     }
   })().then((value) => {
-    if ('detail' in value) cache.set(ref, { at: Date.now(), value });
+    // A still-computing answer is not cached: the next ask goes to the server.
+    if ('detail' in value && !isUnknown(value.detail)) cache.set(ref, { at: Date.now(), value });
     return value;
   }).finally(() => inflight.delete(ref));
   inflight.set(ref, p);
@@ -44,10 +50,20 @@ export function usePrDetail(ref: string | undefined, enabled: boolean): PrDetail
   useEffect(() => {
     if (!ref || !enabled) return;
     let alive = true;
-    const run = () => { void loadPrDetail(ref).then((v) => { if (alive && 'detail' in v) setDetail(v.detail); }); };
+    let retries = 0;
+    let quick: number | undefined;
+    const run = () => {
+      void loadPrDetail(ref).then((v) => {
+        if (!alive || !('detail' in v)) return;
+        setDetail(v.detail);
+        // "Checking mergeability…": re-ask soon, a bounded number of times.
+        if (isUnknown(v.detail) && retries++ < UNKNOWN_RETRIES) quick = window.setTimeout(run, PR_UNKNOWN_REFRESH_MS);
+        else retries = 0;
+      });
+    };
     run();
     const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') run(); }, PR_REFRESH_MS);
-    return () => { alive = false; window.clearInterval(t); };
+    return () => { alive = false; window.clearInterval(t); window.clearTimeout(quick); };
   }, [ref, enabled]);
   return detail;
 }

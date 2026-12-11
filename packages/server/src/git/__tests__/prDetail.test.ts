@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildDetail, computeWaitingOn, latestReviews, mergeChecks } from '../prDetailCache.js';
+import { buildDetail, computeWaitingOn, latestReviews, mergeChecks, ttl } from '../prDetailCache.js';
 import type { RestPull } from '../prDetailCache.js';
 import type { PrCheck, PrReview } from '../../types.js';
 
@@ -72,5 +72,13 @@ describe('buildDetail', () => {
   it('reports a merged PR as MERGED with no waiting-on', () => {
     const d = buildDetail('o/r#1', { state: 'closed', merged_at: '2026-01-01T00:00:00Z', merged_by: { login: 'm' }, title: 'T', body: null }, [], [], []);
     expect(d).toMatchObject({ state: 'MERGED', mergedBy: 'm', body: '', waitingOn: [] });
+  });
+});
+
+describe('ttl', () => {
+  it('re-asks soon while GitHub still computes mergeability', () => {
+    const detail = (ms: string) => ({ ok: true as const, detail: buildDetail('o/r#1', open({ mergeable_state: ms }), [], [], []) });
+    expect(ttl(detail('unknown'))).toBe(5_000);
+    expect(ttl(detail('clean'))).toBe(60_000);
   });
 });

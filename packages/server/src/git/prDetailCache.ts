@@ -12,6 +12,9 @@ const execFileAsync = promisify(execFile);
 const OPEN_TTL_MS = 60 * 1000;
 const TERMINAL_TTL_MS = 24 * 60 * 60 * 1000;
 const MISS_TTL_MS = 60 * 1000;
+/** GitHub computes mergeability lazily after a push; ask again soon instead of
+ *  serving "Checking mergeability…" for a whole OPEN_TTL_MS. */
+const UNKNOWN_TTL_MS = 5 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BODY = 20_000;
 
@@ -188,8 +191,9 @@ async function fetchDetail(ref: string): Promise<PrDetailResult> {
   return { ok: true, detail: buildDetail(`${parts.owner}/${parts.repo}#${parts.number}`, pr, reviews, runs, statuses) };
 }
 
-function ttl(r: PrDetailResult): number {
+export function ttl(r: PrDetailResult): number {
   if (!r.ok) return MISS_TTL_MS;
+  if (r.detail.waitingOn?.some(b => b.kind === 'unknown')) return UNKNOWN_TTL_MS;
   return r.detail.state === 'OPEN' ? OPEN_TTL_MS : TERMINAL_TTL_MS;
 }
 
