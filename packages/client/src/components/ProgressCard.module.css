@@ -250,7 +250,18 @@
   background: rgba(45, 212, 191, 0.12);
 }
 
+.dockSummary {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary, rgba(235, 235, 245, 0.65));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dockToggle {
+  flex-shrink: 0;
   margin-left: auto;
   font-size: 11px;
   color: var(--text-tertiary, rgba(235, 235, 245, 0.45));
@@ -315,6 +326,104 @@
   color: var(--text-tertiary, rgba(235, 235, 245, 0.4));
 }
 
+.dockGroupToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dockGroupToggle:hover {
+  color: rgba(45, 212, 191, 0.95);
+}
+
+.dockGroupChevron {
+  display: inline-block;
+  font-size: 9px;
+  transition: transform 0.15s ease;
+}
+
+.dockGroupChevron[data-open] {
+  transform: rotate(90deg);
+}
+
 .line .meta {
   margin-left: auto;
+}
+
+.dismiss {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: -4px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-tertiary, rgba(235, 235, 245, 0.4));
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.line:hover .dismiss {
+  opacity: 1;
+}
+
+.dismiss:hover {
+  color: rgba(235, 235, 245, 0.9);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dockHeaderRow,
+.dockGroupRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dockHeaderRow .dockHeader {
+  flex: 1;
+  min-width: 0;
+}
+
+.dockGroupRow {
+  margin: 4px 0 -2px;
+}
+
+.dockGroupRow .dockGroup {
+  margin: 0;
+}
+
+.clearAll {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-tertiary, rgba(235, 235, 245, 0.45));
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.dockHeaderRow .clearAll {
+  margin-bottom: 4px;
+}
+
+.clearAll:hover {
+  color: rgba(235, 235, 245, 0.9);
+  background: rgba(255, 255, 255, 0.08);
 }

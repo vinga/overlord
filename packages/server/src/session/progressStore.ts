@@ -362,7 +362,9 @@ export function syncSession(
       const cutoff = Math.max(PUSH_STALE_MIN_MS, 2 * (t.pushGapMs ?? 0) + 60_000);
       // Reloaded after a restart with no fresh line yet: same rule, from the last persisted line.
       if (Number.isFinite(lastMs) && now - lastMs > cutoff) {
-        endPushCard(sessionId, t, 'stopped', now);
+        // Ended when it went quiet, not now: else a restart shows long-dead
+        // cards as "just finished" in the dock.
+        endPushCard(sessionId, t, 'stopped', lastMs);
         changed = true;
       }
       continue;
@@ -380,8 +382,12 @@ export function syncSession(
     if (t.partial) { tail.push(t.partial); t.partial = ''; }
     ingest(sessionId, t, tail, now);
     const status = endStatus(t.card, notified);
-    t.card = { ...t.card, status, endedAt: now };
-    persist(sessionId, t.card.toolUseId, [{ t: 'end', at: now, status }]);
+    // A card reloaded from disk and never seen live ended at some unknown
+    // point before the restart: date it by its last output, not now.
+    const lastSeen = t.card.lastAt ?? Date.parse(t.card.startedAt ?? '');
+    const endedAt = !t.seenLive && Number.isFinite(lastSeen) ? lastSeen : now;
+    t.card = { ...t.card, status, endedAt };
+    persist(sessionId, t.card.toolUseId, [{ t: 'end', at: endedAt, status }]);
     changed = true;
   }
 

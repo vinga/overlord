@@ -10,6 +10,8 @@ interface Props {
   /** 'inline': full card in the feed. 'docked': pinned above the composer while
    *  running. 'line': one-line summary (feed spot of a docked card, collapsed dock). */
   variant?: 'inline' | 'docked' | 'line';
+  /** 'line' only: shows a small × that hides the card from the dock. */
+  onDismiss?: () => void;
 }
 
 const STATUS_LABEL: Record<BackgroundProgress['status'], string> = {
@@ -40,7 +42,7 @@ function rowTone(row: ProgressRow, cardStatus: BackgroundProgress['status']): st
 /** Live card for a `Bash(run_in_background)` command, rendered in the chat feed
  *  under the tool call that launched it. Data comes from the server reading the
  *  command's output file — the agent spends no tokens on it. */
-export function ProgressCard({ card, sessionId, variant = 'inline' }: Props) {
+export function ProgressCard({ card, sessionId, variant = 'inline', onDismiss }: Props) {
   const running = card.status === 'running';
   // Elapsed drifts between output lines.
   useTick(running ? 1000 : null);
@@ -85,6 +87,10 @@ export function ProgressCard({ card, sessionId, variant = 'inline' }: Props) {
         {!running && <span className={styles.statusChip}>{STATUS_LABEL[card.status]}</span>}
         {summary && <span className={styles.lineSummary}>{summary}</span>}
         {elapsedText && <span className={styles.meta} title={elapsedTip}>{elapsedText}</span>}
+        {onDismiss && (
+          <button type="button" className={styles.dismiss} onClick={onDismiss}
+            title="Remove from the list" aria-label="Remove from the list">×</button>
+        )}
       </div>
     );
   }
@@ -178,6 +184,11 @@ const FINISHED_VISIBLE_MS = 10 * 60 * 1000;
 /** A running card with no progress rows and nothing printed for this long is a
  *  service (dev server, browser, log tail), not a watch: it keeps one line in
  *  the dock instead of a full card. */
+/** Finished cards the user dismissed, as `sessionId:toolUseId`. Module-level so
+ *  a dismissal survives the dock remounting on a session switch (not a reload;
+ *  the card ages out of the dock after FINISHED_VISIBLE_MS anyway). */
+const dismissedFinished = new Set<string>();
+
 const QUIET_AFTER_MS = 5 * 60 * 1000;
 
 function isQuietService(c: BackgroundProgress, now: number): boolean {
@@ -189,37 +200,95 @@ function isQuietService(c: BackgroundProgress, now: number): boolean {
 /** Running background commands, pinned between the conversation and the
  *  composer so their progress stays in view while the chat scrolls. Each card
  *  moves back into the feed (inline, at its launch point) once it finishes. */
+const DOCK_EXPANDED_KEY = 'overlord.progressDock.expanded';
+
+function readDockExpanded(): boolean {
+  try { return localStorage.getItem(DOCK_EXPANDED_KEY) === '1'; } catch { return false; }
+}
+
 export function ProgressDock({ cards, sessionId }: DockProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  // One line by default: the header names what runs; the cards come on Expand.
+  const [collapsed, setCollapsedState] = useState(() => !readDockExpanded());
+  const setCollapsed = useCallback((fn: (c: boolean) => boolean) => {
+    setCollapsedState(c => {
+      const next = fn(c);
+      try { localStorage.setItem(DOCK_EXPANDED_KEY, next ? '0' : '1'); } catch { /* private mode */ }
+      return next;
+    });
+  }, []);
+  // Finished lines are folded by default: one "Finished · N" row is enough.
+  const [finishedOpen, setFinishedOpen] = useState(false);
   const now = Date.now();
   const allRunning = cards.filter(c => c.status === 'running');
   const running = allRunning.filter(c => !isQuietService(c, now));
   const services = allRunning.filter(c => isQuietService(c, now));
+  const [, setDismissTick] = useState(0);
+  const dismiss = useCallback((toolUseIds: string[]) => {
+    for (const id of toolUseIds) dismissedFinished.add(`${sessionId}:${id}`);
+    setDismissTick(t => t + 1);
+  }, [sessionId]);
   const finished = cards.filter(c => c.status !== 'running'
-    && c.endedAt !== undefined && now - c.endedAt < FINISHED_VISIBLE_MS);
+    && c.endedAt !== undefined && now - c.endedAt < FINISHED_VISIBLE_MS
+    && !dismissedFinished.has(`${sessionId}:${c.toolUseId}`));
   // Drops finished cards once their window passes; moves quiet ones to services.
   useTick(finished.length > 0 || allRunning.length > 0 ? 30_000 : null);
   if (allRunning.length === 0 && finished.length === 0) return null;
+  const onlyFinished = allRunning.length === 0;
+  // With nothing running the dock header itself folds the finished lines.
+  const headerCollapsed = onlyFinished ? !finishedOpen : collapsed;
+  const clearAll = (
+    <button type="button" className={styles.clearAll}
+      onClick={() => dismiss(finished.map(c => c.toolUseId))}
+      title="Remove all finished commands from the list">Clear all</button>
+  );
   return (
     <div className={styles.dock}>
-      <button type="button" className={styles.dockHeader} onClick={() => setCollapsed(c => !c)}>
-        <span className={styles.dockTitle}>{allRunning.length > 0 ? 'Running in background' : 'Background finished'}</span>
-        <span className={styles.dockCount}>{allRunning.length > 0 ? allRunning.length : finished.length}</span>
-        <span className={styles.dockToggle}>{collapsed ? 'Expand' : 'Collapse'}</span>
-      </button>
-      <div className={styles.dockBody}>
+      <div className={styles.dockHeaderRow}>
+        <button
+          type="button"
+          className={styles.dockHeader}
+          onClick={() => (onlyFinished ? setFinishedOpen(o => !o) : setCollapsed(c => !c))}
+        >
+          <span className={styles.dockTitle}>{onlyFinished ? 'Background finished' : 'Running in background'}</span>
+          <span className={styles.dockCount}>{onlyFinished ? finished.length : allRunning.length}</span>
+          {headerCollapsed && (
+            <span className={styles.dockSummary}>
+              {(onlyFinished ? finished : allRunning)
+                .map(c => (c.rows.length === 1 && c.rows[0].label ? c.rows[0].label : (c.description ?? 'Background command')))
+                .join(' · ')}
+            </span>
+          )}
+          <span className={styles.dockToggle}>{headerCollapsed ? 'Expand' : 'Collapse'}</span>
+        </button>
+        {onlyFinished && clearAll}
+      </div>
+      {!(collapsed && !onlyFinished) && <div className={styles.dockBody}>
         {running.map(c => (
-          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant={collapsed ? 'line' : 'docked'} />
+          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="docked" />
         ))}
         {services.length > 0 && <div className={styles.dockGroup}>Long-running · no output for 5+ min</div>}
         {services.map(c => (
           <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="line" />
         ))}
-        {finished.length > 0 && allRunning.length > 0 && <div className={styles.dockGroup}>Finished</div>}
-        {finished.map(c => (
-          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="line" />
+        {finished.length > 0 && !onlyFinished && (
+          <div className={styles.dockGroupRow}>
+            <button
+              type="button"
+              className={`${styles.dockGroup} ${styles.dockGroupToggle}`}
+              onClick={() => setFinishedOpen(o => !o)}
+              aria-expanded={finishedOpen}
+            >
+              <span className={styles.dockGroupChevron} data-open={finishedOpen || undefined}>▸</span>
+              Finished · {finished.length}
+            </button>
+            {clearAll}
+          </div>
+        )}
+        {finishedOpen && finished.map(c => (
+          <ProgressCard key={c.toolUseId} card={c} sessionId={sessionId} variant="line"
+            onDismiss={() => dismiss([c.toolUseId])} />
         ))}
-      </div>
+      </div>}
     </div>
   );
 }
