@@ -198,6 +198,20 @@
   margin-left: auto;
 }
 
+/* Key line fits a narrow column: hover tools (copy, pin, to room, peek, set
+   title) take no room at rest and take the status's place on hover, so the
+   status never wraps under the key. The status is in the hover card too. */
+.card .chip:not(:hover):not(:focus-within) > :not(svg):not(.chipKey):not(.chipTitle):not(.chipStatus) {
+  display: none;
+}
+.card .chip:is(:hover, :focus-within) > .chipStatus {
+  display: none;
+}
+/* Five tools need the room: tighter gaps keep them on the key line. */
+.card .chip:is(:hover, :focus-within) {
+  column-gap: 1px;
+}
+
 .card .chipTitle {
   order: 1;
   flex-basis: 100%;

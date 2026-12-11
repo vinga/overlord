@@ -225,6 +225,16 @@
   margin-left: auto;
 }
 
+/* Key line fits a narrow column: the hover tools (peek, copy, set title) take
+   no room at rest, and on hover take the status's place — so the status never
+   wraps under the key. The status is in the hover card too. */
+.multiline .chipJira:not(:hover):not(:focus-within) .link > :not(:first-child):not(.key):not(.summary):not([data-cat]) {
+  display: none;
+}
+.multiline .chipJira:is(:hover, :focus-within) .link > [data-cat] {
+  display: none;
+}
+
 .multiline .chipJira .remove {
   top: 4px;
   transform: none;
