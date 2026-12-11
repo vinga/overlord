@@ -75,6 +75,17 @@ describe('session groups', () => {
     expect(JSON.parse(localStorage.getItem('overlord:roomTabsGroupsCollapsed')!)).toEqual(['project\u0001Infra']);
   });
 
+  it('spawns into a group from its "+", but not into Inactive', () => {
+    const onNewSession = vi.fn();
+    const closed = { ...s('x', 'Xeno'), state: 'closed' } as Room['sessions'][number];
+    const r = { ...room, sessions: [s('a', 'Astra', 'Infra'), closed] };
+    act(() => root.render(<RoomTabs rooms={[r]} scrollRef={{ current: null }} onMove={vi.fn()} showSessions includeClosed
+      onNewSession={onNewSession} onOpenRoom={vi.fn()} />));
+    expect(container.querySelector('[aria-label="New session in group Inactive"]')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="New session in group Infra"]')!.click());
+    expect(onNewSession).toHaveBeenCalledWith('/project', 'Infra');
+  });
+
   it('files ungrouped closed sessions under Inactive, after all groups', () => {
     localStorage.removeItem('overlord:roomTabsGroupsCollapsed');
     const closed = (id: string, name: string, group?: string) => ({ ...s(id, name, group), state: 'closed' }) as Room['sessions'][number];

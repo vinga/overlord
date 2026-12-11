@@ -97,6 +97,8 @@ export function App() {
   const [dirPickerSuggestedName, setDirPickerSuggestedName] = useState('');
   // Set when the dialog was opened from a room's "+" in the side list.
   const [dirPickerCwd, setDirPickerCwd] = useState<string | null>(null);
+  // Group the new session is filed under (the room list's group "+").
+  const [dirPickerGroup, setDirPickerGroup] = useState<string | null>(null);
   const [pendingSpawns, setPendingSpawns] = useState<Array<{ id: string; cwd: string; fullName: string; startedAt: number }>>([]);
   const { rename, migrateSession: migrateNames, pendingRenames, reconcilePendingRenames } = useCustomNames();
   const { migrateSession: migrateRoomOrder } = useRoomOrder();
@@ -807,13 +809,13 @@ export function App() {
     setTerminalSpawnCwd(null);
   }
 
-  function handleNewFolderSpawn(cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider = 'claude') {
+  function handleNewFolderSpawn(cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider = 'claude', group?: string) {
     setShowDirectoryPicker(false);
     if (mode === 'embedded') {
-      terminal.spawnSession(cwd, 80, 24, name || undefined, provider);
+      terminal.spawnSession(cwd, 80, 24, name || undefined, provider, group);
       if (name) addPendingSpawn(cwd, name);
     } else if (mode === 'raw') {
-      terminal.spawnRawShell(cwd, 80, 24, name || undefined);
+      terminal.spawnRawShell(cwd, 80, 24, name || undefined, group);
       if (name) addPendingSpawn(cwd, name);
     } else if (mode === 'note') {
       void createNote(cwd, name);
@@ -1016,9 +1018,10 @@ export function App() {
         isPtySession={terminal.isPtySession}
         pendingSpawns={pendingSpawns}
         platform={snapshot?.platform ?? 'darwin'}
-        onOpenDirectoryPicker={(kind = 'session', cwd) => {
+        onOpenDirectoryPicker={(kind = 'session', cwd, group) => {
           setSpawnKind(kind);
           setDirPickerCwd(cwd ?? null);
+          setDirPickerGroup(group ?? null);
           const usedNames = new Set(
             (snapshot?.rooms.flatMap(r => r.sessions.map(s => s.proposedName)).filter(Boolean) ?? []) as string[]
           );
@@ -1059,7 +1062,7 @@ export function App() {
         open={showDirectoryPicker}
         kind={spawnKind}
         onClose={() => setShowDirectoryPicker(false)}
-        onSpawn={handleNewFolderSpawn}
+        onSpawn={(cwd, name, mode, provider) => handleNewFolderSpawn(cwd, name, mode, provider, dirPickerGroup ?? undefined)}
         fixedCwd={dirPickerCwd ?? undefined}
         defaultPath={selectedSessionRoom?.cwd ?? selectedRoom?.cwd ?? snapshot?.rooms[0]?.cwd}
         suggestedName={dirPickerSuggestedName}

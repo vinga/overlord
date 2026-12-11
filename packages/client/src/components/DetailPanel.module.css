@@ -4577,6 +4577,15 @@ select.langChip option { color: #111; }
   min-width: 0;
 }
 
+/* "BRANCH" label with the sync status (✓ all pushed, ↑2 to push…) beside it. */
+.contextBranchHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
 /* Same label style as the column's TICKET / PR / PLAN headings. */
 .contextLabel {
   color: #8a8a96;

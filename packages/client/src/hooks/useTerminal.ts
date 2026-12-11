@@ -11,8 +11,8 @@ function decodeBase64(b64: string): Uint8Array {
 
 export interface UseTerminalResult {
   handleTerminalMessage: (msg: TerminalMessage) => void;
-  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider) => void;
-  spawnRawShell: (cwd: string, cols?: number, rows?: number, name?: string) => void;
+  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider, group?: string) => void;
+  spawnRawShell: (cwd: string, cols?: number, rows?: number, name?: string, group?: string) => void;
   restartShell: (sessionId: string, cols?: number, rows?: number) => void;
   resumeSession: (resumeSessionId: string, cwd: string, cols?: number, rows?: number) => void;
   sendInput: (ovrId: string, data: string) => void;
@@ -204,17 +204,17 @@ export function useTerminal(
   }, []);
 
   const spawnSession = useCallback(
-    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude') => {
+    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude', group?: string) => {
       pendingLocalSpawnsRef.current += 1;
-      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider });
+      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider, group });
     },
     [sendMessage]
   );
 
   const spawnRawShell = useCallback(
-    (cwd: string, cols = 80, rows = 24, name?: string) => {
+    (cwd: string, cols = 80, rows = 24, name?: string, group?: string) => {
       pendingLocalSpawnsRef.current += 1;
-      sendMessage({ type: 'terminal:spawn-raw', cwd, cols, rows, name });
+      sendMessage({ type: 'terminal:spawn-raw', cwd, cols, rows, name, group });
     },
     [sendMessage]
   );

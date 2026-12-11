@@ -1671,7 +1671,7 @@ const currentDisplayName =
                           onKeyDown={handleEditKeyDown}
                           onBlur={commitEdit}
                           autoFocus
-                          maxLength={60}
+                          maxLength={80}
                         />
                         <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={commitEdit} title="Save">✓</button>
                         <button className={`${styles.nameBtn} ${styles.nameBtnVisible}`} onClick={() => setIsEditing(false)} title="Cancel">✕</button>
@@ -2488,10 +2488,13 @@ const currentDisplayName =
                     <div className={styles.contextTop}>
                       {room?.gitBranch && (
                         <div className={styles.contextBranch}>
-                          <div className={styles.contextBranchRow}>
+                          {/* Sync status sits on the label's line, so the badge row stays alone. */}
+                          <div className={styles.contextBranchHead}>
                             <span className={styles.contextLabel}>Branch</span>
-                            {branchBadge}
                             <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
+                          </div>
+                          <div className={styles.contextBranchRow}>
+                            {branchBadge}
                           </div>
                         </div>
                       )}

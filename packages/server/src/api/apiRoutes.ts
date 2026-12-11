@@ -44,7 +44,8 @@ import { getBrainContext, invalidateBrainCache, pruneMemoryIndex } from '../brai
 import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
 import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
-import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, type TodoOwner } from '../session/pins.js';
+import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
+import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
 import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
@@ -509,6 +510,17 @@ export function registerApiRoutes(
     else stateManager.setSessionPins(t.ovrId, pins);
   };
 
+  // Step groups (bin/ovr todo steps): a script's checklist as read-only agent TODOs.
+  registerTodoGroupRoutes(app, {
+    resolveSession: (src) => {
+      const t = resolvePinTarget(src);
+      if ('error' in t) return t;
+      if (t.kind !== 'session') return { status: 400, error: 'ptyId, overlordId or sessionId required' };
+      return { ovrId: t.ovrId, pins: t.pins };
+    },
+    savePins: (ovrId, pins) => { stateManager.setSessionPins(ovrId, pins); },
+  });
+
   app.get('/api/pins', (req, res) => {
     const t = resolvePinTarget(req.query as Record<string, unknown>);
     if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
@@ -539,6 +551,8 @@ export function registerApiRoutes(
     if (!hasDone && !hasOwner) { res.status(400).json({ error: 'done or owner required' }); return; }
     if (hasDone && typeof body.done !== 'boolean') { res.status(400).json({ error: 'done must be a boolean' }); return; }
     if (hasOwner && !isTodoOwner(body.owner)) { res.status(400).json({ error: 'owner must be user or agent' }); return; }
+    const stepGroup = groupOfPin(t.pins, req.params.pinId);
+    if (stepGroup !== undefined) { res.status(409).json({ error: `managed by group ${stepGroup} — its script ticks it, not the TODO list` }); return; }
     let result: { pins: Pin[]; pin: Pin } | undefined = { pins: t.pins ?? [], pin: undefined as unknown as Pin };
     if (hasOwner) result = setPinOwner(result.pins, req.params.pinId, body.owner as TodoOwner);
     if (result && hasDone) result = setPinDone(result.pins, req.params.pinId, body.done as boolean, body.by === 'agent' ? 'agent' : 'user');
@@ -550,6 +564,8 @@ export function registerApiRoutes(
   app.delete('/api/pins/:pinId', (req, res) => {
     const t = resolvePinTarget(req.query as Record<string, unknown>);
     if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    const stepGroup = groupOfPin(t.pins, req.params.pinId);
+    if (stepGroup !== undefined) { res.status(409).json({ error: `managed by group ${stepGroup} — remove the whole group instead` }); return; }
     const next = removePin(t.pins, req.params.pinId);
     if (!next) { res.status(404).json({ error: 'pin not found' }); return; }
     savePins(t, next);

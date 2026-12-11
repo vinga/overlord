@@ -21,7 +21,8 @@ interface RoomTabsProps {
   sessionCounts?: Record<string, number>;
   onHide?: (roomId: string, cwd: string) => void;
   /** Hover "+" on a room row: open the New session dialog for that room's folder. */
-  onNewSession?: (cwd: string) => void;
+  /** `group` set: the group head's "+" — the new session is filed under it. */
+  onNewSession?: (cwd: string, group?: string) => void;
   /** The scrolling grid container — tabs scroll it and track which room is on top. */
   scrollRef: React.RefObject<HTMLDivElement>;
   /** Drag-to-reorder: moves `draggedId` in front of `targetId` (shared room order). */
@@ -615,6 +616,8 @@ export const RoomTabs = React.memo(function RoomTabs({
                 const waiting = dots.some(d => d.status === 'unseen');
                 return (
                   <span key={`g:${g}`} className={`${styles.group} ${builtIn ? styles.groupInactive : ''}`} data-group={builtIn ? 'inactive' : g}>
+                    {/* Head and "+" share a row, so the "+" sits right after the group name. */}
+                    <span className={styles.groupHeadRow}>
                     {!builtIn && renaming === key ? (
                       <input className={styles.groupRename} autoFocus defaultValue={g} maxLength={40}
                         aria-label={`Rename group ${g}`}
@@ -640,6 +643,16 @@ export const RoomTabs = React.memo(function RoomTabs({
                         {gFolded && waiting && <span className={styles.groupWaiting} aria-label="waiting for input" />}
                       </button>
                     )}
+                    {!builtIn && onNewSession && renaming !== key && (
+                      <button type="button" className={`${styles.newBtn} ${styles.groupNewBtn}`}
+                        title={`New session in ${g}`} aria-label={`New session in group ${g}`} draggable={false}
+                        onClick={e => { e.stopPropagation(); onNewSession(t.cwd, g); }}>
+                        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                          <path d="M8 3v10M3 8h10" />
+                        </svg>
+                      </button>
+                    )}
+                    </span>
                     {!gFolded && <span className={styles.groupBody}>{dots.map(renderDot)}</span>}
                   </span>
                 );

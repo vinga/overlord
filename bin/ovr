@@ -27,6 +27,14 @@ Commands:
   todo done <id> [--room]        Check an item off (marked as done by the agent)
   todo undo <id> [--room]        Uncheck it
   todo rm <id> [--room]          Remove it
+  todo steps <group> [--title T] [--file F]
+                                 Show a script's step checklist as one read-only,
+                                 collapsible group in this session's TODO list.
+                                 Reads a JSON array from stdin (or F):
+                                 [{"id","title","status":"open|done|skipped","note"?}]
+                                 Sends the whole list each time; same <group>
+                                 replaces. Waits at most 2 s.
+  todo steps <group> --clear     Remove the group
   room ls                        List rooms (id, name, sessions, folder); * = this
                                  session's room
   room move <room>               Show this session in another room. <room> is a
@@ -91,7 +99,7 @@ merge() { python3 -c 'import json,sys; a=json.loads(sys.argv[1]); a.update(json.
 call() {
   local method=$1 path=$2 data=$3 out code
   if [ -n "$data" ]; then
-    out=$(curl -sS -w '\n%{http_code}' -X "$method" "$BASE$path" -H 'Content-Type: application/json' --data-binary "$data" 2>&1)
+    out=$(curl -sS ${MAXTIME:+--max-time "$MAXTIME"} -w '\n%{http_code}' -X "$method" "$BASE$path" -H 'Content-Type: application/json' --data-binary "$data" 2>&1)
   else
     out=$(curl -sS -w '\n%{http_code}' -X "$method" "$BASE$path" 2>&1)
   fi
@@ -174,10 +182,13 @@ for p in d["pins"]: print("\t".join([p["id"], p["kind"], p["title"], p["url"]]))
 
 cmd_todo() {
   local sub=$1; shift || true
-  local room="" text="" owner=""
+  local room="" text="" owner="" title="" file="" clear=""
   while [ $# -gt 0 ]; do
     case $1 in
       --room) room=1 ;;
+      --title) [ $# -ge 2 ] || die "--title needs a value"; title=$2; shift ;;
+      --file) [ $# -ge 2 ] || die "--file needs a value"; file=$2; shift ;;
+      --clear) clear=1 ;;
       --agent) owner=agent ;;
       --user) owner=user ;;
       --session) [ $# -ge 2 ] || die "--session needs a value"; SESSION_OVERRIDE=$2; shift ;;
@@ -203,7 +214,10 @@ import json,sys
 want=sys.argv[1]
 todos=[p for p in json.load(sys.stdin)["pins"] if p["kind"]=="todo" and (not want or (p.get("owner") or "user")==want)]
 if not todos: print("no TODOs")
-for p in todos: print("%s\t[%s] @%-5s %s" % (p["id"], "x" if p.get("done") else " ", p.get("owner") or "user", p["text"]))' "$owner" ;;
+for p in todos:
+    mark = "x" if p.get("done") else "-" if p.get("skipped") else " "
+    group = "%s: " % (p.get("groupTitle") or p["group"]) if p.get("group") else ""
+    print("%s\t[%s] @%-5s %s%s" % (p["id"], mark, p.get("owner") or "user", group, p["text"]))' "$owner" ;;
     assign)
       local id=${text%% *} who=${text#* }
       { [ -n "$id" ] && [ "$id" != "$text" ]; } || who=$owner
@@ -219,8 +233,22 @@ for p in todos: print("%s\t[%s] @%-5s %s" % (p["id"], "x" if p.get("done") else 
       [ -n "$text" ] || die "usage: $PROG todo rm <id> [--room]"
       call DELETE "/api/pins/$text?$(to_query "$t")" >/dev/null || exit $?
       echo "removed $text" ;;
+    steps)
+      [ -n "$text" ] || die "usage: $PROG todo steps <group> [--title T] [--file F] < items.json"
+      [ -z "$room" ] || die "step groups are per session"
+      local items='[]'
+      if [ -z "$clear" ]; then
+        if [ -n "$file" ]; then items=$(cat "$file") || exit 1; else items=$(cat); fi
+      fi
+      local body; body=$(python3 -c 'import json,sys
+items = json.loads(sys.argv[3])
+if not isinstance(items, list): sys.exit("items must be a JSON array")
+print(json.dumps({"group": sys.argv[1], "title": sys.argv[2] or None, "items": items}))' "$text" "$title" "$items") \
+        || die "items: expected a JSON array of {id, title, status, note?}"
+      local r; r=$(MAXTIME=2 call PUT /api/todos/group "$(merge "$t" "$body")") || exit $?
+      printf '%s' "$r" | python3 -c 'import json,sys; n=json.load(sys.stdin)["count"]; print("steps %s: %s" % (sys.argv[1], "%d shown" % n if n else "removed"))' "$text" ;;
     ""|-h|--help|help) usage ;;
-    *) die "unknown todo command: $sub (add|ls|assign|done|undo|rm)" ;;
+    *) die "unknown todo command: $sub (add|ls|assign|done|undo|rm|steps)" ;;
   esac
 }
 

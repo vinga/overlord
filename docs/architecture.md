@@ -286,12 +286,38 @@ row; click it to hand the item over). Ownership is a label only — anyone check
 item belongs to the active tab's owner (All → user). Agent side: `ovr todo add --agent`,
 `ovr todo ls --agent|--user`, `ovr todo assign <id> agent|user`.
 
+### Step groups
+
+A script's step checklist (a skill's per-phase steps) shown in the session's TODO list as
+one collapsible, read-only group — so the agent does not print the list in chat.
+
+```
+script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, session from $OVERLORD_PTY_ID)
+       ─► PUT /api/todos/group { ptyId | overlordId | sessionId, group, title?, items }
+            items: [{ id, title, status: open|done|skipped, note? }]   0..60, in display order
+       ─► replaceTodoGroup ─► OverlordSession.pins ─► Session.pins in snapshot
+```
+
+- Steps are TODO pins (`owner: 'agent'`) with `group`, `groupTitle`, `skipped`, `note`;
+  pin id `grp-<group>-<itemId>`, text `<itemId> <title>`. No second store.
+- Full replace on every call: a lost call heals on the next, `items: []` (`--clear`)
+  removes the group, the same `group` with a new `title` is the next phase. Max 5 groups
+  per session; steps count toward neither the 50 TODOs nor the 30 pins. Session only.
+- Read-only elsewhere: `PATCH` / `DELETE /api/pins/:id` on a step answer 409, so
+  `ovr todo done` refuses it. The script's own state file stays the single truth.
+- UI: `TodoGroup` (`client/src/components/TodoGroup.tsx`) — collapsed: label, `N of M`,
+  the next step (first open one); expanded: every step with ✅ ⏭️ ▶️ ⬜ and its note.
+  Desktop: on top of `TodoList` (All and Agent tabs, counted in both), × removes the group. Phone: the
+  details sheet's "To do" section, re-read every 5 s while a group is shown.
+- Route in `server/src/api/todoGroupRoutes.ts`, logic in `session/pins.ts`.
+
 ## Moving sessions between rooms
 
 A room is a folder: sessions are grouped by `cwd`. A session can be shown in another
 room without touching its process — the move is **logical**.
 
 - **Optional group:** Move to room offers the destination’s existing groups (from `GET /api/rooms`). `POST /api/sessions/room` accepts `group`: omit to preserve the current group, `null` to ungroup, or an existing destination group name. The room and group are saved together; a vanished group returns 409 without moving the session.
+- **New session in a group:** the "+" on a group head in the room list (`RoomTabs`, hover) opens the spawn dialog for that room; `terminal:spawn` / `terminal:spawn-raw` carry `group` (≤ 40 chars). Claude: queued as spawn metadata (`pendingSpawnMetadata`), patched when the record lands; Codex, Antigravity, OpenCode and shells: `setSessionGroup` right after the record is created. External terminal modes ignore it.
 - **Storage:** `OverlordSession.roomCwd` (absent = home room). It lives on the overlord
   record, so it survives `/clear`, `/compact`, resume and restart.
 - **Grouping:** `getSnapshot` groups by `roomCwd ?? cwd`, reading overrides in its

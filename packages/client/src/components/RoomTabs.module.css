@@ -420,8 +420,13 @@
   flex-direction: column;
   margin-top: 2px;
 }
+.groupHeadRow { display: flex; align-items: center; min-width: 0; gap: 2px; }
+/* The group "+" shows only while its own head row is hovered, not the whole room. */
+.tab:hover .groupNewBtn, .tab:focus-within .groupNewBtn { opacity: 0; }
+.tab .groupHeadRow:hover .groupNewBtn, .tab .groupNewBtn:focus-visible { opacity: 1; }
 .groupHead {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 5px;
   height: 20px;

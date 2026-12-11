@@ -49,6 +49,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
 
+**Step groups:** `bin/ovr todo steps <group> --title T < items.json` → `PUT /api/todos/group` → a script's checklist as a read-only, collapsible group of agent TODO pins (`TodoGroup`). See `docs/architecture.md#step-groups`.
+
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 
 **Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.

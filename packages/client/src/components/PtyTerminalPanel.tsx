@@ -230,7 +230,7 @@ export function PtyTerminalPanel({
                 onKeyDown={handleEditKey}
                 onBlur={commitEdit}
                 autoFocus
-                maxLength={60}
+                maxLength={80}
               />
               <button className={styles.iconBtn} onClick={commitEdit} title="Save">✓</button>
               <button className={styles.iconBtn} onClick={() => setIsEditing(false)} title="Cancel">✕</button>
