@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ovr-restart — restart the Overlord dev server (and optionally the client).
-# macOS / Linux, bash 3.2+. Needs python3 (to detach) and lsof.
+# macOS / Linux: bash 3.2+, python3 (to detach) and lsof.
+# Windows (Git Bash): powershell (to detach), netstat and taskkill. Windows has
+# no signals, so the old server is force-killed and auto-resume works from the
+# live-pty.json heartbeat, as after a crash.
 #
 # The one way to restart. Safe to run from a session embedded in Overlord:
 # stopping the server kills every embedded PTY and its whole process tree, so
@@ -8,8 +11,15 @@
 # (reparented to init, outside that tree). The caller may die mid-wait — the
 # restart still completes and leaves its result in $RESULT.
 
+# The Windows worker is started by WMI with the user's plain environment: no
+# MSYS tools on PATH. Fix PATH before anything below calls one — ROOT used to
+# be computed with a missing `dirname`, came out as "/" (= the Git install
+# folder) and npm then failed there with ENOENT package.json.
+case "$OSTYPE" in msys*|cygwin*) export PATH="/usr/bin:/mingw64/bin:$PATH" ;; esac
+
 PROG=${0##*/}
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+case "$0" in */*) BIN_DIR=${0%/*} ;; *) BIN_DIR=. ;; esac
+ROOT=$(cd "$BIN_DIR/.." && pwd)
 RESULT=/tmp/overlord-restart-result.txt
 STAMP=/tmp/overlord-restart.last
 LOCK=/tmp/overlord-restart.lock
@@ -47,7 +57,11 @@ Each attempt's server output is also kept in $ATTEMPT_DIR (last $KEEP_ATTEMPTS).
 EOF
 }
 
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+# GNU stat first: there "stat -f" means filesystem info and succeeds with junk.
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+
+# $OSTYPE, not uname: the Windows worker starts with no MSYS tools on PATH.
+case "$OSTYPE" in msys*|cygwin*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
 
 # ── detached worker ──────────────────────────────────────────────────────────
 if [ "$1" = "__run" ]; then
@@ -57,19 +71,31 @@ if [ "$1" = "__run" ]; then
   # Only the process LISTENING on the port. A bare `lsof -ti:3173` also lists
   # every client connected to it — Vite proxies /api and /ws to 3173, so a
   # server-only restart used to kill the client too and leave 5173 dead.
-  listeners() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null; }
+  if [ "$WINDOWS" = 1 ]; then
+    # Windows pids, from netstat's LISTENING rows for the port.
+    listeners() {
+      # Plain -ano: "-p TCP" leaves out IPv6 ([::1]:5173).
+      netstat -ano 2>/dev/null | tr -d '\r' \
+        | awk -v port=":$1" '$1 == "TCP" && $4 == "LISTENING" &&substr($2, length($2) - length(port) + 1) == port { print $5 }' | sort -u
+    }
+    # No SIGTERM on Windows: force-kill the listener and its tree (its PTYs).
+    killpids() { for pid in $2; do taskkill //F //T //PID "$pid" >/dev/null 2>&1; done; }
+  else
+    listeners() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null; }
+    killpids() { kill "$1" $2 2>/dev/null; }
+  fi
 
   # SIGTERM first: the server records its live sessions for auto-resume on the
   # way down. Give it up to 10s before SIGKILL — under load its event loop can
   # take seconds to reach the signal handler.
-  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill $pids 2>/dev/null; done
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && killpids -TERM "$pids"; done
   for i in $(seq 1 100); do
     busy=0
     for p in $ports; do [ -n "$(listeners "$p")" ] && busy=1; done
     [ "$busy" = 0 ] && break
     sleep 0.1
   done
-  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; done
+  for p in $ports; do pids=$(listeners "$p"); [ -n "$pids" ] && killpids -9 "$pids"; done
 
   mkdir -p "$ATTEMPT_DIR"
   attempt="$ATTEMPT_DIR/server-$(date '+%Y%m%d-%H%M%S').log"
@@ -93,12 +119,22 @@ if [ "$1" = "__run" ]; then
     fi
     started_pid=$!
   }
+  started_at=$(date +%s)
   start "$SERVER_LOG" packages/server "$attempt"
   server_root=$started_pid
   [ "$with_client" = 1 ] && start "$CLIENT_LOG" packages/client
 
   # Is <pid> a descendant of <root>? Walks parent pids up to init.
   descends() { # <pid> <root>
+    if [ "$WINDOWS" = 1 ]; then
+      # MSYS pids do not line up with the Windows parent chain ($! and
+      # /proc/*/winpid name stub processes that are not the server's parents),
+      # so ancestry cannot be checked. Instead: the listener was created after
+      # this attempt began. The port was freed above and $LOCK admits one
+      # restart at a time, so only a hand-started server could slip in.
+      powershell.exe -NoProfile -NonInteractive -Command "\$w = Get-CimInstance Win32_Process -Filter 'ProcessId=$1'; if (\$w -and ([DateTimeOffset]\$w.CreationDate).ToUnixTimeSeconds() -ge $started_at) { exit 0 }; exit 1" >/dev/null 2>&1
+      return
+    fi
     p=$1
     while [ -n "$p" ] && [ "$p" -gt 1 ]; do
       [ "$p" = "$2" ] && return 0
@@ -118,7 +154,7 @@ if [ "$1" = "__run" ]; then
   if [ "$code" = "200" ]; then
     # A 200 alone does not say whose server it is: another restart may have
     # brought one up meanwhile, which used to be reported as this one's.
-    listener=$(lsof -ti:3173 -sTCP:LISTEN 2>/dev/null | head -1)
+    listener=$(listeners 3173 | head -1)
     if [ -n "$listener" ] && descends "$listener" "$server_root"; then
       echo "server:200" > "$RESULT"
     else
@@ -159,11 +195,21 @@ fi
 touch "$STAMP"
 rm -f "$RESULT"
 
-python3 - "$0" "$with_client" <<'PY' || { rmdir "$LOCK" 2>/dev/null; echo "$PROG: could not detach" >&2; exit 1; }
+detach_failed() { rmdir "$LOCK" 2>/dev/null; echo "$PROG: could not detach" >&2; exit 1; }
+if [ "$WINDOWS" = 1 ]; then
+  # Created by the WMI service: outside this shell's process tree and job, so
+  # killing the server's tree (this shell included) leaves the worker running.
+  cmdline="\"$(cygpath -w /usr/bin/bash.exe)\" \"$(cygpath -m "$ROOT/bin/$PROG")\" __run $with_client"
+  OVR_CMDLINE=$cmdline OVR_CWD=$(cygpath -w "$ROOT") powershell.exe -NoProfile -NonInteractive -Command \
+    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:OVR_CMDLINE; CurrentDirectory = $env:OVR_CWD }; if ($r.ReturnValue -ne 0) { exit 1 }' \
+    >/dev/null 2>&1 || detach_failed
+else
+  python3 - "$0" "$with_client" <<'PY' || detach_failed
 import subprocess, sys
 subprocess.Popen(['/bin/bash', sys.argv[1], '__run', sys.argv[2]], start_new_session=True,
     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 PY
+fi
 
 # If this shell lives inside Overlord it is killed about here. That is fine.
 wait_until=$(( $(date +%s) + START_TIMEOUT + 15 ))

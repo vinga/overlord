@@ -23,7 +23,7 @@ lsof -nP -iTCP:5173 -sTCP:LISTEN
 
 Treat `server:200` as the single source of truth. Bridge `ENOENT` spam in the log from stale pipes is normal and does NOT mean the server failed to start — check for `Overlord server listening on http://localhost:3173` in the log instead.
 
-## macOS
+## macOS, Linux and Windows (Git Bash)
 
 Run the one script — do not copy it, inline it, or write a variant:
 
@@ -56,29 +56,13 @@ truncates `/tmp/overlord-server.log` cannot erase why an attempt failed.
 
 ## Windows
 
-```bash
-# Kill ONLY processes on ports 3173 and 5173 (not all node processes!)
-powershell -Command "
-  @(3173, 5173) | ForEach-Object {
-    \$port = \$_
-    Get-NetTCPConnection -LocalPort \$port -State Listen -ErrorAction SilentlyContinue |
-      Where-Object { \$_.OwningProcess -gt 0 } |
-      ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }
-  }
-  Write-Host 'Ports cleared'
-"
+Same script, run from Git Bash: `bin/ovr-restart` / `bin/ovr-restart --client`. Do not kill
+ports by hand and start the server from your own shell — in an embedded session that shell dies
+with the server and the start line never runs. The script detaches through WMI instead
+(`Win32_Process.Create`, outside the server's process tree). Windows has no SIGTERM, so the old
+server is force-killed (`taskkill /F /T`) and sessions come back from the `live-pty.json`
+heartbeat. `/tmp` here is Git Bash's temp folder (`cygpath -w /tmp` shows where).
 
-sleep 2
-
-# Start server (no watch — won't auto-restart on file changes)
-cd C:/projekty/overlord && npm run dev --workspace=packages/server > C:/tmp/overlord-server.log 2>&1 &
-
-sleep 1
-
-# Start client (Vite HMR handles client changes automatically)
-cd C:/projekty/overlord/packages/client && C:/projekty/overlord/node_modules/.bin/vite.cmd > C:/tmp/overlord-client.log 2>&1 &
-
-sleep 4
-echo "Server: http://localhost:3173  |  Client: http://localhost:5173"
-echo "Logs: C:/tmp/overlord-server.log and C:/tmp/overlord-client.log"
-```
+The user's own launcher, outside agents: `overlord` (`overlord.bat` / `bin/ovr-start.mjs`) stops
+whatever listens on 3173/5173 and starts both, no cooldown — do not use it from an agent; it skips
+the cooldown and the `server:200` attribution.
