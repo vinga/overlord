@@ -121,9 +121,7 @@ jq -r '.lineage.history[].transcriptPath // empty' "$SESS_DIR/$OVR.json"
 **Search conversation content across sessions — use the API, not grep.** Overlord runs Claude,
 Codex, OpenCode and Antigravity sessions; only Claude's transcripts live in `~/.claude/projects`,
 so grepping there silently misses every other provider. The server resolves each session's real
-transcript. `/api/search/sources` indexes Claude and Codex transcripts only — Antigravity lines are
-not parsed yet — so always also run `/api/search`, which scans the in-memory feed of every live
-session, Antigravity included:
+transcript, whatever the provider (Claude, Codex, Antigravity):
 
 ```bash
 # Which sessions (live and closed, not archived) mention the phrase, and where:
@@ -309,8 +307,8 @@ nothing. The link looks fine and quietly does half its job. Copy the format abov
   `~/.claude/projects/`. Mutations go through the API endpoints above.
 - Prefer record fields (`intent`, `proposedName`, `jiraKeys`) before searching transcripts — records
   are small, transcripts can be hundreds of MB. Always `tail -c` large transcripts.
-- Search conversation text through `/api/search/sources` + `/api/search` (and `/api/archive/search`
-  for archived work), never by grepping `~/.claude/projects` alone — that covers Claude sessions only.
+- Search conversation text through `/api/search/sources` (and `/api/archive/search` for archived
+  work), never by grepping `~/.claude/projects` alone — that covers Claude sessions only.
 - Cross-check freshness with file mtime, not `lastActivity`.
 - `sessionId` (Claude UUID) and `overlordId` (ovr-XXXX) are different keys — inject/screen and the
   icon **PUT** take the former, links/records/plans the latter. (Spawn needs neither — pass `icon`
