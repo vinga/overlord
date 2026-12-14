@@ -40,6 +40,32 @@ export function replaceAskLinks(doc: Document, root: HTMLElement): void {
   });
 }
 
+/** The trimmed text of every user message in a feed: the prompts already sent. */
+export function sentUserTexts(
+  ...feeds: ReadonlyArray<ReadonlyArray<{ kind?: string; role?: string; content?: string }> | undefined>
+): Set<string> {
+  const set = new Set<string>();
+  for (const feed of feeds) {
+    for (const item of feed ?? []) {
+      if (item.kind === 'message' && item.role === 'user' && item.content) set.add(item.content.trim());
+    }
+  }
+  return set;
+}
+
+/** Mark chips whose prompt is already in the conversation (`askLinkUsed`), the
+ *  way a browser shows a visited link. Applied after render, not baked into the
+ *  HTML: renderMarkdown caches by text alone, shared across sessions. A used
+ *  chip still sends on click. */
+export function markUsedAskLinks(root: ParentNode, sent: ReadonlySet<string>): void {
+  root.querySelectorAll<HTMLElement>('.askLink[data-ask-prompt]').forEach((btn) => {
+    const prompt = btn.getAttribute('data-ask-prompt') ?? '';
+    const used = sent.has(prompt.trim());
+    btn.classList.toggle('askLinkUsed', used);
+    btn.setAttribute('title', used ? `Sent — click to send again: ${prompt}` : `Send: ${prompt}`);
+  });
+}
+
 /** Delegated-click helper: the prompt of a clicked, in-scope chip, or null. */
 export function clickedAskPrompt(target: EventTarget | null): string | null {
   const node = target as Node | null;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { askPrompt, clickedAskPrompt } from '../askLink';
+import { askPrompt, clickedAskPrompt, markUsedAskLinks, sentUserTexts } from '../askLink';
 import { renderMarkdown as renderFeed } from '../../components/detail/markdown';
 import { renderMarkdown as renderPhone } from '../renderMarkdown';
 
@@ -47,5 +47,28 @@ describe('clickedAskPrompt', () => {
     expect(clickedAskPrompt(btn)).toBeNull();
     root.setAttribute('data-ask-scope', '');
     expect(clickedAskPrompt(btn.firstChild)).toBe('go on');
+  });
+});
+
+describe('used chips', () => {
+  it('collects the trimmed text of user messages only', () => {
+    const sent = sentUserTexts(
+      [{ kind: 'message', role: 'user', content: ' go on \n' }, { kind: 'message', role: 'assistant', content: 'no' }],
+      undefined,
+      [{ kind: 'tool', content: 'ls' }],
+    );
+    expect([...sent]).toEqual(['go on']);
+  });
+
+  it('marks a chip whose prompt was sent, and unmarks it when it was not', () => {
+    const root = parse(renderFeed('[Go](ask:go%20on) or [Stop](ask:stop)'));
+    markUsedAskLinks(root, new Set(['go on']));
+    const [go, stop] = root.querySelectorAll<HTMLElement>('.askLink');
+    expect(go.classList.contains('askLinkUsed')).toBe(true);
+    expect(go.title).toBe('Sent — click to send again: go on');
+    expect(stop.classList.contains('askLinkUsed')).toBe(false);
+    markUsedAskLinks(root, new Set());
+    expect(go.classList.contains('askLinkUsed')).toBe(false);
+    expect(go.title).toBe('Send: go on');
   });
 });

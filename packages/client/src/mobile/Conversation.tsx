@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/renderMarkdown';
-import { clickedAskPrompt } from '../lib/askLink';
+import { clickedAskPrompt, markUsedAskLinks } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { harnessLabel } from '../lib/harnessText';
@@ -276,6 +276,13 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
       .filter(p => !userTexts.has(p.text.trim()) && now - p.at < PENDING_TTL_MS)
       .map(p => ({ kind: 'user', key: `p${p.at}`, text: p.text, pending: true }));
   }, [pending, userTexts]);
+
+  // `ask:` chips already sent (echoed or still pending) show as used.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    markUsedAskLinks(el, new Set([...userTexts, ...pending.map(p => p.text.trim())]));
+  }, [userTexts, pending, blocks]);
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;

@@ -56,7 +56,7 @@ import { MetaRefreshButton, PermissionPrompt, STATE_COLORS, StateBadge, VoiceLan
 import { SubagentsTab } from './detail/SubagentsTab';
 import { DetailsTab } from './detail/DetailsTab';
 import { useOlderFeed } from './detail/useOlderFeed';
-import { clickedAskPrompt } from '../lib/askLink';
+import { clickedAskPrompt, markUsedAskLinks, sentUserTexts } from '../lib/askLink';
 export { linkifyPaths } from './detail/markdown';
 export { setJiraProjects } from './detail/markdown';
 interface PtyHandlers {
@@ -198,6 +198,8 @@ export function DetailPanel({
   const [fileEditorTarget, setFileEditorTarget] = useState<{ path: string; line?: number } | null>(null);
   // `ask:` chips in assistant messages send through the composer's path.
   const sendTextRef = useRef<(text: string) => boolean>(() => false);
+  /** Prompts sent from chips in this panel, before the feed echoes them. */
+  const clickedAskRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ path: string; line?: number }>).detail;
@@ -208,7 +210,13 @@ export function DetailPanel({
       if (askPrompt) {
         e.preventDefault();
         e.stopPropagation();
-        sendTextRef.current(askPrompt);
+        if (sendTextRef.current(askPrompt)) {
+          // Marked now; the feed's echo of the message keeps it marked.
+          clickedAskRef.current.add(askPrompt.trim());
+          const node = e.target as Node | null;
+          const el = node?.nodeType === 3 ? node.parentElement : (node as Element | null);
+          el?.closest?.('.askLink')?.classList.add('askLinkUsed');
+        }
         return;
       }
       const copyBtn = (e.target as HTMLElement | null)?.closest('.codeCopyBtn') as HTMLElement | null;
@@ -677,6 +685,19 @@ const currentDisplayName =
       }
     });
   }, [jiraKeySet, selectedSession?.jiraKeys, prRefSet, selectedSession?.activityFeed, extraFeed, activeTab, transcriptRef]);
+
+  // `ask:` chips already sent in this session show as used, like a visited link.
+  useEffect(() => { clickedAskRef.current = new Set(); }, [selectedSession?.sessionId]);
+  const sentAskTexts = useMemo(
+    () => sentUserTexts(extraFeed, selectedSession?.activityFeed),
+    [extraFeed, selectedSession?.activityFeed],
+  );
+  useEffect(() => {
+    const root = transcriptRef.current;
+    if (!root) return;
+    const sent = new Set([...sentAskTexts, ...clickedAskRef.current]);
+    markUsedAskLinks(root, sent);
+  }, [sentAskTexts, activeTab, transcriptRef]);
 
   // Recompute jump pill state when transcript tab or target changes
   useEffect(() => {
