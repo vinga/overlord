@@ -309,6 +309,10 @@ script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, sess
   the next step (first open one); expanded: every step with ✅ ⏭️ ▶️ ⬜ and its note.
   Desktop: on top of `TodoList` (All and Agent tabs, counted in both), × removes the group. Phone: the
   details sheet's "To do" section, re-read every 5 s while a group is shown.
+- A script need not know `ovr`: `bin/ovr-steps-hook` reads `{ phase, steps }` (or
+  `{ title, items }`) on stdin and shows it as group `hy-deliver`; silent, always exit 0.
+  `bin/install-agent-defaults --apply` links it as `~/.claude/PLANS/.hooks/steps-changed`,
+  the file a checklist script runs after each change when it exists.
 - Route in `server/src/api/todoGroupRoutes.ts`, logic in `session/pins.ts`.
 
 ## Moving sessions between rooms

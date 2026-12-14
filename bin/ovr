@@ -32,6 +32,7 @@ Commands:
                                  collapsible group in this session's TODO list.
                                  Reads a JSON array from stdin (or F):
                                  [{"id","title","status":"open|done|skipped","note"?}]
+                                 or an object {"phase"|"title", "steps"|"items"}.
                                  Sends the whole list each time; same <group>
                                  replaces. Waits at most 2 s.
   todo steps <group> --clear     Remove the group
@@ -241,10 +242,13 @@ for p in todos:
         if [ -n "$file" ]; then items=$(cat "$file") || exit 1; else items=$(cat); fi
       fi
       local body; body=$(python3 -c 'import json,sys
-items = json.loads(sys.argv[3])
+items, title = json.loads(sys.argv[3]), sys.argv[2]
+if isinstance(items, dict):
+    title = title or items.get("title") or items.get("phase") or ""
+    items = items.get("items", items.get("steps"))
 if not isinstance(items, list): sys.exit("items must be a JSON array")
-print(json.dumps({"group": sys.argv[1], "title": sys.argv[2] or None, "items": items}))' "$text" "$title" "$items") \
-        || die "items: expected a JSON array of {id, title, status, note?}"
+print(json.dumps({"group": sys.argv[1], "title": str(title) or None, "items": items}))' "$text" "$title" "$items") \
+        || die "items: expected a JSON array of {id, title, status, note?}, or {title|phase, items|steps}"
       local r; r=$(MAXTIME=2 call PUT /api/todos/group "$(merge "$t" "$body")") || exit $?
       printf '%s' "$r" | python3 -c 'import json,sys; n=json.load(sys.stdin)["count"]; print("steps %s: %s" % (sys.argv[1], "%d shown" % n if n else "removed"))' "$text" ;;
     ""|-h|--help|help) usage ;;

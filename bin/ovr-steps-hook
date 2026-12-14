@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# ovr-steps-hook — show a script's step checklist in the Overlord session it runs in.
+#
+# Meant to be linked as a "steps changed" hook of a checklist script (see
+# install-agent-defaults): the script runs it after every change with
+#   {"phase": "<title>", "steps": [{id, title, status: open|done|skipped, note?}]}
+# on stdin. Outside an Overlord session, or with the server down, it does nothing.
+# Never fails and never prints: the caller's command must not notice it.
+BIN="$(cd "$(dirname "$(readlink "$0" 2>/dev/null || echo "$0")")" && pwd)"
+"$BIN/ovr" todo steps "${OVR_STEPS_GROUP:-hy-deliver}" >/dev/null 2>&1
+exit 0
