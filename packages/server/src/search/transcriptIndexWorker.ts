@@ -72,6 +72,29 @@ function classifyCodex(d: Record<string, unknown>, sink: Sink): void {
   }
 }
 
+/** Antigravity (`agy`) `transcript_full.jsonl` step. Mirrors what
+ *  session/antigravityTranscript.ts shows in the feed — kept inline because
+ *  this worker must stay import-free (see transcriptIndex.ts). GENERIC steps
+ *  are tool output and, like Claude's tool_result, are not indexed. */
+function classifyAntigravity(d: Record<string, unknown>, sink: Sink): void {
+  if (d.type === 'USER_INPUT') {
+    if (typeof d.source === 'string' && !d.source.startsWith('USER')) return;
+    if (typeof d.content !== 'string') return;
+    const m = d.content.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+    const text = m ? m[1] : d.content.replace(/<ADDITIONAL_METADATA>[\s\S]*?(<\/ADDITIONAL_METADATA>|$)/g, '');
+    if (text.trim()) sink('you', text);
+    return;
+  }
+  if (d.type === 'PLANNER_RESPONSE') {
+    if (typeof d.content === 'string' && d.content.trim()) sink('agent', d.content);
+    if (Array.isArray(d.tool_calls)) {
+      for (const call of d.tool_calls as Array<Record<string, unknown>>) {
+        if (call && typeof call.name === 'string') sink('tool', toolText(call.name, call.args));
+      }
+    }
+  }
+}
+
 /** Index one JSONL line into `sink`. Unknown shapes and bad JSON are skipped. */
 export function classifyLine(line: string, sink: Sink): void {
   if (!line) return;
@@ -80,6 +103,7 @@ export function classifyLine(line: string, sink: Sink): void {
   if (!d || typeof d !== 'object') return;
   const rec = d as Record<string, unknown>;
   if (rec.type === 'response_item') classifyCodex(rec, sink);
+  else if (rec.type === 'USER_INPUT' || rec.type === 'PLANNER_RESPONSE') classifyAntigravity(rec, sink);
   else classifyClaude(rec, sink);
 }
 

@@ -118,7 +118,33 @@ jq -r '.lineage.currentSessionId as $sid | (.cwd | gsub("/"; "-")) as $slug
 jq -r '.lineage.history[].transcriptPath // empty' "$SESS_DIR/$OVR.json"
 ```
 
-**Grep transcript content, mapped back to sessions:**
+**Search conversation content across sessions — use the API, not grep.** Overlord runs Claude,
+Codex, OpenCode and Antigravity sessions; only Claude's transcripts live in `~/.claude/projects`,
+so grepping there silently misses every other provider. The server resolves each session's real
+transcript, whatever the provider (Claude, Codex, Antigravity):
+
+```bash
+# Which sessions (live and closed, not archived) mention the phrase, and where:
+# "you" = the user's messages, "agent" = the agent's replies, "tool" = tool calls/results.
+curl -s --get "$OVERLORD_BASE/api/search/sources" --data-urlencode "q=needle" > /tmp/ovr-src.json
+curl -s "$OVERLORD_BASE/api/debug/state" > /tmp/ovr-state.json
+jq -r --slurpfile st /tmp/ovr-state.json '.sources | to_entries[] as $e
+  | ($st[0].sessions[] | select(.sessionId == $e.key)) as $s
+  | "\($s.overlordId)\t\($s.name // "?")\t\($s.cwd)\t\($e.value | join(","))"' /tmp/ovr-src.json
+
+# Archived sessions (any provider), with a text excerpt around each match:
+curl -s --get "$OVERLORD_BASE/api/archive/search" --data-urlencode "q=needle"
+
+# Matching feed items of live sessions and their subagents (full in-memory feed):
+curl -s --get "$OVERLORD_BASE/api/search" --data-urlencode "q=needle"
+```
+
+- `q` needs at least 2 characters; matching is a case-insensitive substring.
+- Your own session matches whatever you just discussed in it — exclude it (see Self-identification).
+- `/api/search/sources` says *which* sessions match, not the text: open the hit's transcript
+  (Record → transcript above) or its feed to read the passage.
+
+Fallback only when the server is down — Claude transcripts only, misses other providers:
 ```bash
 grep -rl "needle" ~/.claude/projects/*/*.jsonl 2>/dev/null | while read t; do
   sid=$(basename "$t" .jsonl)
@@ -143,9 +169,7 @@ curl -s "$OVERLORD_BASE/api/artifacts?kind=plan&overlordId=$OVR" | jq -r '.artif
 
 **Archived work** — repeat any record recipe against `$ARCH_DIR`; archived transcripts stay under
 `~/.claude/overlord/archive/` even after the live transcript is gone. Full-text archive search:
-```bash
-curl -s "$OVERLORD_BASE/api/archive/search?q=needle"
-```
+`/api/archive/search` (see "Search conversation content" above).
 
 ## Spawn a session in any room
 
@@ -281,8 +305,10 @@ nothing. The link looks fine and quietly does half its job. Copy the format abov
 
 - Read-only on disk: never modify, move, or delete anything under `~/.claude/overlord/` or
   `~/.claude/projects/`. Mutations go through the API endpoints above.
-- Prefer record fields (`intent`, `proposedName`, `jiraKeys`) before grepping transcripts — records
+- Prefer record fields (`intent`, `proposedName`, `jiraKeys`) before searching transcripts — records
   are small, transcripts can be hundreds of MB. Always `tail -c` large transcripts.
+- Search conversation text through `/api/search/sources` (and `/api/archive/search` for archived
+  work), never by grepping `~/.claude/projects` alone — that covers Claude sessions only.
 - Cross-check freshness with file mtime, not `lastActivity`.
 - `sessionId` (Claude UUID) and `overlordId` (ovr-XXXX) are different keys — inject/screen and the
   icon **PUT** take the former, links/records/plans the latter. (Spawn needs neither — pass `icon`

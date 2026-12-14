@@ -140,6 +140,24 @@
   color: #ffe58f;
   outline: none;
 }
+/* Already sent (markUsedAskLinks): quieter, like a visited link, with a check
+   instead of the return arrow. Still clickable to send again. */
+[data-ask-scope] .askLink.askLinkUsed {
+  border-color: rgba(242, 201, 76, 0.22);
+  background: transparent;
+  color: rgba(245, 215, 110, 0.6);
+  font-weight: 500;
+}
+[data-ask-scope] .askLink.askLinkUsed::after {
+  content: '✓';
+  opacity: 0.8;
+}
+[data-ask-scope] .askLink.askLinkUsed:hover,
+[data-ask-scope] .askLink.askLinkUsed:focus-visible {
+  background: rgba(242, 201, 76, 0.1);
+  border-color: rgba(242, 201, 76, 0.45);
+  color: #f5d76e;
+}
 
 /* Inline JIRA key / pull request in the conversation feed. Quiet by default;
    hovering reveals a `+` that adds it to the session's context. Entries already
