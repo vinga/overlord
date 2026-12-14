@@ -231,14 +231,58 @@ function useFileContents(cwd: string) {
   return { files, load, save, remove };
 }
 
+type NewKind = 'memory' | 'skill' | 'agent' | 'identity';
+interface NewFileRequest {
+  kind: NewKind;
+  name?: string;
+  description?: string;
+  scope?: 'project' | 'user';
+  memoryType?: string;
+}
+
+async function createBrainFile(cwd: string, req: NewFileRequest): Promise<string> {
+  const res = await fetch('/api/brain/new', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd, ...req }),
+  });
+  const body = await res.json().catch(() => ({ error: res.statusText })) as { path?: string; error?: string };
+  if (!res.ok || !body.path) throw new Error(body.error || `HTTP ${res.status}`);
+  return body.path;
+}
+
+/** Same file on any OS spelling: slashes and drive-letter case don't matter. */
+function samePath(a: string, b: string): boolean {
+  const n = (p: string) => p.replace(/[\\/]+/g, '/').toLowerCase();
+  return n(a) === n(b);
+}
+
 export function BrainTab({ cwd }: { cwd: string }) {
   const { data, loading, error, refresh } = useBrainContext(cwd);
-  const { state: cardOpen, toggle } = useCardState(cwd);
+  const { state: cardOpen, toggle, setOpen: setCardOpen } = useCardState(cwd);
   const { files, load: loadFile, save: saveFile, remove: removeFile } = useFileContents(cwd);
   const [expandedFile, setExpandedFile] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
+  const [creating, setCreating] = useState<NewKind | null>(null);
+  /** The file just created: its row opens straight in the editor. */
+  const [autoEditPath, setAutoEditPath] = useState<string | null>(null);
 
-  const deleteMemory = useCallback(async (filePath: string) => {
+  const openCreate = useCallback((kind: NewKind, card: CardKey) => {
+    setCardOpen(card, true);
+    setCreating(prev => (prev === kind ? null : kind));
+  }, [setCardOpen]);
+
+  const createFile = useCallback(async (req: NewFileRequest) => {
+    const path = await createBrainFile(cwd, req);
+    setCreating(null);
+    setQuery('');
+    await refresh();
+    setExpandedFile(prev => ({ ...prev, [path]: true }));
+    setAutoEditPath(path);
+    await loadFile(path);
+  }, [cwd, refresh, loadFile]);
+
+  const deleteFile = useCallback(async (filePath: string) => {
     await removeFile(filePath);
     setExpandedFile(prev => {
       if (!(filePath in prev)) return prev;
@@ -295,6 +339,7 @@ export function BrainTab({ cwd }: { cwd: string }) {
     if (matchesSearch(query, h.event, h.matcher, h.command, h.source)) hooksByEvent[h.event].push(h);
   }
 
+  const hasProjectClaudeMd = data.identity.some(f => samePath(f.path, `${cwd}/CLAUDE.md`));
   const filteredIdentity = data.identity.filter(f => matchesSearch(query, f.path, f.firstLine));
   const filteredMemory = data.memory.entries.filter(e => matchesSearch(query, e.name, e.description, e.type, e.file));
   const filteredSkills = data.skills.filter(s => matchesSearch(query, s.name, s.description, s.source, s.path));
@@ -332,7 +377,13 @@ export function BrainTab({ cwd }: { cwd: string }) {
           count={filteredIdentity.length}
           open={cardOpen.identity}
           onToggle={() => toggle('identity')}
+          action={hasProjectClaudeMd ? undefined : (
+            <NewButton label="New CLAUDE.md" title="Create CLAUDE.md in this room's folder" onClick={() => openCreate('identity', 'identity')} />
+          )}
         >
+          {creating === 'identity' && (
+            <NewFileForm kind="identity" onCancel={() => setCreating(null)} onCreate={createFile} />
+          )}
           {filteredIdentity.length === 0 ? (
             <div className={styles.empty}>No CLAUDE.md files found.</div>
           ) : filteredIdentity.map(f => (
@@ -347,6 +398,7 @@ export function BrainTab({ cwd }: { cwd: string }) {
               editable
               asMarkdown
               onSave={content => saveFile(f.path, content)}
+              autoEdit={autoEditPath === f.path}
             />
           ))}
         </Card>
@@ -356,7 +408,11 @@ export function BrainTab({ cwd }: { cwd: string }) {
           count={filteredMemory.length}
           open={cardOpen.memory}
           onToggle={() => toggle('memory')}
+          action={<NewButton title="New memory note" onClick={() => openCreate('memory', 'memory')} />}
         >
+          {creating === 'memory' && (
+            <NewFileForm kind="memory" onCancel={() => setCreating(null)} onCreate={createFile} />
+          )}
           {filteredMemory.length === 0 ? (
             <div className={styles.empty}>
               {data.memory.indexPath ? 'No memory entries.' : 'No memory directory for this project yet.'}
@@ -374,7 +430,9 @@ export function BrainTab({ cwd }: { cwd: string }) {
               editable
               asMarkdown
               onSave={content => saveFile(e.file, content)}
-              onDelete={() => deleteMemory(e.file)}
+              onDelete={() => deleteFile(e.file)}
+              deleteHint="Delete this memory and its MEMORY.md entry"
+              autoEdit={autoEditPath === e.file}
             />
           ))}
         </Card>
@@ -414,20 +472,30 @@ export function BrainTab({ cwd }: { cwd: string }) {
           count={filteredSkills.length}
           open={cardOpen.skills}
           onToggle={() => toggle('skills')}
+          action={<NewButton title="New skill" onClick={() => openCreate('skill', 'skills')} />}
         >
+          {creating === 'skill' && (
+            <NewFileForm kind="skill" onCancel={() => setCreating(null)} onCreate={createFile} />
+          )}
           {filteredSkills.length === 0 ? (
             <div className={styles.empty}>No skills found.</div>
           ) : filteredSkills.map(s => (
-            <DefinitionRow
+            <FileRow
               key={s.path}
-              source={s.source}
-              name={s.name}
-              description={s.description}
               path={s.path}
+              name={s.name}
+              secondary={s.description}
+              metaLeft={<span className={styles.sourceBadge}>{s.source}</span>}
+              metaRight={s.source === 'plugin' ? undefined : <CopyButton text={`/${s.name}`} />}
               expanded={!!expandedFile[s.path]}
               onToggle={() => toggleFile(s.path)}
               fileState={files[s.path]}
-              copyText={`/${s.name}`}
+              editable={s.source !== 'plugin'}
+              asMarkdown
+              onSave={content => saveFile(s.path, content)}
+              onDelete={s.source === 'plugin' ? undefined : () => deleteFile(s.path)}
+              deleteHint="Delete this skill's SKILL.md"
+              autoEdit={autoEditPath === s.path}
             />
           ))}
         </Card>
@@ -437,19 +505,29 @@ export function BrainTab({ cwd }: { cwd: string }) {
           count={filteredAgents.length}
           open={cardOpen.agents}
           onToggle={() => toggle('agents')}
+          action={<NewButton title="New agent" onClick={() => openCreate('agent', 'agents')} />}
         >
+          {creating === 'agent' && (
+            <NewFileForm kind="agent" onCancel={() => setCreating(null)} onCreate={createFile} />
+          )}
           {filteredAgents.length === 0 ? (
             <div className={styles.empty}>No agents found.</div>
           ) : filteredAgents.map(a => (
-            <DefinitionRow
+            <FileRow
               key={a.path}
-              source={a.source}
-              name={a.name}
-              description={a.description}
               path={a.path}
+              name={a.name}
+              secondary={a.description}
+              metaLeft={<span className={styles.sourceBadge}>{a.source}</span>}
               expanded={!!expandedFile[a.path]}
               onToggle={() => toggleFile(a.path)}
               fileState={files[a.path]}
+              editable
+              asMarkdown
+              onSave={content => saveFile(a.path, content)}
+              onDelete={() => deleteFile(a.path)}
+              deleteHint="Delete this agent file"
+              autoEdit={autoEditPath === a.path}
             />
           ))}
         </Card>
@@ -512,21 +590,159 @@ export function BrainTab({ cwd }: { cwd: string }) {
   );
 }
 
-function Card({ title, count, open, onToggle, children }: {
+function Card({ title, count, open, onToggle, action, children }: {
   title: string;
   count: number;
   open: boolean;
   onToggle: () => void;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <div className={`${styles.card} ${open ? styles.cardOpen : ''}`}>
       <div className={styles.cardHeader} onClick={onToggle}>
         <span className={styles.cardTitle}>{title}</span>
+        {action}
         <span className={styles.cardCount}>{count}</span>
         <span className={styles.chevron}>▶</span>
       </div>
       {open && <div className={styles.cardBody}>{children}</div>}
+    </div>
+  );
+}
+
+function NewButton({ label = 'New', title, onClick }: { label?: string; title: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={styles.newBtn}
+      title={title}
+      onClick={e => { e.stopPropagation(); onClick(); }}
+    >
+      <span className={styles.newBtnPlus} aria-hidden>+</span>{label}
+    </button>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className={styles.refreshBtn}
+      style={{ padding: '2px 8px', fontSize: 11 }}
+      title={`Copy ${text}`}
+      onClick={e => {
+        e.stopPropagation();
+        navigator.clipboard.writeText(text).catch(() => {});
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
+const NEW_FORM_COPY: Record<NewKind, { name: string; desc: string; hint: string }> = {
+  memory: { name: 'Title, e.g. Prefers terse replies', desc: 'One-line hook shown in MEMORY.md', hint: 'Saved to this project\'s memory folder and listed in MEMORY.md.' },
+  skill: { name: 'Skill name, e.g. deploy-prod', desc: 'When should the agent use it?', hint: 'Creates .claude/skills/<name>/SKILL.md.' },
+  agent: { name: 'Agent name, e.g. reviewer', desc: 'When should it be delegated to?', hint: 'Creates .claude/agents/<name>.md.' },
+  identity: { name: '', desc: 'What is this project? (one line)', hint: 'Creates CLAUDE.md in the room folder.' },
+};
+
+function NewFileForm({ kind, onCreate, onCancel }: {
+  kind: NewKind;
+  onCreate: (req: NewFileRequest) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [scope, setScope] = useState<'project' | 'user'>('project');
+  const [memoryType, setMemoryType] = useState('project');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const copy = NEW_FORM_COPY[kind];
+  const needsName = kind !== 'identity';
+  const canSubmit = !busy && (!needsName || name.trim().length > 0);
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onCreate({ kind, name: name.trim(), description: description.trim(), scope, memoryType });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') { e.preventDefault(); void submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+  };
+
+  return (
+    <div className={styles.newForm} onKeyDown={onKeyDown}>
+      <div className={styles.newFormFields}>
+        {needsName && (
+          <input
+            className={styles.newInput}
+            autoFocus
+            placeholder={copy.name}
+            value={name}
+            onChange={e => setName(e.target.value)}
+          />
+        )}
+        <input
+          className={styles.newInput}
+          autoFocus={!needsName}
+          placeholder={copy.desc}
+          value={description}
+          onChange={e => setDescription(e.target.value)}
+        />
+      </div>
+      <div className={styles.newFormBar}>
+        {kind === 'memory' && (
+          <div className={styles.segmented} role="radiogroup" aria-label="Memory type">
+            {(['user', 'feedback', 'project', 'reference'] as const).map(t => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={memoryType === t}
+                className={`${styles.segment} ${memoryType === t ? styles.segmentOn : ''}`}
+                onClick={() => setMemoryType(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+        {(kind === 'skill' || kind === 'agent') && (
+          <div className={styles.segmented} role="radiogroup" aria-label="Scope">
+            {(['project', 'user'] as const).map(s => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={scope === s}
+                title={s === 'project' ? 'This room\'s .claude folder' : 'Your ~/.claude folder (all projects)'}
+                className={`${styles.segment} ${scope === s ? styles.segmentOn : ''}`}
+                onClick={() => setScope(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className={error ? styles.editError : styles.newHint}>{error ? `Error: ${error}` : copy.hint}</span>
+        <button type="button" className={styles.refreshBtn} onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="button" className={styles.createBtn} onClick={() => void submit()} disabled={!canSubmit}>
+          {busy ? 'Creating…' : 'Create'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -588,7 +804,7 @@ function loadBrainEditMode(): BrainEditMode {
   try { return localStorage.getItem(BRAIN_EDIT_MODE_KEY) === 'markdown' ? 'markdown' : 'rich'; } catch { return 'rich'; }
 }
 
-function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggle, fileState, editable, onSave, onDelete, asMarkdown }: {
+function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggle, fileState, editable, onSave, onDelete, deleteHint, asMarkdown, autoEdit }: {
   path: string;
   name?: string;
   secondary?: string;
@@ -600,7 +816,10 @@ function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggl
   editable?: boolean;
   onSave?: (content: string) => Promise<void>;
   onDelete?: () => Promise<void>;
+  deleteHint?: string;
   asMarkdown?: boolean;
+  /** Open the editor as soon as the content arrives (a file just created). */
+  autoEdit?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -658,6 +877,16 @@ function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggl
 
   const content = fileState?.content ?? null;
   const canEdit = !!editable && !!onSave && !fileState?.loading && !fileState?.error && content !== null && !fileState?.truncated;
+
+  const autoEdited = useRef(false);
+  useEffect(() => {
+    if (!autoEdit || autoEdited.current || !canEdit || editing) return;
+    autoEdited.current = true;
+    setDraft(content ?? '');
+    savedRef.current = content ?? '';
+    setSaveError(null);
+    setEditing(true);
+  }, [autoEdit, canEdit, content, editing]);
 
   const startEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -735,7 +964,7 @@ function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggl
                   ) : (
                     <button
                       className={styles.deleteBtn}
-                      title="Delete this memory and its MEMORY.md entry"
+                      title={deleteHint}
                       onClick={e => { e.stopPropagation(); setDeleteError(null); setArmed(true); }}
                     >
                       Delete
@@ -784,64 +1013,6 @@ function FileRow({ path, name, secondary, metaLeft, metaRight, expanded, onToggl
                   onBlur={flushSave}
                   spellCheck={false}
                 />
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
-function DefinitionRow({ source, name, description, path, expanded, onToggle, fileState, copyText }: {
-  source: string;
-  name: string;
-  description: string;
-  path: string;
-  expanded: boolean;
-  onToggle: () => void;
-  fileState: FileViewState | undefined;
-  copyText?: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <>
-      <div className={`${styles.row} ${styles.rowClickable}`} onClick={onToggle}>
-        <span className={styles.chevron} style={{ transform: expanded ? 'rotate(90deg)' : undefined }}>▶</span>
-        <span className={styles.sourceBadge}>{source}</span>
-        <span className={styles.rowName}>{name}</span>
-        <span className={styles.rowDesc}>{description}</span>
-        {copyText && (
-          <button
-            className={styles.refreshBtn}
-            style={{ padding: '2px 8px', fontSize: 11 }}
-            title={`Copy ${copyText}`}
-            onClick={e => {
-              e.stopPropagation();
-              navigator.clipboard.writeText(copyText).catch(() => {});
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-        )}
-      </div>
-      {expanded && (
-        <div className={styles.fileExpansion}>
-          {fileState?.loading && <div className={styles.empty}>Loading…</div>}
-          {fileState?.error && <div className={styles.empty} style={{ color: '#ff8888' }}>Error: {fileState.error}</div>}
-          {fileState?.content !== undefined && fileState?.content !== null && (
-            <>
-              <div
-                className={styles.markdownContent}
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(stripFrontmatter(fileState.content)) }}
-              />
-              <div className={styles.truncNote} style={{ fontFamily: 'ui-monospace, monospace', color: '#666' }}>{path}</div>
-              {fileState.truncated && (
-                <div className={styles.truncNote}>
-                  Showing first 500 of {fileState.totalLines} lines.
-                </div>
               )}
             </>
           )}

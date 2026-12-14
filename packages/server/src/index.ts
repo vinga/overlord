@@ -1157,7 +1157,6 @@ registerApiRoutes(
   { ovrToPty, ptyToOvr, linkageTracker },
   deleteSession,
   ptyOutputBuffer,
-  intentSummarizer,
   broadcastRaw,
 );
 registerShellHistoryRoutes(app, { stateManager, ovrToPty, ptyOutputBuffer });

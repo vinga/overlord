@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { prRefKey, splitPrRef } from './prRef.js';
 import type { PrBlocker, PrCheck, PrDetail, PrReview } from '../types.js';
+import { ghApiGet } from './githubApi.js';
 
 // Details for the PR hover card: description, checks, reviews and what an open
 // PR is waiting on. Fetched only on demand (a hover, or a PR card on screen),
 // never from the snapshot loop. REST only — gh's `core` pool, not GraphQL.
-
-const execFileAsync = promisify(execFile);
 
 const OPEN_TTL_MS = 60 * 1000;
 const TERMINAL_TTL_MS = 24 * 60 * 60 * 1000;
@@ -164,10 +161,7 @@ export function buildDetail(ref: string, pr: RestPull, reviews: RestReview[], ru
 }
 
 async function gh<T>(path: string): Promise<T> {
-  const { stdout } = await execFileAsync('gh', ['api', '-X', 'GET', '-H', 'Accept: application/vnd.github+json', path], {
-    timeout: FETCH_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
-  });
-  return JSON.parse(stdout) as T;
+  return ghApiGet<T>(path, { timeout: FETCH_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
 }
 
 async function fetchDetail(ref: string): Promise<PrDetailResult> {

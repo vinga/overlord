@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as os from 'os';
-import { join, resolve, dirname, basename, extname, sep, isAbsolute } from 'path';
+import { join, resolve, dirname, basename, extname, sep, isAbsolute, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { sessionStore, scrubReplacedBy } from '../session/sessionStore.js';
 import { readGridText, serializeGrid } from '../pty/screenGrid.js';
@@ -40,7 +40,7 @@ import { noteStore, isNoteId, notePreview } from '../session/noteStore.js';
 import { archiveManager } from '../archive/archiveManager.js';
 import { ArchivePrState } from '../archive/archivePrState.js';
 import { computeArchiveStats } from '../archive/archiveStats.js';
-import { getBrainContext, invalidateBrainCache, pruneMemoryIndex } from '../brain/brainContext.js';
+import { getBrainContext, invalidateBrainCache, pruneMemoryIndex, appendMemoryIndex, projectMemoryDir } from '../brain/brainContext.js';
 import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
 import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
@@ -101,9 +101,110 @@ function guardPath(raw: unknown, res: express.Response, mode: 'file' | 'browse' 
 /** A per-project memory note: ~/.claude/projects/<slug>/memory/<name>.md */
 export function isMemoryFilePath(resolved: string): boolean {
   const memoryRoot = resolve(os.homedir(), '.claude', 'projects');
-  return resolved.startsWith(memoryRoot + '/')
+  // `sep`, not '/': on Windows the POSIX separator never matched, so every memory save 403'd.
+  return resolved.startsWith(memoryRoot + sep)
     && resolved.endsWith('.md')
-    && resolved.split('/').includes('memory');
+    && resolved.split(sep).includes('memory');
+}
+
+/** True when `child` sits strictly inside `root` (lexically, after resolve). */
+function relInside(root: string, child: string): string[] | null {
+  const rel = relative(root, child);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+  return rel.split(sep);
+}
+
+/**
+ * A skill (`<cwd|~>/.claude/skills/<name>/SKILL.md`) or agent
+ * (`<cwd|~>/.claude/agents/<name>.md` or `agents/<name>/<file>.md`) definition file.
+ */
+export function isSkillOrAgentFilePath(resolved: string, cwd: string): boolean {
+  if (!resolved.endsWith('.md')) return false;
+  for (const base of [resolve(cwd, '.claude'), resolve(os.homedir(), '.claude')]) {
+    const skill = relInside(join(base, 'skills'), resolved);
+    if (skill && skill.length === 2 && skill[1] === 'SKILL.md') return true;
+    const agent = relInside(join(base, 'agents'), resolved);
+    if (agent && agent.length >= 1 && agent.length <= 2) return true;
+  }
+  return false;
+}
+
+export type BrainNewKind = 'memory' | 'skill' | 'agent' | 'identity';
+const BRAIN_MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
+
+/** Lowercase kebab slug for a new brain file name; '' when nothing usable is left. */
+export function slugifyBrainName(raw: string): string {
+  return raw
+    .replace(/ł/g, 'l').replace(/Ł/g, 'L')
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64);
+}
+
+/** One-line YAML scalar: no newlines, quoted when it carries YAML-significant characters. */
+function yamlScalar(v: string): string {
+  const flat = v.replace(/\s*\r?\n\s*/g, ' ').trim();
+  return /^[\w\s.,()'/-]*$/.test(flat) && !/^\s|\s$/.test(flat) ? flat : JSON.stringify(flat);
+}
+
+export interface BrainNewPlan {
+  path: string;
+  content: string;
+  /** Memory only: the MEMORY.md pointer line to append. */
+  indexLine?: string;
+}
+
+/**
+ * Where a new brain file goes and what it starts with. Pure: the caller writes it.
+ * Returns an error string for bad input.
+ */
+export function planBrainNewFile(input: {
+  cwd: string;
+  kind: BrainNewKind;
+  scope?: 'project' | 'user';
+  name?: string;
+  description?: string;
+  memoryType?: string;
+  memoryDir: string;
+  home?: string;
+}): BrainNewPlan | { error: string } {
+  const home = input.home ?? os.homedir();
+  const title = (input.name ?? '').trim();
+  const description = (input.description ?? '').trim();
+  const base = input.scope === 'user' ? join(home, '.claude') : join(input.cwd, '.claude');
+  if (input.kind === 'identity') {
+    const name = basename(input.cwd) || 'Project';
+    return { path: join(input.cwd, 'CLAUDE.md'), content: `# CLAUDE.md\n\n## Project\n\n**${name}** — ${description || 'what this project is.'}\n` };
+  }
+  const slug = slugifyBrainName(title);
+  if (!slug) return { error: 'name required' };
+  const desc = description || 'TODO: one line on when to use this';
+  if (input.kind === 'skill') {
+    return {
+      path: join(base, 'skills', slug, 'SKILL.md'),
+      content: `---\nname: ${slug}\ndescription: ${yamlScalar(desc)}\n---\n\n# ${title}\n\n`,
+    };
+  }
+  if (input.kind === 'agent') {
+    return {
+      path: join(base, 'agents', `${slug}.md`),
+      content: `---\nname: ${slug}\ndescription: ${yamlScalar(desc)}\n---\n\nYou are ${title}.\n`,
+    };
+  }
+  if (input.kind === 'memory') {
+    const type = (BRAIN_MEMORY_TYPES as readonly string[]).includes(input.memoryType ?? '') ? input.memoryType! : 'project';
+    const file = `${type}_${slug.replace(/-/g, '_')}.md`;
+    const hook = (description || title).replace(/\s*\r?\n\s*/g, ' ');
+    return {
+      path: join(input.memoryDir, file),
+      content: `---\nname: ${slug}\ndescription: ${yamlScalar(description || title)}\nmetadata:\n  type: ${type}\n---\n\n`,
+      indexLine: `- [${title.replace(/[[\]]/g, '')}](${file}) — ${hook}`,
+    };
+  }
+  return { error: 'unknown kind' };
 }
 
 export interface PtyMaps {
@@ -1296,7 +1397,7 @@ export function registerApiRoutes(
     const resolved = resolve(filePath);
     if (!isInBrainScope(resolved, cwd)) { res.status(403).json({ error: 'path outside allowed scope' }); return; }
     const isClaudeMd = basename(resolved) === 'CLAUDE.md';
-    if (!isClaudeMd && !isMemoryFilePath(resolved)) {
+    if (!isClaudeMd && !isMemoryFilePath(resolved) && !isSkillOrAgentFilePath(resolved, cwd)) {
       res.status(403).json({ error: 'path type not editable' });
       return;
     }
@@ -1325,7 +1426,8 @@ export function registerApiRoutes(
     if (!stateManager.isKnownRoomCwd(cwd)) { res.status(404).json({ error: 'unknown cwd' }); return; }
     const resolved = resolve(filePath);
     if (!isInBrainScope(resolved, cwd)) { res.status(403).json({ error: 'path outside allowed scope' }); return; }
-    if (!isMemoryFilePath(resolved)) { res.status(403).json({ error: 'only memory files are deletable' }); return; }
+    const isMemory = isMemoryFilePath(resolved);
+    if (!isMemory && !isSkillOrAgentFilePath(resolved, cwd)) { res.status(403).json({ error: 'only memory, skill and agent files are deletable' }); return; }
     const name = basename(resolved);
     if (name === 'MEMORY.md' || name === 'CLAUDE.md') {
       res.status(403).json({ error: `${name} is not deletable` });
@@ -1335,6 +1437,16 @@ export function registerApiRoutes(
       if (!fs.existsSync(resolved)) { res.status(404).json({ error: 'file not found' }); return; }
       if (!fs.statSync(resolved).isFile()) { res.status(400).json({ error: 'not a file' }); return; }
       fs.unlinkSync(resolved);
+      if (!isMemory) {
+        // A skill's folder goes too once SKILL.md was its last file.
+        if (basename(resolved) === 'SKILL.md') {
+          try { fs.rmdirSync(dirname(resolved)); } catch { /* not empty — keep it */ }
+        }
+        invalidateBrainCache(cwd);
+        log('info', `brain: deleted ${resolved}`);
+        res.json({ ok: true, path: resolved, indexUpdated: false });
+        return;
+      }
 
       // Prune the index in the same request — a leftover pointer line would keep listing an
       // entry whose file 404s on expand.
@@ -1351,6 +1463,53 @@ export function registerApiRoutes(
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
+  });
+
+  // Brain: create a new file (memory note, skill, agent, project CLAUDE.md) from a template.
+  // The server builds the path from kind/scope/name — the client never sends one — and
+  // never overwrites: an existing file is a 409.
+  app.post('/api/brain/new', express.json({ limit: '64kb' }), (req, res) => {
+    const body = (req.body ?? {}) as { cwd?: unknown; kind?: unknown; scope?: unknown; name?: unknown; description?: unknown; memoryType?: unknown };
+    const cwd = typeof body.cwd === 'string' ? body.cwd : '';
+    if (!cwd) { res.status(400).json({ error: 'cwd required' }); return; }
+    if (!stateManager.isKnownRoomCwd(cwd)) { res.status(404).json({ error: 'unknown cwd' }); return; }
+    const kind = body.kind;
+    if (kind !== 'memory' && kind !== 'skill' && kind !== 'agent' && kind !== 'identity') {
+      res.status(400).json({ error: 'kind must be memory, skill, agent or identity' }); return;
+    }
+    const memoryDir = projectMemoryDir(cwd);
+    const plan = planBrainNewFile({
+      cwd,
+      kind,
+      scope: body.scope === 'user' ? 'user' : 'project',
+      name: typeof body.name === 'string' ? body.name : '',
+      description: typeof body.description === 'string' ? body.description : '',
+      memoryType: typeof body.memoryType === 'string' ? body.memoryType : undefined,
+      memoryDir,
+    });
+    if ('error' in plan) { res.status(400).json({ error: plan.error }); return; }
+    const resolved = resolve(plan.path);
+    if (!isInBrainScope(resolved, cwd)) { res.status(403).json({ error: 'path outside allowed scope' }); return; }
+    try {
+      fs.mkdirSync(dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, plan.content, { encoding: 'utf-8', flag: 'wx' });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') { res.status(409).json({ error: `${basename(resolved)} already exists`, path: resolved }); return; }
+      res.status(500).json({ error: (err as Error).message }); return;
+    }
+    if (plan.indexLine) {
+      const indexPath = join(memoryDir, 'MEMORY.md');
+      try {
+        const current = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : null;
+        fs.writeFileSync(indexPath, appendMemoryIndex(current, plan.indexLine), 'utf-8');
+      } catch (err) {
+        log('info', `brain: index append failed for ${resolved}`, { extra: (err as Error).message });
+      }
+    }
+    invalidateBrainCache(cwd);
+    log('info', `brain: created ${kind} ${resolved}`);
+    res.json({ ok: true, path: resolved });
   });
 
   // Inline file editor endpoints

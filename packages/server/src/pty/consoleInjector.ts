@@ -17,18 +17,57 @@ let ready = false;
 // Pending requests: resolve/reject keyed by insertion order (FIFO)
 const pending: Array<{ resolve: (val?: string | null) => void; reject: (e: Error) => void; type: 'inject' | 'read' }> = [];
 
+// The daemon answers strictly in FIFO order, so one command that never returns
+// (a pipe write that blocks, a hung AttachConsole) would stall every command
+// queued behind it — typed text silently lost. Every command gets a deadline;
+// on a miss the daemon is killed (rejecting everything pending) and the next
+// call starts a fresh one.
+const INJECT_TIMEOUT_MS = 10_000;
+
+function restartDaemon(reason: string): void {
+  const p = proc;
+  if (!p) return;
+  console.warn(`[injector] restarting daemon: ${reason}`);
+  // Detach first so the next call spawns a new daemon even before 'close' fires.
+  proc = null;
+  ready = false;
+  for (const req of pending.splice(0)) req.reject(new Error(`Injector restarted: ${reason}`));
+  try { p.kill(); } catch { /* already gone */ }
+}
+
+function sendCommand(
+  cmd: Record<string, unknown>,
+  type: 'inject' | 'read',
+  timeoutMs: number,
+): Promise<string | null> {
+  return new Promise<string | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      restartDaemon(`${type} timed out after ${timeoutMs} ms (pid ${String(cmd.pid)})`);
+    }, timeoutMs);
+    pending.push({
+      resolve: (val) => { clearTimeout(timer); resolve(val ?? null); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+      type,
+    });
+    proc!.stdin.write(JSON.stringify(cmd) + '\n');
+  });
+}
+
 function startDaemon(): void {
-  proc = spawn('powershell.exe', [
+  const self = spawn('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', SCRIPT,
   ], { stdio: ['pipe', 'pipe', 'pipe'] });
+  proc = self;
 
-  const rl = createInterface({ input: proc.stdout });
+  const rl = createInterface({ input: self.stdout });
 
   rl.on('line', (line) => {
     let msg: Record<string, unknown>;
     try { msg = JSON.parse(line) as Record<string, unknown>; }
     catch { return; }
+
+    if (proc !== self) return; // a replaced daemon's late output
 
     if (msg.ready) {
       ready = true;
@@ -49,7 +88,8 @@ function startDaemon(): void {
     }
   });
 
-  proc.on('close', () => {
+  self.on('close', () => {
+    if (proc !== self) return;
     ready = false;
     proc = null;
     for (const req of pending.splice(0)) {
@@ -57,7 +97,8 @@ function startDaemon(): void {
     }
   });
 
-  proc.on('error', (err) => {
+  self.on('error', (err) => {
+    if (proc !== self) return;
     ready = false;
     proc = null;
     for (const req of pending.splice(0)) {
@@ -65,7 +106,7 @@ function startDaemon(): void {
     }
   });
 
-  proc.stderr.on('data', (d: Buffer) => {
+  self.stderr.on('data', (d: Buffer) => {
     console.warn('[injector stderr]', d.toString().trim());
   });
 }
@@ -91,25 +132,13 @@ export async function injectText(pid: number, text: string, extraEnter = false, 
   }
   await ensureDaemon();
 
-  return new Promise<void>((resolve, reject) => {
-    const wrapped = (_val?: string | null) => resolve();
-    pending.push({ resolve: wrapped, reject, type: 'inject' });
-    const cmd = JSON.stringify({ pid, text, extraEnter, raw }) + '\n';
-    proc!.stdin.write(cmd);
-  });
+  await sendCommand({ pid, text, extraEnter, raw }, 'inject', INJECT_TIMEOUT_MS);
 }
 
 export async function approvePermission(pid: number, text: string): Promise<void> {
   if (process.platform !== 'win32') return;
   await ensureDaemon();
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => resolve(), 5000);
-    const wrapped = (_val?: string | null) => { clearTimeout(timer); resolve(); };
-    const wrappedReject = (e: Error) => { clearTimeout(timer); reject(e); };
-    pending.push({ resolve: wrapped, reject: wrappedReject, type: 'inject' });
-    const cmd = JSON.stringify({ action: 'consoleInput', pid, text }) + '\n';
-    proc!.stdin.write(cmd);
-  });
+  await sendCommand({ action: 'consoleInput', pid, text }, 'inject', INJECT_TIMEOUT_MS);
 }
 
 // ── Screen reading: serialized with cache ────────────────────────────────────
@@ -161,32 +190,14 @@ function drainReadQueue(): void {
   readBusy = true;
   const { pid, resolve } = readQueue.shift()!;
 
-  const timer = setTimeout(() => {
-    // Timeout: resolve null, but leave pending entry for daemon's eventual response
-    readBusy = false;
-    resolve(null);
-    screenCache.set(pid, { text: null, timestamp: Date.now() });
-    drainReadQueue();
-  }, 5_000);
-
-  const resolveWrapper = (val?: string | null) => {
-    clearTimeout(timer);
-    const text = val ?? null;
-    screenCache.set(pid, { text, timestamp: Date.now() });
-    readBusy = false;
-    resolve(text);
-    drainReadQueue();
-  };
-
-  const rejectWrapper = (_e: Error) => {
-    clearTimeout(timer);
-    screenCache.set(pid, { text: null, timestamp: Date.now() });
-    readBusy = false;
-    resolve(null);
-    drainReadQueue();
-  };
-
-  pending.push({ resolve: resolveWrapper, reject: rejectWrapper, type: 'read' });
-  const cmd = JSON.stringify({ action: 'read', pid, lines: 25 }) + '\n';
-  proc!.stdin.write(cmd);
+  // A read stuck behind a hung command restarts the daemon (sendCommand)
+  // instead of leaving its entry in the FIFO to swallow the next answer.
+  sendCommand({ action: 'read', pid, lines: 25 }, 'read', 5_000)
+    .catch(() => null)
+    .then((text) => {
+      screenCache.set(pid, { text, timestamp: Date.now() });
+      readBusy = false;
+      resolve(text);
+      drainReadQueue();
+    });
 }

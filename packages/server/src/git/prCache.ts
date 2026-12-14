@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PrHistoryEntry, PrHistoryStore } from './prHistoryStore.js';
+import { ghApiGet, getGithubLogin } from './githubApi.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -329,22 +330,10 @@ async function fetchPrREST(cwd: string, branch: string): Promise<{ value: PrInfo
   if (!ident) return { value: null, error: null };
   try {
     // `state=all` returns open + closed; we sort by updated to pick the most recent.
-    const { stdout } = await execFileAsync(
-      'gh',
-      [
-        'api',
-        '-X', 'GET',
-        '-H', 'Accept: application/vnd.github+json',
-        `/repos/${ident.owner}/${ident.repo}/pulls`,
-        '-f', `head=${ident.owner}:${branch}`,
-        '-f', 'state=all',
-        '-f', 'sort=updated',
-        '-f', 'direction=desc',
-        '-f', 'per_page=1',
-      ],
-      { cwd, timeout: 5000, maxBuffer: 1024 * 1024 }
-    );
-    const arr = JSON.parse(stdout) as RestPull[];
+    const arr = await ghApiGet<RestPull[]>(`/repos/${ident.owner}/${ident.repo}/pulls`, {
+      params: [['head', `${ident.owner}:${branch}`], ['state', 'all'], ['sort', 'updated'], ['direction', 'desc'], ['per_page', '1']],
+      cwd, timeout: 5000, maxBuffer: 1024 * 1024,
+    });
     if (arr.length === 0) return { value: null, error: null };
     const p = arr[0];
     let state = p.state.toUpperCase();
@@ -365,23 +354,6 @@ async function fetchPrREST(cwd: string, branch: string): Promise<{ value: PrInfo
   }
 }
 
-// The gh user's login never changes for the process lifetime; only a
-// successful lookup is cached so a transient failure retries on the next open.
-let ghLogin: string | undefined;
-
-async function getGhLogin(cwd: string): Promise<string | null> {
-  if (ghLogin) return ghLogin;
-  try {
-    const { stdout } = await execFileAsync('gh', ['api', 'user', '--jq', '.login'], { cwd, timeout: 5000 });
-    const login = stdout.trim();
-    if (!login) return null;
-    ghLogin = login;
-    return login;
-  } catch {
-    return null;
-  }
-}
-
 const RECENT_LIMIT = 10;
 
 /** The gh user's most recently updated PRs in this cwd's repo, open and
@@ -391,29 +363,18 @@ const RECENT_LIMIT = 10;
 async function fetchRecentPrsREST(cwd: string): Promise<PrHistoryEntry[] | null> {
   const ident = await getRepoIdent(cwd);
   if (!ident) return null;
-  const login = await getGhLogin(cwd);
+  const login = await getGithubLogin(cwd, ident);
   if (!login) return null;
   try {
-    const { stdout } = await execFileAsync(
-      'gh',
-      [
-        'api',
-        '-X', 'GET',
-        '-H', 'Accept: application/vnd.github+json',
-        `/repos/${ident.owner}/${ident.repo}/pulls`,
-        '-f', 'state=all',
-        '-f', 'sort=updated',
-        '-f', 'direction=desc',
-        '-f', 'per_page=100',
-      ],
-      { cwd, timeout: 10000, maxBuffer: 16 * 1024 * 1024 }
-    );
-    const arr = JSON.parse(stdout) as (RestPull & {
+    const arr = await ghApiGet<(RestPull & {
       user?: { login?: string };
       head?: { ref?: string };
       created_at: string;
       updated_at: string;
-    })[];
+    })[]>(`/repos/${ident.owner}/${ident.repo}/pulls`, {
+      params: [['state', 'all'], ['sort', 'updated'], ['direction', 'desc'], ['per_page', '100']],
+      cwd, timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+    });
     return arr
       .filter(p => p.user?.login === login)
       .slice(0, RECENT_LIMIT)
@@ -442,17 +403,10 @@ async function fetchPrDetail(cwd: string, prNumber: number): Promise<{ mergeable
   const ident = await getRepoIdent(cwd);
   if (!ident) return { mergeable: null };
   try {
-    const { stdout } = await execFileAsync(
-      'gh',
-      [
-        'api',
-        '-X', 'GET',
-        '-H', 'Accept: application/vnd.github+json',
-        `/repos/${ident.owner}/${ident.repo}/pulls/${prNumber}`,
-      ],
-      { cwd, timeout: 5000, maxBuffer: 1024 * 1024 }
+    const p = await ghApiGet<{ mergeable?: boolean | null; mergeable_state?: string }>(
+      `/repos/${ident.owner}/${ident.repo}/pulls/${prNumber}`,
+      { cwd, timeout: 5000, maxBuffer: 1024 * 1024 },
     );
-    const p = JSON.parse(stdout) as { mergeable?: boolean | null; mergeable_state?: string };
     if (p.mergeable_state) return { mergeable: p.mergeable_state.toUpperCase() };
     if (p.mergeable === true) return { mergeable: 'MERGEABLE' };
     if (p.mergeable === false) return { mergeable: 'CONFLICTING' };
@@ -467,25 +421,17 @@ async function fetchChecks(cwd: string, branch: string): Promise<Check[]> {
   if (!ident) return [];
   try {
     // REST: list check-runs for the head commit of the branch ref.
-    const { stdout } = await execFileAsync(
-      'gh',
-      [
-        'api',
-        '-X', 'GET',
-        '-H', 'Accept: application/vnd.github+json',
-        `/repos/${ident.owner}/${ident.repo}/commits/${encodeURIComponent(branch)}/check-runs`,
-        '-f', 'per_page=50',
-      ],
-      { cwd, timeout: 5000, maxBuffer: 2 * 1024 * 1024 }
-    );
-    const parsed = JSON.parse(stdout) as { check_runs?: Array<{
+    const parsed = await ghApiGet<{ check_runs?: Array<{
       name: string;
       status?: string;
       conclusion?: string | null;
       html_url?: string;
       started_at?: string;
       completed_at?: string;
-    }> };
+    }> }>(
+      `/repos/${ident.owner}/${ident.repo}/commits/${encodeURIComponent(branch)}/check-runs`,
+      { params: [['per_page', '50']], cwd, timeout: 5000, maxBuffer: 2 * 1024 * 1024 },
+    );
     return (parsed.check_runs ?? []).map(r => ({
       name: r.name,
       state: mapCheckState(r.conclusion ?? r.status ?? ''),

@@ -160,15 +160,32 @@ function collectClaudeMdChain(cwd: string): BrainIdentityFile[] {
   return results;
 }
 
-/** Encode a cwd path the way Claude Code encodes project memory directories. */
-function encodeProjectSlug(cwd: string): string {
-  return cwd.replace(/\//g, '-');
+/**
+ * Encode a cwd path the way Claude Code names project directories: every character
+ * outside [A-Za-z0-9] becomes '-' (`C:\\projekty\\overlord` → `C--projekty-overlord`).
+ */
+export function encodeProjectSlug(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/**
+ * The project's memory directory. Prefers Claude's encoding; falls back to the old
+ * slash-only one when only that directory exists, so nothing already listed disappears.
+ */
+export function projectMemoryDir(cwd: string, home: string = os.homedir()): string {
+  const projects = path.join(home, '.claude', 'projects');
+  const primary = path.join(projects, encodeProjectSlug(cwd), 'memory');
+  if (existsDir(primary)) return primary;
+  const legacy = path.join(projects, cwd.replace(/\//g, '-'), 'memory');
+  if (legacy !== primary && existsDir(legacy)) return legacy;
+  return primary;
 }
 
 function parseFrontmatterType(raw: string): BrainMemoryEntry['type'] {
   const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fmMatch) return 'unknown';
-  const typeMatch = fmMatch[1].match(/^type:\s*(.+?)\s*$/m);
+  // Top-level `type:` or the nested `metadata:\n  type:` form.
+  const typeMatch = fmMatch[1].match(/^\s*type:\s*(.+?)\s*$/m);
   if (!typeMatch) return 'unknown';
   const v = typeMatch[1].trim().toLowerCase();
   if (v === 'user' || v === 'feedback' || v === 'project' || v === 'reference') return v;
@@ -195,10 +212,18 @@ export function pruneMemoryIndex(indexRaw: string, memDir: string, deletedFile: 
   return removed ? kept.join('\n') : null;
 }
 
+/**
+ * Append a pointer line to MEMORY.md text. Starts a fresh index when empty, and
+ * keeps exactly one newline between the existing text and the new line.
+ */
+export function appendMemoryIndex(indexRaw: string | null, line: string): string {
+  if (!indexRaw || !indexRaw.trim()) return `# Memory Index\n\n${line}\n`;
+  const base = indexRaw.endsWith('\n') ? indexRaw : indexRaw + '\n';
+  return `${base}${line}\n`;
+}
+
 function readMemory(cwd: string): BrainMemory {
-  const home = os.homedir();
-  const slug = encodeProjectSlug(cwd);
-  const memDir = path.join(home, '.claude', 'projects', slug, 'memory');
+  const memDir = projectMemoryDir(cwd);
   const indexPath = path.join(memDir, 'MEMORY.md');
 
   if (!existsDir(memDir)) return { indexPath: null, entries: [] };

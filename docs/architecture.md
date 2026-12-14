@@ -518,6 +518,14 @@ The composer menu's "Generate a title" and "Summarize this conversation" do not 
 - `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
 - Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.
 
+## Q&A answers
+
+The Q&A tab (`server/src/session/questionIndex.ts`, `GET /api/sessions/:id/questions`) pairs each typed question with an answer:
+
+- **Marked answer first.** A default agent rule (`agentInstructions.ts`, "Mark your answer") asks agents to put a line `<!--ovr:answer-->` before the text that answers a question. The first marked text after a question is its answer and later texts don't replace it. The marker is stripped in `answerMarker.ts` from the feed (Claude, Codex, Antigravity), from `lastMessage` and from Q&A text. Claude Code's own terminal shows the marker literally; that's accepted.
+- **Fallback:** the last assistant text before the next typed message.
+- **Interruptions end the answer window**, like a typed message: `<task-notification`, `<teammate-message`, "Another Claude session sent a message:" (Claude writes these lines with `isMeta: true`), compact summaries (`isCompactSummary`, which can start with an `<artifact-content-authored-by-others/>` notice). Unanswered questions keep waiting.
+
 ## Clickable prompt links
 
 An agent may write `[label](ask:<url-encoded prompt>)`. The feed (`detail/markdown.ts`) and the phone (`lib/renderMarkdown.ts`, before DOMPurify, which drops unknown schemes) turn it into a `button.askLink[data-ask-prompt]` (`lib/askLink.ts`). A click inside `[data-ask-scope]` — assistant messages only — sends the prompt through the composer's normal send (`sendText` / phone `send`); elsewhere the chip is inert text. Refused prompts (empty, > 2000 chars, leading `/` or `!`) and links in code stay plain text. Agents learn the format from the default agent instructions ("Clickable follow-ups").

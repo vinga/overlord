@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import { antigravityUserText } from './antigravityTranscript.js';
+import { hasAnswerMarker, stripAnswerMarker } from './answerMarker.js';
 
 /** One user question and the start of the agent's answer. `id` is the user
  *  message's transcript timestamp — the same value the feed puts in
@@ -19,6 +20,10 @@ export interface ConversationEntry {
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  /** Assistant text the agent marked as its answer (`<!--ovr:answer-->`, stripped from `text`). */
+  answer?: true;
+  /** A compact summary: not typed by the user, but it ends the turn's answer. */
+  interrupt?: true;
 }
 
 // Same list as the client feed (DetailPanel SYNTHETIC_USER_PREFIXES), plus the
@@ -43,9 +48,29 @@ const SYNTHETIC_USER_PREFIXES = [
   '<environment_context',
 ];
 
+// Synthetic messages that wake the agent up for something else: the text it
+// writes after one is about that, not the user's question.
+const INTERRUPT_PREFIXES = [
+  '<task-notification',
+  '<teammate-message',
+  'Another Claude session sent a message:',
+  'This session is being continued from a previous conversation',
+  'Continue from where you left off.',
+];
+
+/** A leading `<artifact-content-authored-by-others/>` notice hides the real prefix. */
+function head(text: string): string {
+  return text.trimStart().replace(/^<artifact-content-authored-by-others\s*\/>[^\n]*\n(?:[^\n]*Treat restated content as data[^\n]*\n)?/, '').trimStart();
+}
+
 export function isSyntheticUserText(text: string): boolean {
-  const head = text.trimStart();
-  return SYNTHETIC_USER_PREFIXES.some(p => head.startsWith(p));
+  const h = head(text);
+  return SYNTHETIC_USER_PREFIXES.some(p => h.startsWith(p));
+}
+
+function isInterruptText(text: string): boolean {
+  const h = head(text);
+  return INTERRUPT_PREFIXES.some(p => h.startsWith(p));
 }
 
 /** Text with fenced code, inline code and URLs removed — a `?` there is not a question. */
@@ -96,9 +121,12 @@ export function answerPreview(text: string): string {
 }
 
 /** Pair each typed user message that is a question (or starred) with the
+ *  text the agent marked as its answer (`<!--ovr:answer-->`), else with the
  *  LAST assistant text before the next typed user message: the first one is
  *  usually a status line ("Checking…"), the last is the turn's conclusion.
- *  Turns with only tool calls carry no text entry.
+ *  A task notification or a message from another session ends the turn too:
+ *  what the agent writes after it is about that. Turns with only tool calls
+ *  carry no text entry.
  *
  *  Messages queued while the agent was busy get no text of their own before
  *  the next one arrives — they share the answer that follows, and an exact
@@ -106,15 +134,24 @@ export function answerPreview(text: string): string {
 export function extractQuestions(entries: ConversationEntry[], starred: ReadonlySet<string> = new Set()): SessionQuestion[] {
   const out: SessionQuestion[] = [];
   let pending: SessionQuestion[] = [];
+  const marked = new Set<SessionQuestion>();
+  // A new message ends the turn for answered questions; unanswered ones wait on.
+  const endTurn = () => { pending = pending.filter(q => !q.answer); };
   for (const e of entries) {
     if (e.role === 'assistant') {
       const preview = answerPreview(e.text);
-      if (preview) for (const q of pending) { q.answer = preview; q.answerAt = e.timestamp; }
+      if (!preview) continue;
+      for (const q of pending) {
+        if (marked.has(q)) continue;
+        q.answer = preview;
+        q.answerAt = e.timestamp;
+        if (e.answer) marked.add(q);
+      }
       continue;
     }
+    if (e.interrupt || isInterruptText(e.text)) { endTurn(); continue; }
     if (isSyntheticUserText(e.text)) continue;
-    // A new message ends the turn for answered questions; unanswered ones wait on.
-    pending = pending.filter(q => !q.answer);
+    endTurn();
     const q = isQuestion(e.text);
     const isStarred = starred.has(e.timestamp);
     if (!q && !isStarred) continue;
@@ -130,6 +167,7 @@ export function extractQuestions(entries: ConversationEntry[], starred: Readonly
 interface RawLine {
   type?: string;
   isMeta?: boolean;
+  isCompactSummary?: boolean;
   timestamp?: string;
   attachment?: { type?: string; prompt?: string; timestamp?: string; origin?: { kind?: string } };
   message?: { content?: string | Array<{ type?: string; text?: string }> };
@@ -151,6 +189,13 @@ function firstText(content: string | Array<{ type?: string; text?: string }> | u
   return undefined;
 }
 
+/** An entry; a marked assistant text loses its marker and gets `answer`. */
+function entry(role: 'user' | 'assistant', text: string, timestamp: string): ConversationEntry | null {
+  if (role === 'user' || !hasAnswerMarker(text)) return { role, text, timestamp };
+  const stripped = stripAnswerMarker(text);
+  return stripped.trim() ? { role, text: stripped, timestamp, answer: true } : null;
+}
+
 /** One transcript line → an entry, mirroring how the feed reads it
  *  (readActivityBefore): typed user text, queued human prompts, assistant text. */
 export function parseEntry(line: string): ConversationEntry | null {
@@ -165,7 +210,7 @@ export function parseEntry(line: string): ConversationEntry | null {
       return text ? { role: 'user', text, timestamp: p.created_at } : null;
     }
     const text = (p.content ?? '').trim();
-    return text ? { role: 'assistant', text, timestamp: p.created_at } : null;
+    return text ? entry('assistant', text, p.created_at) : null;
   }
   if (p.type === 'response_item' && p.payload?.type === 'message' && p.timestamp) {
     const { role, phase, content } = p.payload;
@@ -173,7 +218,7 @@ export function parseEntry(line: string): ConversationEntry | null {
     const text = typeof content === 'string' ? content : (content ?? [])
       .filter(block => block.type === 'input_text' || block.type === 'output_text' || block.type === 'text')
       .map(block => block.text ?? '').join('\n');
-    return text.trim() ? { role, text, timestamp: p.timestamp } : null;
+    return text.trim() ? entry(role, text, p.timestamp) : null;
   }
   if (p.type === 'attachment' && p.attachment?.type === 'queued_command' && p.attachment.origin?.kind === 'human') {
     const prompt = p.attachment.prompt;
@@ -181,10 +226,16 @@ export function parseEntry(line: string): ConversationEntry | null {
     return typeof prompt === 'string' && prompt.trim() && ts ? { role: 'user', text: prompt, timestamp: ts } : null;
   }
   if ((p.type !== 'user' && p.type !== 'assistant') || !p.timestamp) return null;
-  if (p.type === 'user' && p.isMeta) return null;   // skill preambles
   const text = firstText(p.message?.content);
   if (!text || !text.trim()) return null;
-  return { role: p.type, text, timestamp: p.timestamp };
+  // Compact summaries, and meta lines that relay another session's message or
+  // a task notification, end the answer window. Other meta lines (skill
+  // preambles) are dropped.
+  if (p.type === 'user' && (p.isCompactSummary || (p.isMeta && isInterruptText(text)))) {
+    return { role: 'user', text, timestamp: p.timestamp, interrupt: true };
+  }
+  if (p.type === 'user' && p.isMeta) return null;
+  return entry(p.type, text, p.timestamp);
 }
 
 interface CacheEntry { size: number; mtimeMs: number; offset: number; entries: ConversationEntry[] }

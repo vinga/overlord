@@ -45,3 +45,6 @@ packages/server/data/
 
 # Private local documentation
 /docs/private/
+
+# PowerShell module cache dropped into the cwd of WMI-started shells
+Microsoft/

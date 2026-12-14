@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { PrRefMeta } from '../types.js';
 import type { PrHistoryStore } from './prHistoryStore.js';
 import { parsePrUrl, prRefKey, splitPrRef } from './prRef.js';
-
-const execFileAsync = promisify(execFile);
+import { ghApiGet } from './githubApi.js';
 
 const OPEN_TTL_MS = 15 * 60 * 1000;       // an open PR can change title/state
 const TERMINAL_TTL_MS = 24 * 60 * 60 * 1000; // MERGED/CLOSED never change
@@ -146,17 +143,10 @@ interface RestPull {
 async function fetchPrMeta(ref: string, cwd?: string): Promise<PrRefMeta | undefined> {
   const parts = splitPrRef(ref);
   if (!parts) return undefined;
-  const { stdout } = await execFileAsync(
-    'gh',
-    [
-      'api',
-      '-X', 'GET',
-      '-H', 'Accept: application/vnd.github+json',
-      `/repos/${parts.owner}/${parts.repo}/pulls/${parts.number}`,
-    ],
-    { cwd, timeout: 8000, maxBuffer: 1024 * 1024 }
+  const p = await ghApiGet<RestPull>(
+    `/repos/${parts.owner}/${parts.repo}/pulls/${parts.number}`,
+    { cwd, timeout: 8000, maxBuffer: 1024 * 1024 },
   );
-  const p = JSON.parse(stdout) as RestPull;
   if (!p || typeof p !== 'object') return undefined;
   let state = (p.state ?? '').toUpperCase();
   if (state === 'CLOSED' && p.merged_at) state = 'MERGED';

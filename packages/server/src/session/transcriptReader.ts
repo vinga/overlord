@@ -12,6 +12,7 @@ import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
 import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
 import { isAntigravityTranscriptPath } from './antigravitySession.js';
 import { antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
+import { stripAnswerMarker } from './answerMarker.js';
 
 const JIRA_MAX_KEYS = 5;
 
@@ -1695,6 +1696,7 @@ export function readTranscriptState(filePath: string): {
                 .map((b) => b.text as string);
               text = texts.length > 0 ? texts.join('\n\n') : undefined;
             }
+            if (text) text = stripAnswerMarker(text);
 
             // Capture lastMessage from the most recent assistant text (first found scanning backwards)
             if (text && lastMessage === undefined) {
@@ -2213,10 +2215,10 @@ function codexFeed(lines: string[], maxMessages: number): {
         const blocks = Array.isArray((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content)
           ? ((parsed.payload as { content?: Array<{ type?: string; text?: string }> }).content ?? [])
           : [];
-        const text = blocks
+        const joined = blocks
           .map(block => block.text ?? '')
-          .join('\n')
-          .trim();
+          .join('\n');
+        const text = (role === 'assistant' ? stripAnswerMarker(joined) : joined).trim();
         if (!text) continue;
         if (role === 'assistant' && lastMessage === undefined) lastMessage = text.slice(0, 300);
         activityFeed.unshift({
@@ -2280,7 +2282,7 @@ function codexFeed(lines: string[], maxMessages: number): {
           activeMonitors.push({ toolUseId: parsed.payload.call_id, target, startedAt: parsed.timestamp, until });
         }
       } else if (parsed.type === 'event_msg' && parsed.payload?.type === 'agent_message' && parsed.payload.message && lastMessage === undefined) {
-        lastMessage = parsed.payload.message.slice(0, 300);
+        lastMessage = stripAnswerMarker(parsed.payload.message).slice(0, 300);
       }
 
       const messageCount = activityFeed.filter(item => item.kind === 'message').length;
@@ -2939,6 +2941,7 @@ export function readActivityBefore(filePath: string, beforeTimestamp: string, li
           const tb = rawContent.find(b => b.type === 'text');
           text = (tb as { text?: string })?.text;
         }
+        if (text) text = stripAnswerMarker(text);
         if (text) {
           activityFeed.unshift({ kind: 'message', role: 'user', content: text.slice(0, MAX_CONTENT), timestamp: parsed.timestamp });
           messageCount++;

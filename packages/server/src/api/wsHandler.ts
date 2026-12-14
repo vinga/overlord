@@ -64,6 +64,7 @@ export interface WsHandlerContext {
 const BSU_MARKER = Buffer.from('\x1b[?2026h');
 /** How long a resize-triggered TUI redraw is ignored for WAITING→WORKING promotion. */
 const RESIZE_REDRAW_MS = 1500;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Slice the replay buffer from the last synchronized-output frame start.
  *
  *  NOTE: the current Claude CLI does not emit BSU, so this returns [] in
@@ -581,15 +582,32 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // keeps writing to the parent's jsonl (no new {sessionId}.jsonl is created),
         // the current sessionId is unresumable — fall back to a lineage ancestor.
         const resolved = resolveResumableSessionId(resumeSessionId, cwd);
-        if (!resolved) {
+        // claude writes no jsonl until the first message, so a session spawned
+        // and then cut off (server restart, crash) before anyone typed has
+        // nothing to --resume: `claude --resume` exits at once. Start it fresh
+        // under the same id instead (--session-id), so the lineage, name and
+        // ovrId stay put. Only when no transcript was ever recorded — a
+        // conversation whose jsonl went missing still gets the error.
+        const lineageRec = sessionStore.getBySessionId(resumeSessionId);
+        const neverWritten = !resolved
+          && UUID_RE.test(resumeSessionId)
+          && !(lineageRec?.lineage.history ?? []).some((h) => h.transcriptPath);
+        if (!resolved && !neverWritten) {
+          ovrToPty.delete(ovrId);
+          ptyToOvr.delete(ptySessionId);
+          // Keyed by ovrId: the client knows that id, not the minted ptySessionId,
+          // and would otherwise keep its resume spinner forever.
           sendToClient(ws, {
             type: 'terminal:error',
-            sessionId: ptySessionId,
+            sessionId: ovrId,
             message: `Cannot resume ${resumeSessionId.slice(0, 8)}: transcript no longer exists.`,
           });
           return;
         }
-        const effectiveResumeId = resolved.sessionId;
+        if (neverWritten) {
+          console.log(`[terminal:resume] ${resumeSessionId.slice(0, 8)} never wrote a transcript — starting fresh with --session-id`);
+        }
+        const effectiveResumeId = resolved?.sessionId ?? resumeSessionId;
         if (effectiveResumeId !== resumeSessionId) {
           console.log(`[terminal:resume] ${resumeSessionId.slice(0, 8)} jsonl missing — falling back to ancestor ${effectiveResumeId.slice(0, 8)}`);
         }
@@ -598,7 +616,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // starts but its TUI cannot load the conversation (it reads the canonical
         // project dir, not the shadow) and the input loop silently dies. Hard-link
         // shadow → canonical first. Mirrors autoResumeBootstrap.
-        if (resolved.transcriptPath.startsWith(SHADOW_ROOT_DIR)) {
+        if (resolved?.transcriptPath.startsWith(SHADOW_ROOT_DIR)) {
           const shadowOvr = sessionStore.getBySessionId(effectiveResumeId);
           if (shadowOvr) {
             const restored = restoreCanonicalFromShadow(shadowOvr.overlordId, effectiveResumeId, cwd);
@@ -640,9 +658,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
               await new Promise((r) => setTimeout(r, 50));
             }
           } else {
+            ovrToPty.delete(ovrId);
+            ptyToOvr.delete(ptySessionId);
             sendToClient(ws, {
               type: 'terminal:error',
-              sessionId: ptySessionId,
+              sessionId: ovrId,
               message: `Cannot resume: claude process (pid ${existing.pid}) is already attached to this session and was not launched by Overlord. Kill it first: kill ${existing.pid}`,
             });
             return;
@@ -659,7 +679,10 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
 
         sendToClient(ws, { type: 'terminal:spawned', sessionId: ovrId, pid: 0 });
         try {
-          ptyManager.spawn(ptySessionId, cwd, cols, rows, ['--resume', effectiveResumeId, '--name', `___OVR:${ptySessionId}`]);
+          ptyManager.spawn(ptySessionId, cwd, cols, rows, [
+            neverWritten ? '--session-id' : '--resume', effectiveResumeId,
+            '--name', `___OVR:${ptySessionId}`,
+          ]);
           const resumePtyName = stateManager.getSession(resumeSessionId)?.proposedName ?? resumeSessionId.slice(0, 8);
           log('pty:started', 'PTY session started', { sessionId: ovrId, sessionName: resumePtyName });
 

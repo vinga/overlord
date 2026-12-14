@@ -1,4 +1,5 @@
 import type { ActivityItem, PendingQuestionSet, WorkerState } from '../types.js';
+import { stripAnswerMarker } from './answerMarker.js';
 
 /**
  * Antigravity CLI (`agy`) transcript → Overlord feed and state.
@@ -188,7 +189,7 @@ export function antigravityFeed(steps: readonly AgyStep[], maxMessages: number):
       if (typeof step.input_tokens === 'number') inputTokens = step.input_tokens + (step.cache_read_tokens ?? 0);
       const thought = (step.thinking ?? '').trim();
       if (thought) feed.push({ kind: 'thinking', ...capText(thought), timestamp: ts });
-      const text = (step.content ?? '').trim();
+      const text = stripAnswerMarker(step.content ?? '').trim();
       if (text) {
         feed.push({ kind: 'message', role: 'assistant', ...capText(text), timestamp: ts });
         lastMessage = text.slice(0, 300);

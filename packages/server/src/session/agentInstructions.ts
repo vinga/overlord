@@ -41,6 +41,10 @@ Overlord groups sessions into rooms, one per folder. If the user asks you to mov
 
 When you offer the user next questions or choices (a menu, a queue, a y/n), you may write each one as a link \`[label](ask:<url-encoded prompt>)\`, e.g. \`[Who waits on me](ask:show%20me%20who%20waits%20on%20me)\`. Overlord shows it as a button that sends the prompt as the user's next message in one click. Never a slash command; keep the visible text readable on its own.
 
+## Mark your answer
+
+When the user asks you a question, put a line holding only \`<!--ovr:answer-->\` right before the text that answers it. Overlord's Q&A list pairs the question with that text instead of guessing from your last status line, and hides the marker. Once per question, on the answer itself, not on progress notes; if you answer while still working, mark that text.
+
 ## Speaking aloud
 
 Speak only through \`say\`. The user can mute agents' voice; \`say\` then prints \`🔇 say (muted): …\` and puts the text in the conversation instead. That is expected: do not retry, and do not reach for another way to make sound (\`/usr/bin/say\`, \`afplay\`, \`osascript\`).`;

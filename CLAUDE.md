@@ -63,6 +63,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Antigravity provider:** `agy` (Gemini 4 Argon) as a managed PTY provider; conversation id from the process's open `presence/<id>.lock`, feed from its `transcript_full.jsonl`. See `docs/architecture.md#antigravity-provider`.
 
+**Q&A answers:** agents mark an answer with a `<!--ovr:answer-->` line (default agent rule); `questionIndex` prefers it, falls back to the last text, and stops at task notifications / other-session messages. Marker stripped in the feed (`session/answerMarker.ts`). See `docs/architecture.md#qa-answers`.
+
 **Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
 
 ## Bridge Binary

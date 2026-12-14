@@ -77,7 +77,7 @@ describe('isMemoryFilePath', () => {
 
 describe('isInBrainScope', () => {
   const home = os.homedir();
-  const cwd = '/Users/x/repo';
+  const cwd = path.resolve('/Users/x/repo');
 
   it('accepts ~/.claude and the room cwd', () => {
     expect(isInBrainScope(path.join(home, '.claude', 'settings.json'), cwd)).toBe(true);
