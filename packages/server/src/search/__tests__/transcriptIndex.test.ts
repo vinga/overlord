@@ -61,6 +61,23 @@ describe('classifyLine — Codex', () => {
   });
 });
 
+describe('classifyLine — Antigravity', () => {
+  const agy = (step: Record<string, unknown>) => line({ step_index: 1, status: 'DONE', created_at: '2026-12-14T10:00:00Z', ...step });
+  it('user request without the wrapper and metadata; non-user input skipped', () => {
+    const wrapped = '<USER_REQUEST>\nto biznesowe takie\n</USER_REQUEST>\n<ADDITIONAL_METADATA>cwd: C:/x</ADDITIONAL_METADATA>';
+    expect(classify(agy({ type: 'USER_INPUT', source: 'USER_EXPLICIT', content: wrapped }))).toEqual([['you', 'to biznesowe takie']]);
+    expect(classify(agy({ type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'plain <ADDITIONAL_METADATA>m</ADDITIONAL_METADATA>' })))
+      .toEqual([['you', 'plain ']]);
+    expect(classify(agy({ type: 'USER_INPUT', source: 'SYSTEM', content: '<USER_REQUEST>x</USER_REQUEST>' }))).toEqual([]);
+  });
+  it('planner text is "agent", tool calls are "tool"; tool output is not indexed', () => {
+    expect(classify(agy({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Gotowe', thinking: 'secret',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] })))
+      .toEqual([['agent', 'Gotowe'], ['tool', 'run_command {"CommandLine":"ls"}']]);
+    expect(classify(agy({ type: 'GENERIC', source: 'MODEL', content: 'output' }))).toEqual([]);
+  });
+});
+
 describe('TranscriptIndex', () => {
   let dir: string;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovr-search-')); });
