@@ -562,6 +562,28 @@
   opacity: 1;
 }
 
+/* Copy-session-ID icon before the star, shown on the hovered row. */
+.copyId {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+.copyId + .starToggle { margin-left: 0; }
+.session:hover .copyId,
+.session:focus-visible .copyId,
+.copyId[data-copied] { opacity: 1; }
+.copyId:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.copyId[data-copied] { color: rgba(74, 222, 128, 0.95); }
+
 
 /* Quick filter above the list: violet = working, green = waiting for you. */
 .quickFilters {

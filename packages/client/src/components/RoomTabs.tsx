@@ -12,6 +12,7 @@ import { useShowClosedSessions } from '../lib/showClosedSessions';
 import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './RoomTabs.module.css';
 import { MarqueeText } from './MarqueeText';
+import { CopyUrl } from './CopyUrl';
 
 interface RoomTabsProps {
   /** Shown beside the Active filter (the hidden-rooms button). */
@@ -401,7 +402,8 @@ export const RoomTabs = React.memo(function RoomTabs({
   // One click to star: an outline star at the end of every session row, shown
   // on hover; solid and always visible once the session is starred. A span, not
   // a button — the row itself is one. Starred-room rows carry it too.
-  const starToggle = (d: SessionDot) => (
+  const starToggle = (d: SessionDot) => (<>
+    <CopyUrl url={d.sessionId} label="Copy session ID" className={styles.copyId} />
     <span
       role="button"
       tabIndex={-1}
@@ -413,7 +415,7 @@ export const RoomTabs = React.memo(function RoomTabs({
     >
       {d.starred ? '★' : '☆'}
     </span>
-  );
+  </>);
 
   if (tabs.length === 0 && starred.length === 0) return null;
 

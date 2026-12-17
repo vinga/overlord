@@ -7,7 +7,6 @@ import { RoomMismatchNotice } from './RoomMismatchNotice';
 import { usePrMeta } from '../hooks/usePrMeta';
 import { PinBar, PinAdder, deletePin, jiraKeyOf } from './PinBar';
 import { TodoList } from './TodoList';
-import { CopyUrl } from './CopyUrl';
 import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './SessionContextPanel.module.css';
 import { ReadingDialog } from './ReadingDialog';
@@ -288,11 +287,6 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
       <section className={styles.card} aria-label="Other pins">
         <h3 className={styles.sectionHead}>Other<span className={styles.headAdder}><PinAdder overlordId={id} /></span></h3>
         {pinsOfKind('other')}
-        <div className={styles.sessionIdRow} title={session.sessionId}>
-          <span className={styles.sessionIdLabel}>Session ID</span>
-          <code className={styles.sessionIdValue}>{session.sessionId.slice(0, 8)}</code>
-          <CopyUrl url={session.sessionId} label="Copy session ID" className={styles.sessionIdCopy} />
-        </div>
       </section>
       <section className={styles.card} aria-label="TODO">
         <TodoList pins={sessionPins} overlordId={id} headClassName={styles.sectionHead} roomCwd={room?.cwd} roomPins={roomPins} />
