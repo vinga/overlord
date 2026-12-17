@@ -104,3 +104,11 @@
 .mentionedItem .promote { opacity: 0; transition: opacity .12s; }
 .mentionedItem:hover .promote, .mentionedItem:focus-within .promote, .promote:focus-visible { opacity: 1; }
 .promote:hover, .promote:focus-visible { border-color: rgba(167,139,250,.6); color: #fff; background: rgba(167,139,250,.12); }
+
+/* Session id row under Other pins: short id, copy icon on hover copies the full id. */
+.sessionIdRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 2px; font-size: 12px; color: #8a8a96; }
+.sessionIdLabel { flex-shrink: 0; }
+.sessionIdValue { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #d8d8e0; }
+.sessionIdCopy { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 5px; color: rgba(255,255,255,.7); cursor: pointer; transition: color .12s, background .12s; }
+.sessionIdCopy:hover, .sessionIdCopy:focus-visible { color: #fff; background: rgba(255,255,255,.1); }
+.sessionIdCopy[data-copied] { color: rgba(74,222,128,.95); }
