@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/renderMarkdown';
+import { withViewStubs, clickedViewGo } from '../lib/viewMarker';
 import { clickedAskPrompt, markUsedAskLinks } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
@@ -50,7 +51,7 @@ async function inject(sessionId: string, text: string, raw = false): Promise<boo
 }
 
 const Markdown = React.memo(function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+  const html = useMemo(() => withViewStubs(text, renderMarkdown), [text]);
   return <div className={styles.markdown} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -384,6 +385,8 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
 
   // `ask:` chips in agent messages send their prompt at once.
   const onAskClick = useCallback((e: React.MouseEvent) => {
+    // A view stub's "show": the views live in the details sheet here.
+    if (clickedViewGo(e.target)) { e.preventDefault(); setDetailsOpen(true); return; }
     const prompt = clickedAskPrompt(e.target);
     if (!prompt) return;
     e.preventDefault();
@@ -547,7 +550,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
       )}
 
       {detailsOpen && (
-        <DetailsSheet id={session.overlordId ?? session.sessionId} onClose={() => setDetailsOpen(false)} />
+        <DetailsSheet id={session.overlordId ?? session.sessionId} onClose={() => setDetailsOpen(false)} onSend={send} />
       )}
 
       {notesOpen && (

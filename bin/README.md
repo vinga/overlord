@@ -10,6 +10,10 @@ ovr pin add https://github.com/o/r/pull/30 --title "Fix retries"
 ovr pin add https://github.com/o/r/tree/feat/x --room            # pin to the session's room
 ovr pin ls [--room]
 ovr pin rm <pinId> [--room]
+ovr view set decisions --component Decisions --attention < decisions.json   # a view in the right column
+ovr view set status --component Markdown --title Status < status.md
+ovr view ls
+ovr view rm <id>
 ovr whoami
 ```
 

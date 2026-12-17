@@ -51,6 +51,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Step groups:** `bin/ovr todo steps <group> --title T < items.json` → `PUT /api/todos/group` → a script's checklist as a read-only, collapsible group of agent TODO pins (`TodoGroup`). See `docs/architecture.md#step-groups`.
 
+**Views:** `bin/ovr view set <id> --component Decisions|Stages|Markdown < data` or a `<!--ovr:view id-->` block in an agent message → `PUT /api/views` / `syncMessageViews` → a keyed, collapsible panel in the session's right column (`ViewStack`); decision clicks send a prompt. See `docs/architecture.md#views`.
+
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 
 **Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.

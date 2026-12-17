@@ -1,3 +1,4 @@
+import { withViewStubs } from '../../lib/viewMarker';
 import React from 'react';
 import type { Session } from '../../types';
 import styles from '../DetailPanel.module.css';
@@ -216,7 +217,8 @@ export function renderMarkdown(text: string, wrapFences = true): string {
   const cacheKey = wrapFences ? text : `@nofence@${text}`;
   const cached = markdownCache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const result = linkifyPaths(marked.parse(text) as string, wrapFences);
+  // Marked view blocks (<!--ovr:view id-->) fold into one-line stubs.
+  const result = withViewStubs(text, md => linkifyPaths(marked.parse(md) as string, wrapFences));
   if (markdownCache.size >= MARKDOWN_CACHE_MAX) {
     markdownCache.delete(markdownCache.keys().next().value!);
   }

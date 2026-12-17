@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
-import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem } from '../types.js';
+import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
 import { PrCache } from '../git/prCache.js';
@@ -12,6 +12,8 @@ import { prRefKey, splitPrRef } from '../git/prRef.js';
 import { branchRefKey } from '../git/pushRef.js';
 import { readGitAhead } from '../git/gitStatus.js';
 import { readLastFetch } from '../git/gitFetch.js';
+import { replaceView } from './views.js';
+import { parseViewBlocks } from './viewMarker.js';
 import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
@@ -289,6 +291,8 @@ export class StateManager {
    *  instead of on every addOrUpdate tick. Dropped with the process snapshot. */
   private ideNameByPid = new Map<number, string | null>();
   private gitAheadInFlight = false;
+  /** Per session: timestamp of the newest message already scanned for view markers. */
+  private viewMarkerSeen = new Map<string, number>();
   private clearLifecycle = new ClearLifecycleManager();
   getPendingClearSessions(): string[] { return this.clearLifecycle.getInFlightSessions(); }
   /** Force-clear inFlight state for a session (recovery path when /clear got
@@ -2017,6 +2021,7 @@ export class StateManager {
       if (session.sideItems?.length) mergedFeed = mergeByTime(mergedFeed, session.sideItems);
       session.activityFeed = mergedFeed.length > 0 ? mergedFeed : undefined;
       session.feedTruncated = (result as { feedTruncated?: boolean }).feedTruncated;
+      this.syncMessageViews(session);
       if (session.model !== result.model) {
         session.model = result.model;
         if (session.overlordId && result.model) {
@@ -3186,6 +3191,7 @@ export class StateManager {
       out.group = overlord.group;
       if (overlord.starred) out.starred = true;
       out.pins = overlord.pins;
+      out.views = overlord.views;
       out.slug = overlord.slug ?? session.slug;
       out.model = overlord.model ?? session.model;
       out.intent = overlord.intent ?? session.intent;
@@ -3449,6 +3455,50 @@ export class StateManager {
     if (live) { live.jiraKeys = jiraKeys; live.prRefs = prRefs; }
     this.onChange();
     return true;
+  }
+
+  /** Replace a session's pinned views (record + snapshot). */
+  setSessionViews(ovrId: string, views: SessionView[], removed = false): boolean {
+    if (!sessionStore.getByOverlordId(ovrId)) return false;
+    // A removal also sets the floor below which message markers are ignored, so
+    // the next transcript re-read does not bring the removed view back.
+    sessionStore.patch(ovrId, { views: views.length ? views : undefined, ...(removed ? { viewsClearedAt: Date.now() } : {}) });
+    this.onChange();
+    return true;
+  }
+
+  /** Marker blocks (`<!--ovr:view id-->`) in the agent's messages become
+   *  Markdown views. A block replaces the view only when its message is newer
+   *  than the view, so re-reading the transcript tail (boot, every tick) never
+   *  resurrects a view the user removed or a push replaced. */
+  private syncMessageViews(session: Session): void {
+    const feed = session.activityFeed;
+    if (!session.overlordId || !feed) return;
+    let views: SessionView[] | undefined;
+    let changed = false;
+    for (const item of feed) {
+      if (item.kind !== 'message' || item.role !== 'assistant' || !item.content.includes('ovr:view')) continue;
+      const at = item.timestamp ? Date.parse(item.timestamp) : NaN;
+      if (!Number.isFinite(at)) continue;
+      if (at <= (this.viewMarkerSeen.get(session.overlordId) ?? 0)) continue;
+      const rec = sessionStore.getByOverlordId(session.overlordId);
+      if (!rec) return;
+      this.viewMarkerSeen.set(session.overlordId, at);
+      if (at <= (rec.viewsClearedAt ?? 0)) continue;
+      views ??= rec.views;
+      for (const block of parseViewBlocks(item.content)) {
+        const prev = views?.find(v => v.surfaceId === block.surfaceId);
+        if (prev && prev.updatedAt >= at) continue;
+        const next = replaceView(views, {
+          surfaceId: block.surfaceId, component: 'Markdown', title: (block.title ?? block.surfaceId).slice(0, 60),
+          attention: block.attention, data: { markdown: block.markdown },
+        }, 'message', at);
+        if ('error' in next) continue;
+        views = next.views;
+        changed = true;
+      }
+    }
+    if (changed && views) sessionStore.patch(session.overlordId, { views });
   }
 
   /** Replace a room's pinned links (room-config file). */

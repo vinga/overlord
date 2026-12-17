@@ -180,6 +180,7 @@ export function liteSessionDetails(room: Room, session: Session): Record<string,
     cwd: session.cwd,
     roomName: room.name,
     pins: session.pins ?? [],
+    views: session.views ?? [],
     roomPins: room.pins ?? [],
   };
   if (session.overlordId) out.overlordId = session.overlordId;

@@ -321,6 +321,8 @@ interface Session {
   archivedPullRequest?: { number: number; url: string; title: string; state: string; isDraft: boolean };
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
+  /** Views pinned in the right column. */
+  views?: SessionView[];
 }
 
 interface Room {
@@ -767,4 +769,27 @@ export interface PrDetail {
   checks: PrCheck[];
   /** Most blocking first; empty unless the PR is open. */
   waitingOn: PrBlocker[];
+}
+
+/** A keyed panel pinned in the session's right column, replaced as a whole by
+ *  its producer. Field names follow A2UI 1.0 (surface, component, action). */
+export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages';
+export type StageState = 'done' | 'running' | 'paused' | 'open' | 'skipped';
+export interface DecisionItem {
+  id: string;
+  question: string;
+  context?: string;
+  options: Array<{ key: string; label: string }>;
+  pick?: string;
+}
+export interface StageItem { name: string; state: StageState }
+export interface SessionView {
+  surfaceId: string;
+  component: ViewComponent;
+  title: string;
+  attention?: boolean;
+  data: { markdown?: string; items?: unknown[] };
+  updatedAt: number;
+  source: 'message' | 'push';
+  answered?: Record<string, string>;
 }

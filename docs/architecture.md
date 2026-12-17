@@ -315,6 +315,48 @@ script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, sess
   the file a checklist script runs after each change when it exists.
 - Route in `server/src/api/todoGroupRoutes.ts`, logic in `session/pins.ts`.
 
+## Views
+
+A **view** is a keyed panel in the session's right column that its producer replaces
+as a whole — status that would otherwise repeat in every message (stage rows, decision
+queues). Own format, no dependency; field names follow A2UI 1.0 (`surfaceId`,
+`component`, action `{ name, surfaceId, sourceComponentId, context, userMessage }`),
+so an A2UI adapter can feed the same store later.
+
+```
+agent message   <!--ovr:view <id> title="T" attention--> … <!--/ovr:view-->
+                 ─► stateManager.syncMessageViews (parseViewBlocks) ─► Markdown view
+script / agent  ovr view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] < data
+                 ─► PUT /api/views { ptyId | overlordId | sessionId, surfaceId, component, title?, attention?, data }
+both            ─► replaceView ─► OverlordSession.views ─► Session.views in the snapshot
+click           ─► POST /api/views/action { surfaceId, name: answer|explain, context: { decision, option? } }
+                 ─► { action: { …, userMessage } } + answered[decision] recorded ─► the client sends userMessage
+```
+
+- `SessionView` (`types.ts`): `surfaceId`, `component`, `title`, `attention?`, `data`,
+  `updatedAt`, `source: message|push`, `answered?`. Rules in `session/views.ts`: max 8
+  views per session, data ≤ 32 kB, ≤ 30 items, ≤ 6 options per decision; full replace by
+  `surfaceId`, position kept. `DELETE /api/views/:surfaceId` removes one.
+- Data: `Markdown { markdown }` · `Decisions { items: [{ id, question, context?, options:
+  [{ key, label }], pick? }] }` · `Stages { items: [{ name, state: done|running|paused|
+  open|skipped }] }`.
+- **Actions.** The server builds `userMessage` from the stored view
+  (`Decision 2 ("…"): b — fix now`), never from the request, so the route cannot be used to
+  send arbitrary text. An answer survives a replace only while its decision is unchanged.
+- **Marker blocks** (`session/viewMarker.ts`, client `lib/viewMarker.ts`): fence-aware;
+  unclosed or empty blocks stay inline. A block replaces a view only when its message is
+  newer than the view; a removal sets `OverlordSession.viewsClearedAt`, below which
+  markers are ignored — re-reading the transcript never brings a removed view back.
+  In the conversation every marked block is a `<details class="viewStub">` line that
+  expands the original in place; its "show" button opens the view (phone: the details
+  sheet).
+- UI: `components/views/ViewStack.tsx` — collapsed cards (title, one-line summary, age),
+  views with `attention` first, × removes, open state per session+id in localStorage.
+  Desktop: under Branch in the session context column. Phone: a section of the details
+  sheet (`/api/lite/details` returns `views`; the sheet re-reads every 5 s while a view
+  or step group is shown).
+- Agents learn it from the default rules (`agentInstructions.ts`, "Views").
+
 ## Branch sync & fetch
 
 The line beside a room's branch (`GitSyncStatus`: to commit · to push · to pull) reads

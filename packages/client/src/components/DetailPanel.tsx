@@ -29,6 +29,8 @@ import { SelectionMenu } from './SelectionMenu';
 import { DeskMenu } from './DeskMenu';
 import { GitBranchBadge } from './GitBranchBadge';
 import { GitSyncStatus } from './GitSyncStatus';
+import { ViewStack } from './views/ViewStack';
+import { VIEW_FOCUS_EVENT, clickedViewGo } from '../lib/viewMarker';
 import { ConversationPinner, pinToSession } from './ConversationPinner';
 import { RoomFilesPanel } from './RoomFilesPanel';
 import { useResizableWidth } from '../hooks/useResizableWidth';
@@ -206,6 +208,13 @@ export function DetailPanel({
       if (detail?.path) setFileEditorTarget({ path: detail.path, line: detail.line });
     };
     const clickHandler = (e: MouseEvent) => {
+      const viewId = clickedViewGo(e.target);
+      if (viewId) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent(VIEW_FOCUS_EVENT, { detail: { surfaceId: viewId } }));
+        return;
+      }
       const askPrompt = clickedAskPrompt(e.target);
       if (askPrompt) {
         e.preventDefault();
@@ -574,6 +583,7 @@ export function DetailPanel({
   const handleSendRef = useRef<(text?: string) => void>(() => {});
   handleSendRef.current = handleSend;
   sendTextRef.current = sendText;
+  const sendViewPrompt = useCallback((text: string) => sendTextRef.current(text), []);
   useEffect(() => subscribeDictationSubmit((ovrId, text) => {
     if (ovrId !== effectiveOvrId) return;
     // Send what the composer shows, edits included — not the raw transcript.
@@ -2518,6 +2528,12 @@ const currentDisplayName =
                             {branchBadge}
                           </div>
                         </div>
+                      )}
+                    </div>
+                    {/* Agent- and script-owned views (ovr view, <!--ovr:view--> blocks). */}
+                    <div className={styles.contextViews}>
+                      {!selectedSession?.isArchived && (
+                        <ViewStack views={selectedSession?.views} overlordId={selectedSession?.overlordId} onSend={sendViewPrompt} headClassName={styles.contextLabel} />
                       )}
                     </div>
                     {contextPanel}

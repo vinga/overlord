@@ -362,3 +362,39 @@ a.inlinePrRef[data-pr-ref],
   padding: 8px 12px;
   margin: 8px 0;
 }
+
+/* View stub (lib/viewMarker.ts): a marked block of an agent's message lives in
+   the right-column view; the conversation keeps one line that expands it. */
+.viewStub {
+  margin: 6px 0;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+}
+.viewStub > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+}
+.viewStub > summary::-webkit-details-marker { display: none; }
+.viewStub .viewStubArrow { color: #a78bfa; }
+.viewStub .viewStubTitle { font-weight: 600; color: rgba(255, 255, 255, 0.92); }
+.viewStub .viewStubHint { color: rgba(255, 255, 255, 0.5); }
+.viewStub .viewStubGo {
+  margin-left: auto;
+  padding: 2px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.viewStub .viewStubGo:hover { background: rgba(255, 255, 255, 0.14); }
+.viewStub[open] > summary { border-bottom: 1px dashed rgba(255, 255, 255, 0.14); }
+.viewStub .viewStubBody { padding: 6px 10px; }

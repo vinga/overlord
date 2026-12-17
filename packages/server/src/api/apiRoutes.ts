@@ -47,6 +47,7 @@ import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
 import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
 import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
+import { registerViewRoutes } from './viewRoutes.js';
 import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
@@ -641,6 +642,17 @@ export function registerApiRoutes(
       return { ovrId: t.ovrId, pins: t.pins };
     },
     savePins: (ovrId, pins) => { stateManager.setSessionPins(ovrId, pins); },
+  });
+
+  // Views (bin/ovr view): keyed panels in the session's right column.
+  registerViewRoutes(app, {
+    resolveSession: (src) => {
+      const t = resolvePinTarget({ ptyId: src.ptyId, overlordId: src.overlordId, sessionId: src.sessionId });
+      if ('error' in t) return t;
+      if (t.kind !== 'session') return { status: 400, error: 'ptyId, overlordId or sessionId required' };
+      return { ovrId: t.ovrId, views: sessionStore.getByOverlordId(t.ovrId)?.views };
+    },
+    saveViews: (ovrId, views, removed) => { stateManager.setSessionViews(ovrId, views, removed); },
   });
 
   app.get('/api/pins', (req, res) => {

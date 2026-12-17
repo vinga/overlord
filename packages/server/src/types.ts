@@ -332,6 +332,8 @@ export interface Session {
   starred?: boolean;
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
+  /** Pinned views, from the OverlordSession record. */
+  views?: SessionView[];
   subagents: Subagent[];
   resumedFrom?: string;
   needsPermission?: boolean;
@@ -523,6 +525,10 @@ export interface OverlordSession {
   noteClosed?: boolean;
   /** Links pinned to this session (ticket, PR, branch, any URL). */
   pins?: Pin[];
+  /** Views pinned in the right column (see SessionView). */
+  views?: SessionView[];
+  /** When a view was last removed: marker blocks in older messages are ignored. */
+  viewsClearedAt?: number;
 
   lastActivity?: string;
   lastMessage?: string;
@@ -802,4 +808,36 @@ export interface PrDetail {
   checks: PrCheck[];
   /** Most blocking first; empty unless the PR is open. */
   waitingOn: PrBlocker[];
+}
+
+/** A keyed panel pinned in the session's right column, replaced as a whole by
+ *  its producer. Field names follow A2UI 1.0 (surface, component, action). */
+export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages';
+export type StageState = 'done' | 'running' | 'paused' | 'open' | 'skipped';
+export interface DecisionItem {
+  id: string;
+  question: string;
+  context?: string;
+  options: Array<{ key: string; label: string }>;
+  /** The producer's recommended option key. */
+  pick?: string;
+}
+export interface StageItem { name: string; state: StageState }
+export type ViewData =
+  | { markdown: string }
+  | { items: DecisionItem[] }
+  | { items: StageItem[] };
+export interface SessionView {
+  /** The key: the same id replaces the view. */
+  surfaceId: string;
+  component: ViewComponent;
+  title: string;
+  /** Waits on the user: accent, sorted first. */
+  attention?: boolean;
+  data: ViewData;
+  updatedAt: number;
+  /** 'message' = a marker block in the agent's message; 'push' = `ovr view set`. */
+  source: 'message' | 'push';
+  /** Decisions: item id -> option key the user already sent. */
+  answered?: Record<string, string>;
 }

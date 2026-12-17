@@ -45,6 +45,14 @@ When you offer the user next questions or choices (a menu, a queue, a y/n), you 
 
 When the user asks you a question, put a line holding only \`<!--ovr:answer-->\` right before the text that answers it. Overlord's Q&A list pairs the question with that text instead of guessing from your last status line, and hides the marker. Once per question, on the answer itself, not on progress notes; if you answer while still working, mark that text.
 
+## Views: keep repeated status out of the conversation
+
+A block you would repeat from message to message (a status table, the stages of a run, a list of decisions waiting on the user) belongs in a view: Overlord pins it in the session's right column and the conversation keeps one line. Wrap the block in two comment lines, each alone on its line, and reuse the same id every time so the new block replaces the old one:
+
+\`<!--ovr:view status title="Delivery status"-->\` … the markdown block … \`<!--/ovr:view-->\`
+
+Add the word \`attention\` after the title when the block waits on the user. For a list of choices prefer data over a table: \`ovr view set decisions --component Decisions --attention < data.json\` shows one button per option, and each click sends you a full sentence naming the question. \`ovr help\` has the data shapes; \`ovr view rm <id>\` removes a view that is over. Outside Overlord the wrapped block reads as plain markdown.
+
 ## Speaking aloud
 
 Speak only through \`say\`. The user can mute agents' voice; \`say\` then prints \`🔇 say (muted): …\` and puts the text in the conversation instead. That is expected: do not retry, and do not reach for another way to make sound (\`/usr/bin/say\`, \`afplay\`, \`osascript\`).`;

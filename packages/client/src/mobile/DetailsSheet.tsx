@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ago } from './roomActions';
 import { TodoGroup, groupSteps } from '../components/TodoGroup';
+import { ViewStack } from '../components/views/ViewStack';
+import type { SessionView } from '../types';
 import styles from './mobile.module.css';
 
 /** What `/api/lite/details` returns — loaded when the sheet opens, never streamed. */
@@ -41,6 +43,7 @@ interface Details {
   pullRequest?: { number: number; url: string; title: string; state: string; isDraft: boolean };
   pins: Pin[];
   roomPins: Pin[];
+  views?: SessionView[];
 }
 
 const PROVIDERS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', opencode: 'OpenCode', antigravity: 'Antigravity' };
@@ -76,7 +79,7 @@ function PinLink({ pin }: { pin: Pin }) {
   );
 }
 
-export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void }) {
+export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () => void; onSend?: (text: string) => boolean }) {
   const [details, setDetails] = useState<Details | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -113,12 +116,18 @@ export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void 
   ] : [];
   const stepGroups = groupSteps(details?.pins.filter(p => p.kind === 'todo'));
   const hasSteps = stepGroups.length > 0;
-  // Steps tick while the sheet is open: re-read them. Nothing polls without a group.
+  const views = details?.views;
+  const hasViews = !!views?.length;
+  // Steps tick and views change while the sheet is open: re-read them. Nothing
+  // polls without a group or a view.
+  const live = hasSteps || hasViews;
   useEffect(() => {
-    if (!hasSteps) return;
+    if (!live) return;
     const timer = setInterval(() => setAttempt(a => a + 1), 5000);
     return () => clearInterval(timer);
-  }, [hasSteps]);
+  }, [live]);
+  // A click that sends a prompt closes the sheet: the answer shows in the conversation.
+  const sendFromView = useMemo(() => onSend && ((text: string) => { const sent = onSend(text); if (sent) onClose(); return sent; }), [onSend, onClose]);
   const pins = details?.pins.filter(p => p.kind !== 'todo') ?? [];
   const roomPins = details?.roomPins.filter(p => p.kind !== 'todo') ?? [];
 
@@ -166,6 +175,12 @@ export function DetailsSheet({ id, onClose }: { id: string; onClose: () => void 
                     </a>
                   )} />
                 )}
+              </section>
+            )}
+
+            {hasViews && (
+              <section className={styles.detailSection}>
+                <ViewStack views={views} overlordId={details.overlordId} onSend={sendFromView} variant="mobile" headClassName={styles.detailHeading} />
               </section>
             )}
 
