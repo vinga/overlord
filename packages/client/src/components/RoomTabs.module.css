@@ -521,12 +521,8 @@
 }
 
 /* Every row here is starred: show the star only on the hovered row. */
-.starredTab .starToggle {
-  opacity: 0;
-}
-.starredTab .session:hover .starToggle,
-.starredTab .session:focus-visible .starToggle {
-  opacity: 1;
+.starredTab .session:not(:hover):not(:focus-visible) .starToggle {
+  display: none;
 }
 
 .star {
@@ -544,13 +540,12 @@
   font-size: 12px;
   line-height: 1;
   flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.12s, color 0.12s;
+  transition: color 0.12s;
 }
 
-.session:hover .starToggle,
-.session:focus-visible .starToggle {
-  opacity: 1;
+/* An outline star takes no width until the row is hovered. */
+.session:not(:hover):not(:focus-visible) .starToggle:not(.starToggleOn) {
+  display: none;
 }
 
 .starToggle:hover {
@@ -559,7 +554,6 @@
 
 .starToggleOn {
   color: #f2c94c;
-  opacity: 1;
 }
 
 /* Copy-session-ID icon before the star, shown on the hovered row. */
