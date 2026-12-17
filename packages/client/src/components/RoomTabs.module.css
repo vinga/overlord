@@ -574,13 +574,13 @@
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.55);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s, color 0.12s, background 0.12s;
+  transition: color 0.12s, background 0.12s;
 }
-.copyId + .starToggle { margin-left: 0; }
-.session:hover .copyId,
-.session:focus-visible .copyId,
-.copyId[data-copied] { opacity: 1; }
+/* Takes no room until the row is hovered, so names keep their full width. */
+.session:not(:hover):not(:focus-visible) .copyId:not([data-copied]) { display: none; }
+.session:hover .copyId + .starToggle,
+.session:focus-visible .copyId + .starToggle,
+.copyId[data-copied] + .starToggle { margin-left: 0; }
 .copyId:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
 .copyId[data-copied] { color: rgba(74, 222, 128, 0.95); }
 
