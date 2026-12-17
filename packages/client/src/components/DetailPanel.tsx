@@ -2512,7 +2512,7 @@ const currentDisplayName =
                           {/* Sync status sits on the label's line, so the badge row stays alone. */}
                           <div className={styles.contextBranchHead}>
                             <span className={styles.contextLabel}>Branch</span>
-                            <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />
+                            <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} gitFetchedAt={room.gitFetchedAt} cwd={room.cwd} />
                           </div>
                           <div className={styles.contextBranchRow}>
                             {branchBadge}

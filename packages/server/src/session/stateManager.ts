@@ -11,6 +11,7 @@ import { PrMetaCache } from '../git/prMetaCache.js';
 import { prRefKey, splitPrRef } from '../git/prRef.js';
 import { branchRefKey } from '../git/pushRef.js';
 import { readGitAhead } from '../git/gitStatus.js';
+import { readLastFetch } from '../git/gitFetch.js';
 import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
@@ -322,7 +323,7 @@ export class StateManager {
   private prCache: PrCache;
   private prHistoryStore: PrHistoryStore;
   private prMetaCache: PrMetaCache;
-  private gitAheadCache = new Map<string, { ahead: number; behind: number; upstream: string | null; dirty: number; cachedAt: number }>();
+  private gitAheadCache = new Map<string, { ahead: number; behind: number; upstream: string | null; dirty: number; fetchedAt: number | null; cachedAt: number }>();
   private gitAheadTimer: ReturnType<typeof setInterval> | null = null;
   private archivePrTimer: ReturnType<typeof setInterval> | null = null;
   private archivePrBootTimer: ReturnType<typeof setTimeout> | null = null;
@@ -467,7 +468,7 @@ export class StateManager {
           // warm-up that came with readGitStatus costs nothing.
           const status = await readGitAhead(cwd);
           if (status) {
-            this.gitAheadCache.set(cwd, { ahead: status.ahead, behind: status.behind, upstream: status.upstream, dirty: status.dirty, cachedAt: Date.now() });
+            this.gitAheadCache.set(cwd, { ahead: status.ahead, behind: status.behind, upstream: status.upstream, dirty: status.dirty, fetchedAt: readLastFetch(cwd), cachedAt: Date.now() });
           }
         } catch {
           // ignore — stale cache entry stays
@@ -2940,6 +2941,7 @@ export class StateManager {
           if (aheadEntry.dirty > 0) room.gitDirty = aheadEntry.dirty;
           // null = known to track nothing; absent = not read yet.
           room.gitUpstream = aheadEntry.upstream;
+          if (aheadEntry.fetchedAt !== null) room.gitFetchedAt = aheadEntry.fetchedAt;
         }
       }
       const cfg = readRoomConfig(room.cwd);
@@ -3089,8 +3091,9 @@ export class StateManager {
    *  card instead of lagging up to one 30 s sweep. */
   noteLiveGitStatus(cwd: string, s: { ahead: number; behind: number; upstream: string | null; dirty: number }): void {
     const prev = this.gitAheadCache.get(cwd);
-    if (prev && prev.ahead === s.ahead && prev.behind === s.behind && prev.upstream === s.upstream && prev.dirty === s.dirty) return;
-    this.gitAheadCache.set(cwd, { ...s, cachedAt: Date.now() });
+    const fetchedAt = readLastFetch(cwd);
+    if (prev && prev.ahead === s.ahead && prev.behind === s.behind && prev.upstream === s.upstream && prev.dirty === s.dirty && prev.fetchedAt === fetchedAt) return;
+    this.gitAheadCache.set(cwd, { ...s, fetchedAt, cachedAt: Date.now() });
     this.onChange();
   }
 

@@ -30,7 +30,8 @@ import { registerSessionContinuationRoutes } from './sessionContinuationRoutes.j
 import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
 import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
 import { runSideTask } from '../ai/sideTasks.js';
-import { readGitStatus } from '../git/gitStatus.js';
+import { readGitAhead, readGitStatus } from '../git/gitStatus.js';
+import { autoFetchSkipReason, gitFetch, readLastFetch } from '../git/gitFetch.js';
 import { getRepoIdent } from '../git/prCache.js';
 import { globalSettingsStore, sanitizeVoiceOverride } from '../session/globalSettingsStore.js';
 import { getLazyMcpStatus } from '../pty/lazyMcp.js';
@@ -425,6 +426,26 @@ export function registerApiRoutes(
       dirty: new Set([...status.staged, ...status.modified, ...status.conflicted]).size,
     });
     res.json({ ...status, repo: ident ? `${ident.owner}/${ident.repo}` : null });
+  });
+
+  // One `git fetch` for a room cwd: on the user's click, or `auto` from an open
+  // panel — then at most once per AUTO_FETCH_MIN_AGE_MS per checkout, and not at
+  // all with OVERLORD_AUTO_FETCH=0. The server itself has no fetch timer. Then
+  // re-reads ahead/behind so the snapshot shows the fresh state.
+  app.post('/api/git/fetch', express.json(), async (req, res) => {
+    const cwd = String((req.body ?? {}).cwd ?? '');
+    if (!cwd) return res.status(400).json({ error: 'cwd required' });
+    if (!stateManager.isKnownRoomCwd(cwd)) return res.status(404).json({ error: 'unknown cwd' });
+    if ((req.body ?? {}).auto === true) {
+      const skipped = autoFetchSkipReason(readLastFetch(cwd), Date.now(), process.env.OVERLORD_AUTO_FETCH);
+      if (skipped) return res.json({ ok: true, skipped });
+    }
+    const error = await gitFetch(cwd);
+    if (error) return res.status(502).json({ error });
+    const status = await readGitAhead(cwd);
+    if (!status) return res.status(404).json({ error: 'not a git repo' });
+    stateManager.noteLiveGitStatus(cwd, { ahead: status.ahead, behind: status.behind, upstream: status.upstream, dirty: status.dirty });
+    res.json({ ok: true, ahead: status.ahead, behind: status.behind, fetchedAt: readLastFetch(cwd) });
   });
 
   // PR metadata + checks for a room cwd — lazy endpoint, awaits gh fetches.

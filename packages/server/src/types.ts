@@ -669,6 +669,8 @@ export interface Room {
   gitUpstream?: string | null;
   /** Tracked files with uncommitted changes. */
   gitDirty?: number;
+  /** When the checkout last fetched its remote (ms); absent = never, or unknown. */
+  gitFetchedAt?: number;
   pullRequest?: {
     number: number;
     url: string;

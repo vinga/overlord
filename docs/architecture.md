@@ -315,6 +315,28 @@ script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, sess
   the file a checklist script runs after each change when it exists.
 - Route in `server/src/api/todoGroupRoutes.ts`, logic in `session/pins.ts`.
 
+## Branch sync & fetch
+
+The line beside a room's branch (`GitSyncStatus`: to commit · to push · to pull) reads
+local refs only, so "to pull" is as old as the checkout's last `git fetch`. The line says
+how old: `fetched 3 h ago`, from `FETCH_HEAD`'s mtime (`git/gitFetch.ts` `readLastFetch`,
+no spawn; an empty `FETCH_HEAD` is a failed fetch and does not count; a linked worktree
+also counts a fetch made in the main checkout) → `Room.gitFetchedAt`.
+
+```
+↻ click         ─► POST /api/git/fetch { cwd }             ─► one `git fetch` (30 s, never prompts)
+open panel      ─► POST /api/git/fetch { cwd, auto: true } ─► same, unless fetched < 1 h ago
+                                                               or OVERLORD_AUTO_FETCH=0
+                ─► readGitAhead ─► noteLiveGitStatus ─► snapshot
+```
+
+- The server has no fetch timer. The background fetch is the client's: only while the
+  line is on screen (session context column or room panel) and the tab is visible — on
+  open when the last fetch is over an hour old, then checked every 5 min. Silent; a
+  failure is not retried for an hour. A manual failure shows `fetch failed` (reason in
+  the tooltip).
+- Fetch only: nothing is pulled or merged, the working tree is untouched.
+
 ## Moving sessions between rooms
 
 A room is a folder: sessions are grouped by `cwd`. A session can be shown in another

@@ -128,6 +128,8 @@ Delegate to subagents whenever independent work parallelizes. Prefer parallel to
 
 - `OVERLORD_ARCHIVE_PR_REFRESH` (default ON; set `0`/`false` to disable): hourly REST refresh of PR state for archived/closed rooms only, non-MERGED entries only. Live rooms already poll on the 15-min TTL. Non-destructive (records into `prHistoryStore`); kill switch exists for perf-sensitive machines. See `stateManager.refreshArchivedPrs` / `selectArchivedPrTargets`.
 
+- `OVERLORD_AUTO_FETCH` (default ON; set `0`/`false` to disable): an open session or room panel asks for one `git fetch` of its folder when the last fetch is over 1 h old (`POST /api/git/fetch` `auto`). No server timer, fetch only — nothing is pulled. The ↻ button beside the branch fetches at any time. See `docs/architecture.md#branch-sync--fetch`.
+
 - `OVERLORD_PROGRESS_NOTIFY` (default: Codex and Antigravity sessions; `1`/`true` all providers, `0`/`false` none): when a pushed progress card (`ovr-watch` over `POST /api/progress`) ends, inject one `[ovr-watch] …` line into its session once it is idle — their stand-in for Claude's task-notification. See `session/progressNotify.ts`.
 
 - `OVERLORD_AUTO_TRUST_FOLDERS` (default OFF; set `1`/`true` to enable): before each claude PTY spawn, sets `projects[cwd].hasTrustDialogAccepted` in `~/.claude.json` so a new folder skips the trust dialog. Best-effort — a racing write from a running claude can drop it. See `pty/folderTrust.ts`.

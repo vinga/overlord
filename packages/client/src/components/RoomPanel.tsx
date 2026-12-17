@@ -220,7 +220,7 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
               gitWarning={room.gitWarning}
               hidePr
             />
-            {room.gitBranch && <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} />}
+            {room.gitBranch && <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} gitFetchedAt={room.gitFetchedAt} cwd={room.cwd} />}
           </div>
           {room.gitBranch && (
             <section ref={setPrSection} aria-label="Pull request">
