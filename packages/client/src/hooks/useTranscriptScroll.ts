@@ -7,8 +7,6 @@ const PREPEND_ANCHOR_MS = 15000;
 const ANSWER_TOP_ROOM = 52;
 /** An answer counts as the newest item when this little follows it (status rows, padding). */
 const ANSWER_TAIL_MAX = 96;
-/** After a session is opened its feed keeps loading this long; what shows up then is not a new answer. */
-const OPEN_SETTLE_MS = 3000;
 
 /**
  * Where to scroll so the newest agent answer is read from its first line: its
@@ -40,8 +38,8 @@ interface UseTranscriptScrollArgs {
   // auto-scroll fires when the async history arrives after session switch.
   extraFeed?: unknown;
   subagentFeed: unknown;
-  // Which conversation is shown (session + subagent). Opening one lands at the
-  // bottom; only an answer that arrives later is shown from its first line.
+  // Which conversation is shown (session + subagent). Opening one shows a long
+  // last answer from its first line again, even if it was placed before.
   feedKey?: string;
   activeTab: string;
   // Triggers force-scroll-to-bottom (user sent a message)
@@ -238,14 +236,30 @@ export function useTranscriptScroll({
     return () => cancelAnimationFrame(raf1);
   }, []);
 
+  /** A session was just opened: the bottom, or the first line of a long last answer. */
+  const scrollToLatest = useCallback(() => {
+    const el = transcriptRef.current;
+    if (!el) return;
+    const answer = longLatestAnswer(el);
+    if (answer) {
+      placedAnswerRef.current = answer.ts;
+      el.scrollTop = answer.top;
+    } else {
+      el.scrollTop = Number.MAX_SAFE_INTEGER;
+    }
+  }, []);
+
   // Auto-scroll when feed changes, only if already at bottom. A new answer
   // taller than the view is shown from its first line instead — following the
   // bottom would hide its start. Each answer is placed once (`placedAnswerRef`),
   // so reading on to its end does not snap back up on the next feed tick.
   const placedAnswerRef = useRef('');
-  const openedRef = useRef<{ key: string | undefined; at: number }>({ key: undefined, at: 0 });
+  const shownFeedKeyRef = useRef(feedKey);
   useEffect(() => {
-    if (openedRef.current.key !== feedKey || openedRef.current.at === 0) openedRef.current = { key: feedKey, at: Date.now() };
+    if (shownFeedKeyRef.current !== feedKey) {
+      shownFeedKeyRef.current = feedKey;
+      placedAnswerRef.current = '';
+    }
     if (Date.now() < autoScrollLockUntilRef.current) return;
     if (!isAtBottomRef.current) return;
     const raf = requestAnimationFrame(() => {
@@ -255,10 +269,8 @@ export function useTranscriptScroll({
         const answer = longLatestAnswer(el);
         if (answer && answer.ts !== placedAnswerRef.current) {
           placedAnswerRef.current = answer.ts;
-          if (Date.now() - openedRef.current.at > OPEN_SETTLE_MS) {
-            el.scrollTop = answer.top;
-            return;
-          }
+          el.scrollTop = answer.top;
+          return;
         }
         el.scrollTop = Number.MAX_SAFE_INTEGER;
       });
@@ -293,10 +305,20 @@ export function useTranscriptScroll({
     const wasAtBottom = isAtBottomRef.current;
     const target = lastScrollTopRef.current;
     let userMoved = false;
+    // A long last answer not yet shown from its top (page load) goes there,
+    // and stays there while late content resizes the feed.
+    let placingTs: string | null = null;
     const apply = () => {
       if (userMoved) return;
-      if (wasAtBottom) el.scrollTop = Number.MAX_SAFE_INTEGER;
-      else el.scrollTop = target;
+      if (!wasAtBottom) { el.scrollTop = target; return; }
+      const answer = longLatestAnswer(el);
+      if (answer && (answer.ts !== placedAnswerRef.current || answer.ts === placingTs)) {
+        placingTs = answer.ts;
+        placedAnswerRef.current = answer.ts;
+        el.scrollTop = answer.top;
+      } else {
+        el.scrollTop = Number.MAX_SAFE_INTEGER;
+      }
     };
     apply();
     // The container holds several blocks (watch list, feed…) — watch each.
@@ -339,6 +361,7 @@ export function useTranscriptScroll({
     handleScrollJumpDown,
     recomputeJump,
     scrollToBottom,
+    scrollToLatest,
     keepPositionOnPrepend,
   };
 }

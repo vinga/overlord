@@ -638,6 +638,7 @@ const currentDisplayName =
     handleScrollJumpDown,
     recomputeJump,
     keepPositionOnPrepend,
+    scrollToLatest,
   } = useTranscriptScroll({
     feed: selectedSession?.activityFeed,
     extraFeed,
@@ -878,11 +879,7 @@ const currentDisplayName =
     // Don't scroll to bottom if we have a scroll target (search result click)
     isAtBottomRef.current = !effectiveScrollTarget;
     const raf = effectiveScrollTarget ? undefined : requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (transcriptRef.current) {
-          transcriptRef.current.scrollTop = Number.MAX_SAFE_INTEGER;
-        }
-      });
+      requestAnimationFrame(scrollToLatest);
     });
     setIsEditing(false);
     setEditValue('');
