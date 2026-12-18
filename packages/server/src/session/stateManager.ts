@@ -12,7 +12,7 @@ import { prRefKey, splitPrRef } from '../git/prRef.js';
 import { branchRefKey } from '../git/pushRef.js';
 import { readGitAhead } from '../git/gitStatus.js';
 import { readLastFetch } from '../git/gitFetch.js';
-import { replaceView } from './views.js';
+import { viewAttentionCount, replaceView } from './views.js';
 import { parseViewBlocks } from './viewMarker.js';
 import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
@@ -3192,6 +3192,8 @@ export class StateManager {
       if (overlord.starred) out.starred = true;
       out.pins = overlord.pins;
       out.views = overlord.views;
+      const waiting = viewAttentionCount(overlord.views);
+      if (waiting > 0) out.viewAttention = waiting;
       out.slug = overlord.slug ?? session.slug;
       out.model = overlord.model ?? session.model;
       out.intent = overlord.intent ?? session.intent;

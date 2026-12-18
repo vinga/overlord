@@ -232,6 +232,25 @@ describe('liteInactive', () => {
   });
 });
 
+describe('view attention and background on the phone', () => {
+  it('the list carries the count only when something waits', () => {
+    const snap = toLiteSnapshot(snapshot([session({ sessionId: 'a', viewAttention: 2 }), session({ sessionId: 'b' })]));
+    const [a, b] = (snap.rooms as Array<{ sessions: Array<Record<string, unknown>> }>)[0].sessions;
+    expect(a.viewAttention).toBe(2);
+    expect(b).not.toHaveProperty('viewAttention');
+  });
+
+  it('details carry running commands and their progress', () => {
+    const task = { taskId: 'b1', toolUseId: 't1', description: 'Deploy' };
+    const card = { toolUseId: 't1', taskId: 'b1', status: 'running' as const, rows: [], lineCount: 0 };
+    const s = session({ backgroundTasks: [task], backgroundProgress: [card] });
+    const d = liteSessionDetails(snapshot([s]).rooms[0], s);
+    expect(d.backgroundTasks).toEqual([task]);
+    expect(d.backgroundProgress).toEqual([card]);
+    expect(liteSessionDetails(snapshot([session()]).rooms[0], session())).not.toHaveProperty('backgroundProgress');
+  });
+});
+
 describe('liteSessionDetails', () => {
   it('carries what the phone shows, with session and room pins, and no feed', () => {
     const pin = { id: 'p1', url: '', title: 'fix it', kind: 'todo', text: 'fix it', createdAt: 1 } as const;

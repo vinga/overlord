@@ -15,6 +15,8 @@ interface Props {
   roomCwd?: string;
   /** That room's pins, to light items it already holds. */
   roomPins?: Pin[];
+  /** Step groups are shown elsewhere (the session's Views): list manual items only. */
+  hideStepGroups?: boolean;
 }
 
 const target = (overlordId?: string, cwd?: string) =>
@@ -71,10 +73,10 @@ export function removeStepGroup(group: string, overlordId: string): Promise<Resp
  *  owner, and a new item belongs to the active tab's owner (All → user).
  *  The agent works its side with `ovr todo ls --agent` / `ovr todo done`.
  *  Step groups (`ovr todo steps`) sit on top, one collapsed row each. */
-export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPins }: Props) {
+export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPins, hideStepGroups }: Props) {
   // Manual items only: a step group (pushed by a script) is listed apart, read-only.
   const todos = useMemo(() => (pins ?? []).filter(p => p.kind === 'todo' && p.group === undefined), [pins]);
-  const groups = useMemo(() => groupSteps((pins ?? []).filter(p => p.kind === 'todo')), [pins]);
+  const groups = useMemo(() => (hideStepGroups ? [] : groupSteps((pins ?? []).filter(p => p.kind === 'todo'))), [pins, hideStepGroups]);
   // Optimistic ticks until the snapshot carries the change.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [pendingOwner, setPendingOwner] = useState<Record<string, Owner>>({});

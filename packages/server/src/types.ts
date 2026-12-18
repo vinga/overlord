@@ -334,6 +334,8 @@ export interface Session {
   pins?: Pin[];
   /** Pinned views, from the OverlordSession record. */
   views?: SessionView[];
+  /** Derived from `views`: how many things in them wait on the user. Absent = none. */
+  viewAttention?: number;
   subagents: Subagent[];
   resumedFrom?: string;
   needsPermission?: boolean;

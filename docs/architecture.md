@@ -208,7 +208,7 @@ stateManager.refreshTranscript (3s poll) ─► progressStore.syncSession
         │   stat outputFile → read appended bytes (≤64KB) → progressParser
         │   append ~/.claude/overlord/progress/<sessionId>/<toolUseId>.jsonl
         ▼
-Session.backgroundProgress ─► ProgressCard (DetailPanel) + BackgroundTasksPill
+Session.backgroundProgress ─► ProgressCard (feed) + the "Background" view + BackgroundTasksPill
 GET /api/sessions/:sid/progress[/:toolUseId] ─► persisted cards / full history
 ```
 
@@ -220,6 +220,11 @@ GET /api/sessions/:sid/progress[/:toolUseId] ─► persisted cards / full histo
   this process. Reloaded running cards wait for either, up to 6h.
 - Unfocused sessions carry only running cards (worker pill); the focused one
   carries all, plus a REST fetch for persisted cards.
+- Where it shows: inline in the feed at the launching tool call, and as the built-in
+  **Background** card of the session's Views (see [Views](#views)) — running cards, quiet
+  services, a folded "Finished · N" with "Clear all". The dock above the composer
+  (`ProgressDock`) is left only where there is no context column: presenting and the
+  legacy grid. Both draw the same `ProgressList` from `useDockLists`.
 
 ### Push path (Codex, any process) and default agent rules
 
@@ -234,7 +239,7 @@ progressNotify.flushProgressNotifications (3s poll) ─► one "[ovr-watch] …"
    injected into the session when idle (OVERLORD_PROGRESS_NOTIFY; default codex only)
 ```
 
-Push cards have no tool call in the feed: they live in the dock while running
+Push cards have no tool call in the feed: they live in the Background view while running
 and for 10 minutes after, then in history (`GET /api/sessions/:sid/progress`).
 
 Default rules for every new session come from `GET /api/agent-instructions`
@@ -307,8 +312,9 @@ script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, sess
   `ovr todo done` refuses it. The script's own state file stays the single truth.
 - UI: `TodoGroup` (`client/src/components/TodoGroup.tsx`) — collapsed: label, `N of M`,
   the next step (first open one); expanded: every step with ✅ ⏭️ ▶️ ⬜ and its note.
-  Desktop: on top of `TodoList` (All and Agent tabs, counted in both), × removes the group. Phone: the
-  details sheet's "To do" section, re-read every 5 s while a group is shown.
+  Session: a built-in card of its Views (`steps:<group>`, see [Views](#views)) on desktop and in the
+  phone's details sheet, × removes the group; `StepList` draws the steps. Room panel: still on top of
+  `TodoList` as a `TodoGroup` row. The phone sheet re-reads every 5 s while a group is shown.
 - A script need not know `ovr`: `bin/ovr-steps-hook` reads `{ phase, steps }` (or
   `{ title, items }`) on stdin and shows it as group `hy-deliver`; silent, always exit 0.
   `bin/install-agent-defaults --apply` links it as `~/.claude/PLANS/.hooks/steps-changed`,
@@ -353,8 +359,19 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain,
 - UI: `components/views/ViewStack.tsx` — collapsed cards (title, one-line summary, age),
   views with `attention` first, × removes, open state per session+id in localStorage.
   Desktop: under Branch in the session context column. Phone: a section of the details
-  sheet (`/api/lite/details` returns `views`; the sheet re-reads every 5 s while a view
-  or step group is shown).
+  sheet (`/api/lite/details` returns `views`, `backgroundTasks`, `backgroundProgress`; the
+  sheet re-reads every 5 s while a view, a step group or a running command is shown).
+- **Built-in cards.** `ViewStack` also draws what the client already has, after the
+  stored views: one card per step group (`steps:<group>`, from the session's pins) and
+  **Background** (`background`, from `backgroundProgress`; open while something runs
+  until the user folds it). Nothing is stored for them; `PUT /api/views` refuses the id
+  `background`, and `:` is outside the id pattern. The state bar's "Running in
+  background" line opens the Background card.
+- **Attention.** `viewAttentionCount` (`session/views.ts`): unanswered decisions of views
+  marked `attention`, other such views count 1 → `Session.viewAttention` (derived, in the
+  full and lite snapshots, absent at 0) → a violet count pill on the session row
+  (`RoomTabs`, phone `SessionList`). It clears when every decision is answered, the
+  producer replaces the view without `attention`, or the view is removed — not on open.
 - Agents learn it from the default rules (`agentInstructions.ts`, "Views").
 
 ## Branch sync & fetch

@@ -166,3 +166,9 @@
 .mobile .explain { color: rgba(255, 255, 255, 0.7); }
 .mobile .toggle { color: rgba(255, 255, 255, 0.95); }
 .mobile .remove { color: rgba(255, 255, 255, 0.6); }
+
+/* Built-in cards: step groups and background commands. */
+.steps > ol { border-top: 0; padding: 4px 0 0; }
+.background { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; min-width: 0; container-type: inline-size; }
+/* Phone: progress cards are drawn for the desktop's 12px; bring them to reading size. */
+.mobile .background { zoom: 1.25; }

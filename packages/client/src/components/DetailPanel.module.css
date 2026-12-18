@@ -4858,3 +4858,6 @@ select.langChip option { color: #111; }
   padding-left: 6px;
   border-left: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+.stateBarReasonLink { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.stateBarReasonLink:hover { opacity: 1; }

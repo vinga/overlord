@@ -90,6 +90,7 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.isCompacting) out.isCompacting = true;
   if (session.isCompacting && session.compactIdle) out.compactIdle = true;
   if (session.starred) out.starred = true;
+  if (session.viewAttention) out.viewAttention = session.viewAttention;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
 
   if (session.needsPermission) {
@@ -195,6 +196,9 @@ export function liteSessionDetails(room: Room, session: Session): Record<string,
   if (session.prRefs?.length) out.prRefs = session.prRefs;
   if (session.subagents?.length) out.subagents = session.subagents.length;
   if (session.backgroundTasks?.length) out.background = backgroundLabel(session);
+  // The sheet's "Background" card: which commands run, and their progress.
+  if (session.backgroundTasks?.length) out.backgroundTasks = session.backgroundTasks;
+  if (session.backgroundProgress?.length) out.backgroundProgress = session.backgroundProgress;
   if (room.gitBranch) out.gitBranch = room.gitBranch;
   if (room.pullRequest) out.pullRequest = room.pullRequest;
   return out;

@@ -119,4 +119,4 @@ Codex has no `run_in_background`. Use `--detach` instead:
 ovr-watch --detach --label "Dev deploy PR 814" --until 'deployed' -- ./check-deploy.sh dev
 ```
 
-Overlord shows the card pinned above the composer and sends one `[ovr-watch] …` line to the session when it ends.
+Overlord shows the card in the session's "Background" view (right column) and sends one `[ovr-watch] …` line to the session when it ends.

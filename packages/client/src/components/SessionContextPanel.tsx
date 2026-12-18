@@ -289,7 +289,7 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
         {pinsOfKind('other')}
       </section>
       <section className={styles.card} aria-label="TODO">
-        <TodoList pins={sessionPins} overlordId={id} headClassName={styles.sectionHead} roomCwd={room?.cwd} roomPins={roomPins} />
+        <TodoList pins={sessionPins} overlordId={id} headClassName={styles.sectionHead} roomCwd={room?.cwd} roomPins={roomPins} hideStepGroups />
       </section>
       </div>}
     </aside>

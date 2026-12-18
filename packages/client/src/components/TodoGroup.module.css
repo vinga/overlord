@@ -158,3 +158,12 @@
 .group[data-variant='mobile'] .step[data-state='skipped'] .text { color: var(--m-text-2); }
 .group[data-variant='mobile'] .step[data-state='next'] .text { color: var(--m-text); font-weight: 700; }
 .group[data-variant='mobile'] .note { color: var(--m-text-2); font-size: 0.89rem; }
+
+/* The step list on its own (a view card in the phone's details sheet). */
+.steps[data-variant='mobile'] .step { gap: 0.6rem; padding: 0.45rem 0; }
+.steps[data-variant='mobile'] .icon { width: 1.4rem; font-size: 1rem; line-height: 1.4; }
+.steps[data-variant='mobile'] .text { color: var(--m-text); font-size: 1rem; line-height: 1.4; }
+.steps[data-variant='mobile'] .step[data-state='done'] .text,
+.steps[data-variant='mobile'] .step[data-state='skipped'] .text { color: var(--m-text-2); }
+.steps[data-variant='mobile'] .step[data-state='next'] .text { color: var(--m-text); font-weight: 700; }
+.steps[data-variant='mobile'] .note { color: var(--m-text-2); font-size: 0.89rem; }

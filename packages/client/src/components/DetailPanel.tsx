@@ -30,6 +30,7 @@ import { DeskMenu } from './DeskMenu';
 import { GitBranchBadge } from './GitBranchBadge';
 import { GitSyncStatus } from './GitSyncStatus';
 import { ViewStack } from './views/ViewStack';
+import { BACKGROUND_VIEW_ID } from './views/viewModel';
 import { VIEW_FOCUS_EVENT, clickedViewGo } from '../lib/viewMarker';
 import { ConversationPinner, pinToSession } from './ConversationPinner';
 import { RoomFilesPanel } from './RoomFilesPanel';
@@ -584,6 +585,9 @@ export function DetailPanel({
   handleSendRef.current = handleSend;
   sendTextRef.current = sendText;
   const sendViewPrompt = useCallback((text: string) => sendTextRef.current(text), []);
+  const showBackgroundView = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(VIEW_FOCUS_EVENT, { detail: { surfaceId: BACKGROUND_VIEW_ID } }));
+  }, []);
   useEffect(() => subscribeDictationSubmit((ovrId, text) => {
     if (ovrId !== effectiveOvrId) return;
     // Send what the composer shows, edits included — not the raw transcript.
@@ -2066,7 +2070,8 @@ const currentDisplayName =
                           styles={styles}
                         />
                       </div>
-                      <ProgressDock cards={dockProgressCards} sessionId={selectedSession.sessionId} />
+                      {/* With a context column the same list is its "Background" view. */}
+                      {(!contextPanel || isPresenting) && <ProgressDock cards={dockProgressCards} sessionId={selectedSession.sessionId} />}
                       {selectedSession.sideTask && <SideTaskLine sessionId={selectedSession.sessionId} task={selectedSession.sideTask} />}
                       {selectedSession.sessionType !== 'bridge' && (
                         <ConsolePreview
@@ -2098,8 +2103,9 @@ const currentDisplayName =
                             {stateBarBackgroundTask && (
                               <>
                                 <span
-                                  className={styles.stateBarReason}
-                                  title={stateBarBackgroundTask.outputFile ?? stateBarBackgroundTask.taskId}
+                                  className={`${styles.stateBarReason} ${contextPanel ? styles.stateBarReasonLink : ''}`}
+                                  title={contextPanel ? 'Show in Views → Background' : (stateBarBackgroundTask.outputFile ?? stateBarBackgroundTask.taskId)}
+                                  onClick={contextPanel ? showBackgroundView : undefined}
                                 >
                                   {stateBarBackgroundTask.description ?? ''}
                                 </span>
@@ -2534,7 +2540,8 @@ const currentDisplayName =
                     {/* Agent- and script-owned views (ovr view, <!--ovr:view--> blocks). */}
                     <div className={styles.contextViews}>
                       {!selectedSession?.isArchived && (
-                        <ViewStack views={selectedSession?.views} overlordId={selectedSession?.overlordId} onSend={sendViewPrompt} headClassName={styles.contextLabel} />
+                        <ViewStack views={selectedSession?.views} overlordId={selectedSession?.overlordId} onSend={sendViewPrompt} headClassName={styles.contextLabel}
+                          pins={selectedSession?.pins} progress={dockProgressCards} sessionId={selectedSession?.sessionId} />
                       )}
                     </div>
                     {contextPanel}

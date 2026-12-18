@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import type { SessionView } from '../types.js';
-import { MAX_VIEWS, actionMessage, recordAnswer, removeView, replaceView, validateViewInput, type ViewInput } from '../session/views.js';
+import { MAX_VIEWS, viewAttentionCount, actionMessage, recordAnswer, removeView, replaceView, validateViewInput, type ViewInput } from '../session/views.js';
 import { parseMarkerAttrs, parseViewBlocks } from '../session/viewMarker.js';
 import { registerViewRoutes } from '../api/viewRoutes.js';
 
@@ -163,5 +163,31 @@ describe('view routes', () => {
     expect((await call('POST', '/api/views/action', { overlordId: 'ovr-1', surfaceId: 'none', name: 'answer', context: {} })).status).toBe(404);
     expect((await call('POST', '/api/views/action', { overlordId: 'ovr-1', surfaceId: 'x', name: 'run', context: {} })).status).toBe(400);
     server.close();
+  });
+});
+
+describe('viewAttentionCount', () => {
+  const view = (over: Partial<SessionView>): SessionView => ({
+    surfaceId: 'v', component: 'Decisions', title: 'V', data: decisions as SessionView['data'], updatedAt: 1, source: 'push', ...over,
+  });
+
+  it('counts unanswered decisions of views that ask for attention', () => {
+    const n = decisions.items.length;
+    expect(viewAttentionCount([view({ attention: true })])).toBe(n);
+    expect(viewAttentionCount([view({ attention: true, answered: { 1: 'a' } })])).toBe(n - 1);
+    expect(viewAttentionCount([view({ attention: true, answered: Object.fromEntries(decisions.items.map(d => [d.id, 'a'])) })])).toBe(0);
+  });
+
+  it('ignores views without attention and counts other kinds as one', () => {
+    expect(viewAttentionCount([view({})])).toBe(0);
+    expect(viewAttentionCount([view({ attention: true, component: 'Markdown', data: { markdown: 'x' } })])).toBe(1);
+    expect(viewAttentionCount(undefined)).toBe(0);
+  });
+});
+
+describe('reserved ids', () => {
+  it('refuses the id of the built-in background card', () => {
+    expect(validateViewInput({ surfaceId: 'background', component: 'Markdown', data: 'x' })).toEqual({ error: 'surfaceId "background" is reserved' });
+    expect(validateViewInput({ surfaceId: 'steps:g', component: 'Markdown', data: 'x' })).toHaveProperty('error');
   });
 });

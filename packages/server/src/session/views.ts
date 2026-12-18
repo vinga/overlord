@@ -22,6 +22,23 @@ const str = (v: unknown): string | undefined =>
 const cut = (s: string, max: number): string => (s.length > max ? s.slice(0, max) : s);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/** Ids of the client's built-in cards (background commands, step groups use
+ *  `steps:<group>`, which the id pattern already refuses). */
+export const RESERVED_SURFACE_IDS: readonly string[] = ['background'];
+
+/** How many things in these views wait on the user: unanswered decisions of
+ *  views marked `attention`; such a view of another kind counts as one. */
+export function viewAttentionCount(views: readonly SessionView[] | undefined): number {
+  let n = 0;
+  for (const v of views ?? []) {
+    if (!v.attention) continue;
+    if (v.component !== 'Decisions') { n += 1; continue; }
+    const items = 'items' in v.data ? v.data.items as DecisionItem[] : [];
+    n += items.filter(d => v.answered?.[d.id] === undefined).length;
+  }
+  return n;
+}
+
 export function isSurfaceId(v: unknown): v is string {
   return typeof v === 'string' && SURFACE_ID_RE.test(v);
 }
@@ -83,6 +100,7 @@ function validateStages(data: unknown): { items: StageItem[] } | { error: string
 /** Validate a pushed view ({ surfaceId, component, title?, attention?, data }). */
 export function validateViewInput(body: Record<string, unknown>): ViewInput | { error: string } {
   if (!isSurfaceId(body.surfaceId)) return { error: 'surfaceId required ([\\w.-], 1-40 chars)' };
+  if (RESERVED_SURFACE_IDS.includes(body.surfaceId)) return { error: `surfaceId "${body.surfaceId}" is reserved` };
   const component = body.component as ViewComponent;
   if (!COMPONENTS.includes(component)) return { error: `component must be one of ${COMPONENTS.join(', ')}` };
   let data: ViewData | { error: string };

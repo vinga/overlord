@@ -323,6 +323,8 @@ interface Session {
   pins?: Pin[];
   /** Views pinned in the right column. */
   views?: SessionView[];
+  /** How many things in the views wait on the user (server-derived). Absent = none. */
+  viewAttention?: number;
 }
 
 interface Room {

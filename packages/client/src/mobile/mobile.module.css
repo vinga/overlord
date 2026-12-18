@@ -1604,3 +1604,19 @@
 
 .headerStar { margin: -6px -6px -6px 0; border-radius: 8px; }
 .headerStar[data-error] { color: var(--m-warn) !important; }
+
+/* N things in the session's views wait on the user. */
+.rowViewBadge {
+  display: inline-block;
+  min-width: 1.5rem;
+  margin-left: 0.5rem;
+  padding: 0 0.45rem;
+  border-radius: 0.75rem;
+  background: #a78bfa;
+  color: #14101f;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  text-align: center;
+  vertical-align: middle;
+}

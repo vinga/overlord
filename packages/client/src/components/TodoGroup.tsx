@@ -36,6 +36,35 @@ export function groupSummary<T extends StepPin>(steps: readonly T[]): { closed: 
 
 const stepText = (p: StepPin) => p.text ?? p.title;
 
+/** Every step with its state. Read-only. */
+export function StepList({ steps, variant = 'desktop' }: { steps: readonly StepPin[]; variant?: 'desktop' | 'mobile' }) {
+  const { next } = groupSummary(steps);
+  return (
+    <ol className={styles.steps} data-variant={variant}>
+      {steps.map(p => {
+        const state = p.done ? 'done' : p.skipped ? 'skipped' : p === next ? 'next' : 'open';
+        return (
+          <li key={p.id} className={styles.step} data-step={p.id} data-state={state}>
+            <span className={styles.icon} role="img" aria-label={state}>
+              {state === 'done' ? '✅' : state === 'skipped' ? '⏭️' : state === 'next' ? '▶️' : '⬜'}
+            </span>
+            <span className={styles.body}>
+              <span className={styles.text}>{stepText(p)}</span>
+              {p.note && <span className={styles.note}>{p.note}</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** A group's one line: the next step and the count. */
+export function stepsSummary(steps: readonly StepPin[]): string {
+  const { closed, total, next } = groupSummary(steps);
+  return next ? `${stepText(next)} · ${closed} of ${total}` : `done · ${total} of ${total}`;
+}
+
 interface Props {
   title: string;
   steps: StepPin[];
@@ -66,24 +95,7 @@ export function TodoGroup({ title, steps, onRemove, variant = 'desktop' }: Props
             onClick={onRemove}>×</button>
         )}
       </div>
-      {open && (
-        <ol className={styles.steps}>
-          {steps.map(p => {
-            const state = p.done ? 'done' : p.skipped ? 'skipped' : p === next ? 'next' : 'open';
-            return (
-              <li key={p.id} className={styles.step} data-step={p.id} data-state={state}>
-                <span className={styles.icon} role="img" aria-label={state}>
-                  {state === 'done' ? '✅' : state === 'skipped' ? '⏭️' : state === 'next' ? '▶️' : '⬜'}
-                </span>
-                <span className={styles.body}>
-                  <span className={styles.text}>{stepText(p)}</span>
-                  {p.note && <span className={styles.note}>{p.note}</span>}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      {open && <StepList steps={steps} variant={variant} />}
     </div>
   );
 }

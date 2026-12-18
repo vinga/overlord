@@ -427,3 +427,19 @@
   color: rgba(235, 235, 245, 0.9);
   background: rgba(255, 255, 255, 0.08);
 }
+
+/* In a narrow column (the "Background" view): titles wrap, each progress row
+   takes two lines, nothing is cut at the edge. No container, no effect. */
+@container (max-width: 460px) {
+  .card { padding: 8px 9px 7px; }
+  .header { flex-wrap: wrap; row-gap: 3px; }
+  .card .title { flex: 1 1 calc(100% - 20px); white-space: normal; overflow-wrap: anywhere; }
+  .row { flex-wrap: wrap; row-gap: 2px; }
+  .rowLabel { max-width: 100%; flex-shrink: 1; }
+  .bar { flex: 1 1 40px; }
+  .message { flex: 1 1 100%; }
+  .historyToggle { text-align: left; }
+  .line { flex-wrap: wrap; row-gap: 2px; }
+  .line .title { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
+  .lineSummary { flex: 1 1 100%; }
+}

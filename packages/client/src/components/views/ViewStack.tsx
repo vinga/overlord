@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SessionView } from '../../types';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { BackgroundProgress, SessionView } from '../../types';
 import { fetchedAgo } from '../GitSyncStatus';
 import { renderMarkdown } from '../../lib/renderMarkdown';
 import { clickedAskPrompt } from '../../lib/askLink';
 import { VIEW_FOCUS_EVENT } from '../../lib/viewMarker';
-import { STAGE_ICON, decisionsOf, orderViews, removeView, requestViewAction, stagesOf, viewSummary } from './viewModel';
+import { ProgressList, dockSummary, useDockLists, type DockLists } from '../ProgressCard';
+import { StepList, groupSteps, stepsSummary, type StepPin } from '../TodoGroup';
+import { removeStepGroup } from '../TodoList';
+import { BACKGROUND_VIEW_ID, STAGE_ICON, decisionsOf, orderViews, removeView, requestViewAction, stagesOf, stepsViewId, viewSummary } from './viewModel';
 import styles from './ViewStack.module.css';
 
 type Variant = 'desktop' | 'mobile';
@@ -88,62 +91,92 @@ const MarkdownView = React.memo(function MarkdownView({ view, onSend }: { view: 
   return <div className={styles.markdown} data-ask-scope="" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-const ViewCard = React.memo(function ViewCard({ view, overlordId, open, onToggle, onSend, variant, now }: {
-  view: SessionView; overlordId: string; open: boolean; onToggle: (id: string) => void; onSend?: Send; variant: Variant; now: number;
+/** The frame every card shares: a one-line head that folds the body. */
+function CardShell({ id, title, summary, attention, open, onToggle, onRemove, removeLabel, variant, children }: {
+  id: string; title: string; summary: string; attention?: boolean; open: boolean;
+  onToggle: (id: string, open: boolean) => void; onRemove?: () => void; removeLabel?: string; variant: Variant; children: React.ReactNode;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  const summary = useMemo(() => viewSummary(view), [view]);
   return (
     <section
-      ref={ref}
-      className={`${styles.card} ${view.attention ? styles.attention : ''} ${variant === 'mobile' ? styles.mobile : ''}`}
-      data-view-card={view.surfaceId}
+      className={`${styles.card} ${attention ? styles.attention : ''} ${variant === 'mobile' ? styles.mobile : ''}`}
+      data-view-card={id}
       data-open={open}
     >
       <div className={styles.head}>
-        <button type="button" className={styles.toggle} onClick={() => onToggle(view.surfaceId)} aria-expanded={open}>
+        <button type="button" className={styles.toggle} onClick={() => onToggle(id, open)} aria-expanded={open}>
           <span className={styles.chevron} aria-hidden="true">{open ? '▾' : '▸'}</span>
-          <span className={styles.title}>{view.attention && <span className={styles.dot} aria-label="waits on you" />}{view.title}</span>
+          <span className={styles.title}>{attention && <span className={styles.dot} aria-label="waits on you" />}{title}</span>
           <span className={styles.summary}>{summary}</span>
         </button>
-        <button type="button" className={styles.remove} onClick={() => removeView(overlordId, view.surfaceId)} title="Remove this view" aria-label={`Remove view ${view.title}`}>×</button>
+        {onRemove && <button type="button" className={styles.remove} onClick={onRemove} title={removeLabel} aria-label={`${removeLabel}: ${title}`}>×</button>}
       </div>
-      {open && (
-        <div className={styles.body}>
-          {view.component === 'Decisions' && <DecisionsView view={view} overlordId={overlordId} onSend={onSend} />}
-          {view.component === 'Stages' && <StagesView view={view} />}
-          {view.component === 'Markdown' && <MarkdownView view={view} onSend={onSend} />}
-          <div className={styles.age} title={new Date(view.updatedAt).toLocaleString()}>updated {fetchedAgo(view.updatedAt, now)}</div>
-        </div>
-      )}
+      {open && <div className={styles.body}>{children}</div>}
     </section>
+  );
+}
+
+const ViewCard = React.memo(function ViewCard({ view, overlordId, open, onToggle, onSend, variant, now }: {
+  view: SessionView; overlordId: string; open: boolean; onToggle: (id: string, open: boolean) => void; onSend?: Send; variant: Variant; now: number;
+}) {
+  const summary = useMemo(() => viewSummary(view), [view]);
+  const remove = useCallback(() => removeView(overlordId, view.surfaceId), [overlordId, view.surfaceId]);
+  return (
+    <CardShell id={view.surfaceId} title={view.title} summary={summary} attention={view.attention} open={open} onToggle={onToggle}
+      onRemove={remove} removeLabel="Remove this view" variant={variant}>
+      {view.component === 'Decisions' && <DecisionsView view={view} overlordId={overlordId} onSend={onSend} />}
+      {view.component === 'Stages' && <StagesView view={view} />}
+      {view.component === 'Markdown' && <MarkdownView view={view} onSend={onSend} />}
+      <div className={styles.age} title={new Date(view.updatedAt).toLocaleString()}>updated {fetchedAgo(view.updatedAt, now)}</div>
+    </CardShell>
   );
 });
 
-/** The session's pinned views: one collapsible card each, the ones that wait
- *  on the user first. Renders nothing without views. */
-export const ViewStack = React.memo(function ViewStack({ views, overlordId, onSend, variant = 'desktop', headClassName }: {
+/** Background commands of the session: the list the dock used to hold. */
+function BackgroundBody({ lists, sessionId }: { lists: DockLists; sessionId: string }) {
+  // Finished lines fold while something still runs; alone they are the content.
+  const [chosen, setChosen] = useState<boolean | undefined>(undefined);
+  const finishedOpen = chosen ?? lists.allRunning.length === 0;
+  return (
+    <div className={styles.background}>
+      <ProgressList lists={lists} sessionId={sessionId} finishedOpen={finishedOpen} onToggleFinished={() => setChosen(!finishedOpen)} standalone />
+    </div>
+  );
+}
+
+/** The session's right-column cards, each one line when folded: the agent's
+ *  and scripts' views (the ones that wait on the user first), then the built-in
+ *  ones — a card per step group and one for background commands. Renders
+ *  nothing when there is none of them. */
+export const ViewStack = React.memo(function ViewStack({ views, overlordId, onSend, variant = 'desktop', headClassName, pins, progress, sessionId }: {
   views: readonly SessionView[] | undefined;
   overlordId: string | undefined;
   onSend?: Send;
   variant?: Variant;
   headClassName?: string;
+  /** The session's pins: its step groups become cards. */
+  pins?: readonly (StepPin & { kind?: string })[];
+  /** The session's background commands, with the id their history is read by. */
+  progress?: readonly BackgroundProgress[];
+  sessionId?: string;
 }) {
   const [openMap, setOpenMap] = useState<Record<string, boolean>>(readOpen);
   const [now, setNow] = useState(() => Date.now());
   const ordered = useMemo(() => orderViews(views ?? []), [views]);
+  const stepGroups = useMemo(() => groupSteps((pins ?? []).filter(p => p.kind === 'todo')), [pins]);
+  const lists = useDockLists(progress, sessionId);
+  const hasBackground = !!sessionId && lists.allRunning.length + lists.finished.length > 0;
   const key = useCallback((id: string) => `${overlordId}:${id}`, [overlordId]);
-  const setOpen = useCallback((id: string, value: boolean | ((prev: boolean) => boolean)) => {
+  const setOpen = useCallback((id: string, value: boolean) => {
     setOpenMap(m => {
-      const next = { ...m, [key(id)]: typeof value === 'function' ? value(!!m[key(id)]) : value };
+      const next = { ...m, [key(id)]: value };
       try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* private mode */ }
       return next;
     });
   }, [key]);
-  const toggle = useCallback((id: string) => setOpen(id, prev => !prev), [setOpen]);
+  const toggle = useCallback((id: string, open: boolean) => setOpen(id, !open), [setOpen]);
 
   useEffect(() => {
-    if (!ordered.length) return;
+    if (!ordered.length) return; // only view cards show an age
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
@@ -161,13 +194,29 @@ export const ViewStack = React.memo(function ViewStack({ views, overlordId, onSe
     return () => window.removeEventListener(VIEW_FOCUS_EVENT, onFocus);
   }, [setOpen]);
 
-  if (!overlordId || ordered.length === 0) return null;
+  if (!overlordId || (ordered.length === 0 && stepGroups.length === 0 && !hasBackground)) return null;
+  // Running work shows unfolded until the user folds it; their choice then stays.
+  const backgroundOpen = openMap[key(BACKGROUND_VIEW_ID)] ?? lists.allRunning.length > 0;
   return (
     <div className={styles.stack} data-view-stack>
       <h3 className={headClassName ?? styles.heading}>Views</h3>
       {ordered.map(v => (
         <ViewCard key={v.surfaceId} view={v} overlordId={overlordId} open={!!openMap[key(v.surfaceId)]} onToggle={toggle} onSend={onSend} variant={variant} now={now} />
       ))}
+      {stepGroups.map(g => {
+        const id = stepsViewId(g.key);
+        return (
+          <CardShell key={id} id={id} title={g.title} summary={stepsSummary(g.steps)} open={!!openMap[key(id)]} onToggle={toggle}
+            onRemove={() => void removeStepGroup(g.key, overlordId).catch(() => { /* next snapshot shows the truth */ })} removeLabel="Remove these steps" variant={variant}>
+            <div className={styles.steps} data-step-group={g.title}><StepList steps={g.steps} variant={variant} /></div>
+          </CardShell>
+        );
+      })}
+      {hasBackground && (
+        <CardShell id={BACKGROUND_VIEW_ID} title="Background" summary={dockSummary(lists)} open={backgroundOpen} onToggle={toggle} variant={variant}>
+          <BackgroundBody lists={lists} sessionId={sessionId} />
+        </CardShell>
+      )}
     </div>
   );
 });

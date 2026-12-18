@@ -41,7 +41,7 @@ packages/
 
 Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
-**Background progress:** `bin/ovr-watch` prints `::progress …::` markers; `progressStore` tails background-task output files (Claude) or takes them over `POST /api/progress` (Codex, `OVERLORD_PTY_ID`) into cards pinned above the composer, zero tokens. Default agent rules: `GET /api/agent-instructions` → Claude `SessionStart` hook / Codex `~/.codex/AGENTS.md` block / Antigravity `~/.gemini/config/GEMINI.md` block. See `docs/architecture.md#background-progress`.
+**Background progress:** `bin/ovr-watch` prints `::progress …::` markers; `progressStore` tails background-task output files (Claude) or takes them over `POST /api/progress` (Codex, `OVERLORD_PTY_ID`) into cards in the feed and the session's "Background" view (right column), zero tokens. Default agent rules: `GET /api/agent-instructions` → Claude `SessionStart` hook / Codex `~/.codex/AGENTS.md` block / Antigravity `~/.gemini/config/GEMINI.md` block. See `docs/architecture.md#background-progress`.
 
 **Cleanup:** Settings → General → Cleanup and the room Archive / Plans tabs bulk-archive or delete items older than N days; manual, previewed, no timer. See `docs/session-lifecycle.md` ("Archive: last opened & bulk delete").
 
@@ -49,9 +49,9 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
 
-**Step groups:** `bin/ovr todo steps <group> --title T < items.json` → `PUT /api/todos/group` → a script's checklist as a read-only, collapsible group of agent TODO pins (`TodoGroup`). See `docs/architecture.md#step-groups`.
+**Step groups:** `bin/ovr todo steps <group> --title T < items.json` → `PUT /api/todos/group` → a script's checklist as a read-only, collapsible card in the session's Views (room panel: a `TodoGroup` row in TODO). See `docs/architecture.md#step-groups`.
 
-**Views:** `bin/ovr view set <id> --component Decisions|Stages|Markdown < data` or a `<!--ovr:view id-->` block in an agent message → `PUT /api/views` / `syncMessageViews` → a keyed, collapsible panel in the session's right column (`ViewStack`); decision clicks send a prompt. See `docs/architecture.md#views`.
+**Views:** `bin/ovr view set <id> --component Decisions|Stages|Markdown < data` or a `<!--ovr:view id-->` block in an agent message → `PUT /api/views` / `syncMessageViews` → a keyed, collapsible panel in the session's right column (`ViewStack`, also home of the built-in step-group and Background cards); decision clicks send a prompt; `Session.viewAttention` → count pill on the session row. See `docs/architecture.md#views`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 

@@ -5,7 +5,7 @@ import { expandRoom } from '../hooks/useRoomCollapsed';
 import { putStar, roomsForStarred, STARRED_ROOM_ID } from '../lib/sessionStar';
 import { useRoomOrder } from '../hooks/useRoomOrder';
 import { sortRoomSessions } from '../lib/roomSessionOrder';
-import { hasBackground, isAgent, isBusy, turnEnded } from '../lib/sessionAttention';
+import { hasBackground, isAgent, isBusy, turnEnded, viewAttention } from '../lib/sessionAttention';
 import { SOURCE_LABEL, type SearchSource } from '../lib/searchSources';
 import { GROUPS_COLLAPSED_EVENT, groupKey, putGroup, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
 import { useShowClosedSessions } from '../lib/showClosedSessions';
@@ -61,6 +61,8 @@ interface SessionDot {
   status: DotStatus;
   /** Background command, Monitor watch, or scheduled wakeup in flight. */
   background: boolean;
+  /** Things in its views that wait on the user. */
+  waiting?: number;
   /** The session's colour when you picked one — unset for the default orange. */
   tint?: string;
   /** While searching: where the query matched. */
@@ -111,6 +113,7 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
       name: customNames[s.sessionId] ?? s.proposedName ?? s.slug ?? s.sessionId.slice(0, 8),
       status,
       background: hasBackground(s),
+      ...(viewAttention(s) > 0 ? { waiting: viewAttention(s) } : {}),
       tint: customTint(s.color),
       ...(matchSources?.[s.sessionId]?.length ? { sources: matchSources[s.sessionId] } : {}),
       ...(s.group ? { group: s.group } : {}),
@@ -496,7 +499,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                   >
                     <span className={styles.statusDot} aria-hidden="true" />
                     <MarqueeText className={styles.sessionName} text={d.name} />
-                    {d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                    {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}
                     {starToggle(d)}
                   </button>
                 ))}
@@ -600,7 +603,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
                   <MarqueeText className={styles.sessionName} text={d.name} />
-                  {d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                  {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}
                   {starToggle(d)}
                 </button>
                 {d.sources && (

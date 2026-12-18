@@ -61,6 +61,15 @@ describe('session groups', () => {
   const s = (id: string, name: string, group?: string) =>
     ({ sessionId: id, proposedName: name, state: 'waiting', cwd: '/project', pid: 1, lastActivity: '', ...(group ? { group } : {}) } as unknown as Room['sessions'][number]);
 
+  it('marks a session whose views wait on the user, with the count', () => {
+    const r = { ...room, sessions: [{ ...s('a', 'Asks'), viewAttention: 3 }, s('b', 'Quiet')] };
+    act(() => root.render(<RoomTabs rooms={[r]} scrollRef={{ current: null }} onMove={vi.fn()} showSessions />));
+    const badges = [...container.querySelectorAll('[data-view-attention]')];
+    expect(badges.map(b => b.textContent)).toEqual(['3']);
+    expect(badges[0].getAttribute('title')).toBe('3 waiting for you in Views');
+    expect(badges[0].closest('button')!.textContent).toContain('Asks');
+  });
+
   it('lists ungrouped sessions first, then foldable groups', () => {
     localStorage.removeItem('overlord:roomTabsGroupsCollapsed');
     const r = { ...room, sessions: [s('a', 'Astra', 'Infra'), s('b', 'Bolt'), s('c', 'Cora', 'Infra')] };

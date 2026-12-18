@@ -2,6 +2,10 @@ import type { DecisionItem, SessionView, StageItem, StageState } from '../../typ
 
 export const STAGE_ICON: Record<StageState, string> = { done: '✅', running: '▶️', paused: '⏸️', open: '⬜', skipped: '⏭️' };
 
+/** Ids of the built-in cards; `PUT /api/views` refuses them. */
+export const BACKGROUND_VIEW_ID = 'background';
+export const stepsViewId = (group: string) => `steps:${group}`;
+
 export const decisionsOf = (v: SessionView): DecisionItem[] => (v.component === 'Decisions' ? (v.data.items as DecisionItem[] | undefined) ?? [] : []);
 export const stagesOf = (v: SessionView): StageItem[] => (v.component === 'Stages' ? (v.data.items as StageItem[] | undefined) ?? [] : []);
 

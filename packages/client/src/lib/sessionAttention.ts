@@ -10,6 +10,9 @@ export const isBusy = (s: Session) => isAgent(s) && (s.state === 'working' || s.
  *  background command will resume it later. Drives the unseen dot. */
 export const turnEnded = (s: Session) => isAgent(s) && s.state === 'waiting';
 
+/** How many things in the session's views wait on the user. */
+export const viewAttention = (s: Session) => s.viewAttention ?? 0;
+
 /** Background command, Monitor watch, or scheduled wakeup in flight. */
 export const hasBackground = (s: Session) => isAgent(s)
   && ((s.backgroundTasks?.length ?? 0) > 0 || (s.activeMonitors?.length ?? 0) > 0 || s.scheduledWakeupAt != null);

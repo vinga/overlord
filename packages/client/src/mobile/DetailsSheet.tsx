@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ago } from './roomActions';
-import { TodoGroup, groupSteps } from '../components/TodoGroup';
 import { ViewStack } from '../components/views/ViewStack';
-import type { SessionView } from '../types';
+import { useProgressCards } from '../hooks/useProgressCards';
+import type { BackgroundProgress, BackgroundTask, SessionView } from '../types';
 import styles from './mobile.module.css';
 
 /** What `/api/lite/details` returns — loaded when the sheet opens, never streamed. */
@@ -44,6 +44,8 @@ interface Details {
   pins: Pin[];
   roomPins: Pin[];
   views?: SessionView[];
+  backgroundTasks?: BackgroundTask[];
+  backgroundProgress?: BackgroundProgress[];
 }
 
 const PROVIDERS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', opencode: 'OpenCode', antigravity: 'Antigravity' };
@@ -114,13 +116,16 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
     ...details.pins.filter(p => p.kind === 'todo' && p.group === undefined).map(p => ({ pin: p, room: false })),
     ...details.roomPins.filter(p => p.kind === 'todo').map(p => ({ pin: p, room: true })),
   ] : [];
-  const stepGroups = groupSteps(details?.pins.filter(p => p.kind === 'todo'));
-  const hasSteps = stepGroups.length > 0;
+  const hasSteps = useMemo(() => !!details?.pins.some(p => p.kind === 'todo' && p.group !== undefined), [details?.pins]);
   const views = details?.views;
-  const hasViews = !!views?.length;
-  // Steps tick and views change while the sheet is open: re-read them. Nothing
-  // polls without a group or a view.
-  const live = hasSteps || hasViews;
+  // Background commands: running ones and those that just ended.
+  const progressMap = useProgressCards(details?.sessionId, details?.backgroundProgress, details?.backgroundTasks);
+  const progress = useMemo(() => [...progressMap.values()].filter(c => c.status === 'running' || c.endedAt !== undefined), [progressMap]);
+  const hasBackground = progress.some(c => c.status === 'running');
+  // Steps tick, views change and commands move while the sheet is open:
+  // re-read them. Nothing polls without one of them.
+  const hasCards = hasSteps || !!views?.length || progress.length > 0;
+  const live = hasSteps || !!views?.length || hasBackground;
   useEffect(() => {
     if (!live) return;
     const timer = setInterval(() => setAttempt(a => a + 1), 5000);
@@ -178,16 +183,16 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
               </section>
             )}
 
-            {hasViews && (
+            {hasCards && (
               <section className={styles.detailSection}>
-                <ViewStack views={views} overlordId={details.overlordId} onSend={sendFromView} variant="mobile" headClassName={styles.detailHeading} />
+                <ViewStack views={views} overlordId={details.overlordId} onSend={sendFromView} variant="mobile" headClassName={styles.detailHeading}
+                  pins={details.pins} progress={progress} sessionId={details.sessionId} />
               </section>
             )}
 
-            {(todos.length > 0 || hasSteps) && (
+            {todos.length > 0 && (
               <section className={styles.detailSection}>
                 <h3 className={styles.detailHeading}>To do</h3>
-                {stepGroups.map(g => <TodoGroup key={g.key} title={g.title} steps={g.steps} variant="mobile" />)}
                 {todos.map(({ pin, room }) => (
                   <label key={pin.id} className={`${styles.detailTodo} ${pin.done ? styles.detailTodoDone : ''}`}>
                     <input type="checkbox" checked={!!pin.done} onChange={() => toggleTodo(pin, room)} />

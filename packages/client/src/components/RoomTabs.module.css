@@ -723,3 +723,16 @@
 .peekMd table { border-collapse: collapse; font-size: 12.5px; }
 .peekMd th, .peekMd td { border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; }
 .peekGap { margin: 4px 0; color: rgba(235, 235, 245, 0.45); }
+
+/* N things in the session's views wait on the user. */
+.viewBadge {
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #a78bfa;
+  color: #14101f;
+  font: 700 12px/20px 'Inter', system-ui, sans-serif;
+  text-align: center;
+}

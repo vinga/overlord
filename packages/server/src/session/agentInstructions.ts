@@ -24,7 +24,7 @@ export const DEFAULT_INSTRUCTIONS = `## Long waits: never block, never poll in a
 For anything that takes minutes (deploy, CI, rollout, waiting for a slot):
 - Claude Code: run the poll with Bash \`run_in_background: true\`, using \`ovr-watch\` (on PATH) or a script. You are notified once when it exits.
 - Codex and Antigravity: run \`ovr-watch --detach --label "<what>" --every 60 --until '<regex>' -- <check command>\`. It returns at once; you get one \`[ovr-watch] …\` message when it ends. Do not poll it.
-- Scripts may print \`::progress id=<row> label="<text>" step=N/M state=<word>:: <message>\` lines. Overlord shows them live, pinned above the composer, at no token cost. \`ovr-watch --help\` has the details.
+- Scripts may print \`::progress id=<row> label="<text>" step=N/M state=<word>:: <message>\` lines. Overlord shows them live, in the session's right column, at no token cost. \`ovr-watch --help\` has the details.
 - No foreground \`sleep\`, and no wakeups or follow-up polls just to report progress.
 
 ## Pin the links that matter
