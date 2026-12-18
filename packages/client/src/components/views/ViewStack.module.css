@@ -147,6 +147,12 @@
   cursor: pointer;
 }
 .explain:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.5); }
+/* Less noise: with a mouse the button shows only while its question is hovered
+   (or it has keyboard focus). Touch screens have no hover, so it stays there. */
+@media (hover: hover) {
+  .explain { opacity: 0; transition: opacity 0.12s; }
+  .decision:hover .explain, .explain:focus-visible { opacity: 1; }
+}
 .pickWhy { margin-top: 5px; font-size: 12.5px; line-height: 1.4; color: #c4b5fd; }
 .pickWhy b { color: #ddd6fe; }
 .failed { margin-top: 4px; font-size: 12.5px; color: #fbbf24; }
