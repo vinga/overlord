@@ -6,6 +6,7 @@
 #   {"phase": "<title>", "steps": [{id, title, status: open|done|skipped, note?}]}
 # on stdin. Outside an Overlord session, or with the server down, it does nothing.
 # Never fails and never prints: the caller's command must not notice it.
+# OVR_STEPS_GROUP: the group's key (default "steps"); one script, one key.
 BIN="$(cd "$(dirname "$(readlink "$0" 2>/dev/null || echo "$0")")" && pwd)"
-"$BIN/ovr" todo steps "${OVR_STEPS_GROUP:-hy-deliver}" >/dev/null 2>&1
+"$BIN/ovr" todo steps "${OVR_STEPS_GROUP:-steps}" >/dev/null 2>&1
 exit 0

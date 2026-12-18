@@ -60,7 +60,7 @@ describe('bin/ovr-status-hook', () => {
     expect(r).toEqual({ code: 0, out: '[X-1](https://jira.test/browse/X-1) · resolve ⏸️ · 👉 You: 2 waiting, see Views\n', err: '' });
     expect(seen.map(s => `${s.method} ${s.url}`).sort()).toEqual(['PUT /api/views', 'PUT /api/views']);
     expect(put('delivery')).toEqual({
-      ptyId: 'pty-test', surfaceId: 'delivery', component: 'Stages', title: 'Delivery', attention: false, refresh: 'Show the hy-deliver status again',
+      ptyId: 'pty-test', surfaceId: 'delivery', component: 'Stages', title: 'Delivery', attention: false, refresh: 'Show the current status again',
       data: { items: payload.stages, note: 'Agent: watching PR 8 · Steps: resolve 3 of 5 done', link: { label: 'X-1 — Keep the order', url: 'https://jira.test/browse/X-1' } },
     });
     expect(put('for-you')).toEqual({

@@ -31,7 +31,7 @@ elif [ -e "$SKILL_LINK" ]; then echo "skip $SKILL_LINK exists and is not our lin
 elif [ $APPLY = 1 ]; then mkdir -p "$(dirname "$SKILL_LINK")"; ln -s "$SKILL_SRC" "$SKILL_LINK"; echo "done linked $SKILL_LINK"
 else echo "todo link $SKILL_LINK -> $SKILL_SRC"; fi
 
-# 1c. step checklists (hy-deliver) -> the session's TODO list
+# 1c. a script's step checklist -> the session's TODO list
 STEPS_LINK="$HOME/.claude/PLANS/.hooks/steps-changed"
 STEPS_SRC="$BIN/ovr-steps-hook"
 if [ "$(readlink "$STEPS_LINK" 2>/dev/null)" = "$STEPS_SRC" ]; then echo "ok   steps-changed hook already linked"
@@ -39,7 +39,7 @@ elif [ -e "$STEPS_LINK" ] || [ -L "$STEPS_LINK" ]; then echo "skip $STEPS_LINK e
 elif [ $APPLY = 1 ]; then mkdir -p "$(dirname "$STEPS_LINK")"; ln -s "$STEPS_SRC" "$STEPS_LINK"; echo "done linked $STEPS_LINK"
 else echo "todo link $STEPS_LINK -> $STEPS_SRC"; fi
 
-# 1d. end-of-turn status block (hy-deliver) -> the session's views
+# 1d. a script's end-of-turn status block -> the session's views
 STATUS_LINK="$HOME/.claude/PLANS/.hooks/status-changed"
 STATUS_SRC="$BIN/ovr-status-hook"
 if [ "$(readlink "$STATUS_LINK" 2>/dev/null)" = "$STATUS_SRC" ]; then echo "ok   status-changed hook already linked"

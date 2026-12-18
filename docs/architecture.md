@@ -316,7 +316,7 @@ script ─► ovr todo steps <group> [--title T] < items.json     (≤ 2 s, sess
   phone's details sheet, × removes the group; `StepList` draws the steps. Room panel: still on top of
   `TodoList` as a `TodoGroup` row. The phone sheet re-reads every 5 s while a group is shown.
 - A script need not know `ovr`: `bin/ovr-steps-hook` reads `{ phase, steps }` (or
-  `{ title, items }`) on stdin and shows it as group `hy-deliver`; silent, always exit 0.
+  `{ title, items }`) on stdin and shows it as group `steps` (`OVR_STEPS_GROUP`); silent, always exit 0.
   `bin/install-agent-defaults --apply` links it as `~/.claude/PLANS/.hooks/steps-changed`,
   the file a checklist script runs after each change when it exists.
 - Route in `server/src/api/todoGroupRoutes.ts`, logic in `session/pins.ts`.
@@ -388,7 +388,7 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
   title, url, stages: [{ name, state }], agent, steps?, qa?, pending: [{ id, what, context?,
   found?, options: [{ key, label, result? }], pick?, multiple?, where? }] }`. It sets
   `delivery` (Stages: link, stages, `Agent: … · Steps: … · QA: …` note, ↻ = `OVR_STATUS_REFRESH`,
-  default `Show the hy-deliver status again` — a sentence, because a slash command
+  default `Show the current status again` — a sentence, because a slash command
   is unknown to Codex and Antigravity) and `for-you` (Decisions, `attention`; removed when
   nothing is pending). Only when both calls succeed does it print one line
   (`[X-1](url) · resolve ⏸️ · 👉 You: 2 waiting, see Views`) for the caller to print in

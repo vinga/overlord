@@ -40,7 +40,7 @@ describe('bin/ovr-steps-hook', () => {
 
   afterAll(() => { server.close(); });
 
-  it('sends { phase, steps } as the hy-deliver group, silently', async () => {
+  it('sends { phase, steps } as the steps group, silently', async () => {
     seen.length = 0;
     const payload = {
       phase: 'pr',
@@ -57,7 +57,7 @@ describe('bin/ovr-steps-hook', () => {
     expect(seen[0].url).toBe('/api/todos/group');
     expect(JSON.parse(seen[0].body)).toEqual({
       ptyId: 'pty-test',
-      group: 'hy-deliver',
+      group: 'steps',
       title: 'pr',
       items: payload.steps,
     });
