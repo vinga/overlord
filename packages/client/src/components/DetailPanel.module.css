@@ -1117,12 +1117,14 @@
 }
 
 /* Room breadcrumb before the session name. Dim + non-editable — it is derived
-   from cwd, not part of the stored name. Shrinks before the name does. */
+   from cwd, not part of the stored name. Kept whole — the name beside it
+   wraps — up to 40% of the row. */
 .roomCrumb {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 40%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1180,9 +1182,13 @@
   color: #e8e8e8;
   letter-spacing: normal;
   min-width: 0;
+  /* A long name wraps instead of being cut; three lines at most. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
   border: 1px solid transparent;
   padding: 0 4px;
   margin: 0;
