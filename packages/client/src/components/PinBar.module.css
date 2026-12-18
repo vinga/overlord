@@ -360,3 +360,135 @@
 .multiline .chipJira .toRoom { top: 4px; transform: none; }
 .chipTextCard .toRoom { top: 4px; right: 37px; transform: none; }
 .chipTextCard.hasRoom .quote { padding-right: 56px; }
+
+/* Text pin edit: a pencil left of copy, revealed on hover like copy. */
+.edit {
+  position: absolute;
+  top: 4px;
+  right: 37px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+.chipTextCard:hover .edit,
+.chipTextCard:focus-within .edit { opacity: 1; }
+.edit:hover { color: rgba(255, 255, 255, 0.92); background: rgba(255, 255, 255, 0.08); }
+.chipTextCard.hasEdit .quote { padding-right: 56px; }
+.chipTextCard.hasEdit .toRoom { right: 54px; }
+.chipTextCard.hasEdit.hasRoom .quote { padding-right: 72px; }
+
+/* Note editor: textarea + Cancel / Save. Used to add and to edit a note. */
+.chipEditing { padding: 6px; }
+.noteEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-basis: 100%;
+  width: 100%;
+  min-width: 0;
+}
+.noteInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  border-radius: 4px;
+  outline: none;
+  resize: vertical;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.noteInput:focus { border-color: rgba(96, 165, 250, 0.8); }
+.noteInput::placeholder { color: rgba(255, 255, 255, 0.35); }
+.noteActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.noteHint {
+  margin-right: auto;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.noteCancel,
+.noteSave {
+  height: 24px;
+  padding: 0 10px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.noteCancel {
+  color: rgba(255, 255, 255, 0.75);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.noteCancel:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+.noteSave {
+  color: #fff;
+  background: #2563eb;
+  border: 1px solid #2563eb;
+}
+.noteSave:hover:not(:disabled) { background: #1d4ed8; }
+.noteSave:disabled { opacity: 0.45; cursor: default; }
+
+/* + in "Other": choose Link or Note. */
+.choose {
+  display: inline-flex;
+  gap: 4px;
+}
+.chooseBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.chooseBtn:hover,
+.chooseBtn:focus-visible { color: #fff; background: rgba(96, 165, 250, 0.14); border-color: rgba(96, 165, 250, 0.5); outline: none; }
+
+.dialogEdit {
+  margin-top: 14px;
+  height: 28px;
+  padding: 0 12px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.dialogEdit:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyPinUrl, validatePinInput, upsertPin, removePin, sanitizePins, jiraKeyOfPin, prRefOfPin, pinnedJiraKeys, pinnedPrRefs, withoutPinsFor, frontPin, MAX_PINS } from '../session/pins.js';
+import { classifyPinUrl, validatePinInput, upsertPin, removePin, sanitizePins, jiraKeyOfPin, prRefOfPin, pinnedJiraKeys, pinnedPrRefs, withoutPinsFor, frontPin, setPinText, MAX_PINS } from '../session/pins.js';
 import type { Pin } from '../types.js';
 
 describe('classifyPinUrl', () => {
@@ -190,5 +190,23 @@ describe('file pins', () => {
   });
   it('rejects a file url with a host', () => {
     expect(validatePinInput({ url: 'file://evil.com/x' })).toHaveProperty('error');
+  });
+});
+
+describe('setPinText', () => {
+  const list: Pin[] = [
+    { id: 'a', url: '', title: 'old', kind: 'text', text: 'old', createdAt: 1 },
+    { id: 'b', url: 'https://x.com', title: 'x', kind: 'link', createdAt: 2 },
+  ];
+  it('rewrites text and title from the first line', () => {
+    const r = setPinText(list, 'a', '  first line\nsecond ');
+    expect(r && !('error' in r) && r.pin).toMatchObject({ id: 'a', title: 'first line', text: 'first line\nsecond', createdAt: 1 });
+  });
+  it('undefined for a non-text pin or missing id', () => {
+    expect(setPinText(list, 'b', 'x')).toBeUndefined();
+    expect(setPinText(list, 'zz', 'x')).toBeUndefined();
+  });
+  it('rejects empty text', () => {
+    expect(setPinText(list, 'a', '   ')).toHaveProperty('error');
   });
 });

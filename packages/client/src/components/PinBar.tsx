@@ -126,6 +126,8 @@ interface ChipProps {
   text?: string;
   /** Text pins: full quote card (clamped, expandable) instead of a one-line chip. */
   multiline?: boolean;
+  /** Text pins: saves edited text; resolves to an error message, or null. */
+  onEdit?: (text: string) => Promise<string | null>;
 }
 
 const URL_RE = /https?:\/\/[^\s<>"'`)\]]+[^\s<>"'`)\].,;:!?]/g;
@@ -149,15 +151,72 @@ function linkify(text: string): React.ReactNode[] {
 
 /** A pinned piece of text: a quote card in the context column (4 lines,
  *  click to expand, copy + ×), a one-line chip elsewhere. */
-function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRoom, inRoom }: { text: string; label?: string; onRemove: () => void; removeLabel: string; multiline?: boolean; onCopyToRoom?: () => Promise<boolean>; inRoom?: boolean }) {
+function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRoom, inRoom, onEdit }: { text: string; label?: string; onRemove: () => void; removeLabel: string; multiline?: boolean; onCopyToRoom?: () => Promise<boolean>; inRoom?: boolean; onEdit?: (text: string) => Promise<string | null> }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+  const editable = multiline && !!onEdit;
   const copy = (e: React.MouseEvent) => {
     e.stopPropagation();
     void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
   };
+  const startEdit = (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    setOpen(false);
+    setEditError(null);
+    setDraft(text);
+  };
+  useEffect(() => {
+    const el = editRef.current;
+    if (draft !== null && el && document.activeElement !== el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, [draft !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cancelEdit = () => { setDraft(null); setEditError(null); };
+  const save = async () => {
+    if (draft === null || !onEdit || saving) return;
+    const next = draft.trim();
+    if (!next) { setEditError('Note cannot be empty'); return; }
+    if (next === text.trim()) { cancelEdit(); return; }
+    setSaving(true);
+    const err = await onEdit(next);
+    setSaving(false);
+    if (err) setEditError(err); else cancelEdit();
+  };
+  if (draft !== null) {
+    return (
+      <span className={`${styles.chip} ${styles.chipText} ${styles.chipTextCard} ${styles.chipEditing}`} data-kind="text">
+        <span className={styles.noteEditor}>
+          <textarea
+            ref={editRef}
+            className={`${styles.noteInput} ${editError ? styles.inputError : ''}`}
+            value={draft}
+            rows={Math.min(10, Math.max(3, draft.split('\n').length))}
+            aria-label="Edit note"
+            aria-invalid={editError ? true : undefined}
+            disabled={saving}
+            onChange={e => { setDraft(e.target.value); if (editError) setEditError(null); }}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
+              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelEdit(); }
+            }}
+          />
+          {editError && <span role="alert" className={styles.error}>{editError}</span>}
+          <span className={styles.noteActions}>
+            <span className={styles.noteHint}>⌘↵ save · Esc</span>
+            <button type="button" className={styles.noteCancel} onClick={cancelEdit}>Cancel</button>
+            <button type="button" className={styles.noteSave} disabled={saving || !draft.trim()} onClick={() => void save()}>Save</button>
+          </span>
+        </span>
+      </span>
+    );
+  }
   return (
-    <span className={`${styles.chip} ${styles.chipText} ${multiline ? styles.chipTextCard : ''} ${onCopyToRoom ? styles.hasRoom : ''}`} data-kind="text">
+    <span className={`${styles.chip} ${styles.chipText} ${multiline ? styles.chipTextCard : ''} ${onCopyToRoom ? styles.hasRoom : ''} ${editable ? styles.hasEdit : ''}`} data-kind="text">
       {multiline ? (
         // A div, not a button: it holds real links. Click opens the full text in
         // the reading dialog (same as the plan); a link click just opens the link.
@@ -166,8 +225,9 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
           tabIndex={0}
           className={styles.quote}
           onClick={() => setOpen(true)}
+          onDoubleClick={editable ? startEdit : undefined}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true); } }}
-          title="Open"
+          title={editable ? 'Open · double-click to edit' : 'Open'}
         >
           {linkify(text)}
         </div>
@@ -180,6 +240,13 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
       {multiline && (
         <button type="button" className={styles.copy} onClick={copy} aria-label="Copy pinned text" title="Copy">
           {copied ? '✓' : '⧉'}
+        </button>
+      )}
+      {editable && (
+        <button type="button" className={styles.edit} onClick={startEdit} aria-label="Edit note" title="Edit">
+          <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" fill="currentColor">
+            <path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm1.414 1.06a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Zm-2.677 2.323L3.75 10.811a.249.249 0 0 0-.063.108l-.558 1.953 1.953-.558a.249.249 0 0 0 .108-.063l6-6Z" />
+          </svg>
         </button>
       )}
       {onCopyToRoom && <ToRoomButton onCopy={onCopyToRoom} inRoom={inRoom} />}
@@ -195,6 +262,7 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
       {open && (
         <ReadingDialog title={label || 'Pinned text'} onClose={() => setOpen(false)}>
           <div className={styles.quoteFull}>{linkify(text)}</div>
+          {editable && <button type="button" className={styles.dialogEdit} onClick={startEdit}>Edit note</button>}
         </ReadingDialog>
       )}
     </span>
@@ -204,7 +272,7 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
 /** One chip: a Jira ticket (rich) or any other link. × calls `onRemove`. */
 export function PinChip(props: ChipProps) {
   if (props.kind === 'text' && props.text !== undefined) {
-    return <TextPinChip text={props.text} label={props.label} onRemove={props.onRemove} removeLabel={props.removeLabel} multiline={props.multiline} onCopyToRoom={props.onCopyToRoom} inRoom={props.inRoom} />;
+    return <TextPinChip text={props.text} label={props.label} onRemove={props.onRemove} removeLabel={props.removeLabel} multiline={props.multiline} onCopyToRoom={props.onCopyToRoom} inRoom={props.inRoom} onEdit={props.onEdit} />;
   }
   return <LinkPinChip {...props} />;
 }
@@ -342,6 +410,22 @@ export function pinInRoom(pin: Pin, roomPins: Pin[] | undefined): boolean {
     : r.kind !== 'text' && r.kind !== 'todo' && r.url === pin.url);
 }
 
+/** Rewrite a text pin's text; resolves to an error message, or null. */
+export async function editPinText(pinId: string, text: string, target: { overlordId?: string; cwd?: string }): Promise<string | null> {
+  try {
+    const r = await fetch(`/api/pins/${encodeURIComponent(pinId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...(target.overlordId !== undefined ? { overlordId: target.overlordId } : { cwd: target.cwd }), text }),
+    });
+    if (r.ok) return null;
+    const body = await r.json().catch(() => null) as { error?: string } | null;
+    return body?.error ?? `Failed (${r.status})`;
+  } catch {
+    return 'Network error';
+  }
+}
+
 /** Unpin by id from a session or room. */
 export function deletePin(pinId: string, target: { overlordId?: string; cwd?: string }): void {
   const q = target.overlordId !== undefined
@@ -350,34 +434,70 @@ export function deletePin(pinId: string, target: { overlordId?: string; cwd?: st
   void fetch(`/api/pins/${encodeURIComponent(pinId)}?${q}`, { method: 'DELETE' }).catch(() => {});
 }
 
-/** "+" that turns into a URL input; POSTs a pin to the session (overlordId) or room (cwd). */
-export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl }: {
-  overlordId?: string; cwd?: string; kind?: 'ticket' | 'pr'; jiraBaseUrl?: string;
+/** "+" that turns into a URL input; POSTs a pin to the session (overlordId) or room (cwd).
+ *  `allowNote` (session only): + first asks Link or Note; Note opens a textarea
+ *  and pins the text (`kind: 'text'`). */
+export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false }: {
+  overlordId?: string; cwd?: string; kind?: 'ticket' | 'pr'; jiraBaseUrl?: string; allowNote?: boolean;
 }) {
-  const [adding, setAdding] = useState(false);
+  const [mode, setMode] = useState<'closed' | 'choose' | 'link' | 'note'>('closed');
+  const adding = mode === 'link';
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const chooseRef = useRef<HTMLButtonElement>(null);
   const targetKey = overlordId ?? cwd;
-  const label = kind === 'ticket' ? 'Add ticket' : kind === 'pr' ? 'Add PR' : 'Pin a link';
+  const canNote = allowNote && overlordId !== undefined && !kind;
+  const label = kind === 'ticket' ? 'Add ticket' : kind === 'pr' ? 'Add PR' : canNote ? 'Pin a link or a note' : 'Pin a link';
   const inputLabel = kind === 'ticket' ? 'Ticket key or URL' : kind === 'pr' ? 'PR URL or owner/repo#123' : 'Pin URL';
 
   // A different session/room — drop any half-typed draft.
   useEffect(() => {
-    setAdding(false);
+    setMode('closed');
     setUrl('');
     setError(null);
   }, [targetKey]);
 
   useEffect(() => {
-    if (adding) inputRef.current?.focus();
-  }, [adding]);
+    if (mode === 'link') inputRef.current?.focus();
+    else if (mode === 'note') noteRef.current?.focus();
+    else if (mode === 'choose') chooseRef.current?.focus();
+  }, [mode]);
 
   const cancel = () => {
-    setAdding(false);
+    setMode('closed');
     setUrl('');
     setError(null);
+  };
+
+  const post = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch('/api/pins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...(overlordId !== undefined ? { overlordId } : { cwd }), ...body }),
+      });
+      if (!r.ok) {
+        const res = await r.json().catch(() => null) as { error?: string } | null;
+        setError(res?.error ?? `Failed (${r.status})`);
+        return;
+      }
+      cancel();
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitNote = () => {
+    const text = url.trim();
+    if (!text || busy) return;
+    void post({ kind: 'text', text });
   };
 
   const submit = async () => {
@@ -395,30 +515,55 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl }: {
       const ref = trimmed.match(/^([\w.-]+)\/([\w.-]+)#([1-9]\d*)$/);
       if (ref) pinUrl = `https://github.com/${ref[1]}/${ref[2]}/pull/${ref[3]}`;
     }
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await fetch('/api/pins', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(overlordId !== undefined ? { overlordId } : { cwd }), url: pinUrl, ...(kind ? { kind } : {}) }),
-      });
-      if (!r.ok) {
-        const body = await r.json().catch(() => null) as { error?: string } | null;
-        setError(body?.error ?? `Failed (${r.status})`);
-        return;
-      }
-      cancel();
-    } catch {
-      setError('Network error');
-    } finally {
-      setBusy(false);
-    }
+    await post({ url: pinUrl, ...(kind ? { kind } : {}) });
+  };
+
+  const escape = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
   };
 
   return (
     <>
-      {adding ? (
+      {mode === 'choose' ? (
+        <span
+          className={styles.choose}
+          role="group"
+          aria-label="Pin what"
+          onKeyDown={escape}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) cancel(); }}
+        >
+          <button ref={chooseRef} type="button" className={styles.chooseBtn} onClick={() => setMode('link')}>
+            <KindIcon kind="link" />Link
+          </button>
+          <button type="button" className={styles.chooseBtn} onClick={() => setMode('note')}>
+            <KindIcon kind="text" />Note
+          </button>
+        </span>
+      ) : mode === 'note' ? (
+        <span className={styles.noteEditor}>
+          <textarea
+            ref={noteRef}
+            className={`${styles.noteInput} ${error ? styles.inputError : ''}`}
+            value={url}
+            rows={3}
+            placeholder="Write a note…"
+            aria-label="Note text"
+            aria-invalid={error ? true : undefined}
+            disabled={busy}
+            onChange={(e) => { setUrl(e.target.value); if (error) setError(null); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitNote(); }
+              else escape(e);
+            }}
+            onBlur={(e) => { if (!url.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) cancel(); }}
+          />
+          <span className={styles.noteActions}>
+            <span className={styles.noteHint}>⌘↵ save · Esc</span>
+            <button type="button" className={styles.noteCancel} onClick={cancel}>Cancel</button>
+            <button type="button" className={styles.noteSave} disabled={busy || !url.trim()} onClick={submitNote}>Save</button>
+          </span>
+        </span>
+      ) : adding ? (
         <input
           ref={inputRef}
           className={`${styles.input} ${error ? styles.inputError : ''}`}
@@ -438,7 +583,7 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl }: {
         <button
           type="button"
           className={styles.add}
-          onClick={() => setAdding(true)}
+          onClick={() => setMode(canNote ? 'choose' : 'link')}
           title={label}
           aria-label={label}
         >
@@ -507,6 +652,7 @@ export const PinBar = React.memo(function PinBar({ pins: allPins, hide, multilin
               removeLabel={`Unpin ${pin.title || pin.url}`}
               text={pin.text}
               multiline={multiline}
+              onEdit={pin.kind === 'text' ? (t) => editPinText(pin.id, t, { overlordId, cwd }) : undefined}
               hoverCard={hoverCard}
               onCopyToRoom={roomCwd !== undefined && overlordId !== undefined ? () => copyPinToRoom(pin, roomCwd) : undefined}
               inRoom={roomCwd !== undefined && pinInRoom(pin, roomPins)}

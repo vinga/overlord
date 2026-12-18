@@ -213,6 +213,23 @@ export function setPinOwner(
   return { pins, pin };
 }
 
+/** Rewrite a text pin's text (title follows its first line). Undefined when
+ *  no text pin has that id; `{ error }` when the text is invalid. */
+export function setPinText(
+  list: readonly Pin[] | undefined,
+  pinId: string,
+  text: unknown,
+): { pins: Pin[]; pin: Pin } | { error: string } | undefined {
+  const pins = [...(list ?? [])];
+  const i = pins.findIndex(p => p.id === pinId && p.kind === 'text');
+  if (i < 0) return undefined;
+  const v = validatePinInput({ url: '', kind: 'text', text });
+  if ('error' in v) return v;
+  const pin: Pin = { ...pins[i], title: v.title, text: v.text };
+  pins[i] = pin;
+  return { pins, pin };
+}
+
 export function removePin(list: readonly Pin[] | undefined, pinId: string): Pin[] | undefined {
   const pins = list ?? [];
   const next = pins.filter(p => p.id !== pinId);

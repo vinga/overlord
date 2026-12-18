@@ -53,6 +53,9 @@
 .headAdder { display: inline-flex; flex: 1; flex-wrap: wrap; min-width: 0; opacity: 0; transition: opacity .12s; text-transform: none; letter-spacing: normal; font-weight: 400; }
 .card:hover .headAdder,
 .headAdder:focus-within { opacity: 1; }
+/* A note being written drops under the heading, full width. */
+.sectionHead:has(textarea) { flex-wrap: wrap; }
+.headAdder:has(textarea) { flex-basis: 100%; opacity: 1; }
 
 /* Plan card with an archive × in the top-right corner (fixed slot, hover). */
 .planWrap { position: relative; }

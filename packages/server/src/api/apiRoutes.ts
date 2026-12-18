@@ -45,7 +45,7 @@ import { getBrainContext, invalidateBrainCache, pruneMemoryIndex, appendMemoryIn
 import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
 import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
-import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
+import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, setPinText, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
 import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
 import { registerViewRoutes } from './viewRoutes.js';
 import type { Pin } from '../types.js';
@@ -674,12 +674,21 @@ export function registerApiRoutes(
     res.json({ target: t.kind === 'room' ? { room: t.cwd } : { overlordId: t.ovrId }, pin: result.pin });
   });
 
-  // Check off / reassign a TODO pin: PATCH /api/pins/:pinId { done?, by?, owner? }
-  // (same target query/body as POST; at least one of done / owner).
+  // Check off / reassign a TODO pin: PATCH /api/pins/:pinId { done?, by?, owner? },
+  // or edit a text pin: { text } (same target query/body as POST).
   app.patch('/api/pins/:pinId', express.json(), (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const t = resolvePinTarget({ ...(req.query as Record<string, unknown>), ...body });
     if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
+    // Edit a text pin: PATCH { text }.
+    if (body.text !== undefined) {
+      const edited = setPinText(t.pins, req.params.pinId, body.text);
+      if (!edited) { res.status(404).json({ error: 'text pin not found' }); return; }
+      if ('error' in edited) { res.status(400).json({ error: edited.error }); return; }
+      savePins(t, edited.pins);
+      res.json({ pin: edited.pin });
+      return;
+    }
     const hasDone = body.done !== undefined;
     const hasOwner = body.owner !== undefined;
     if (!hasDone && !hasOwner) { res.status(400).json({ error: 'done or owner required' }); return; }
