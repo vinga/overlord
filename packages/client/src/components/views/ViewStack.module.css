@@ -82,41 +82,68 @@
   font-size: 12px;
 }
 .context { margin: 3px 0 0; font-size: 12.5px; line-height: 1.4; color: rgba(255, 255, 255, 0.7); }
-.options { display: flex; flex-direction: column; gap: 5px; margin-top: 7px; }
+.found { margin: 3px 0 0; font-size: 12px; line-height: 1.4; color: rgba(255, 255, 255, 0.6); }
+.where { margin-top: 4px; font-size: 12.5px; color: #c4b5fd; }
+.options { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+/* Short answers: one line of small buttons. */
+.optionsInline { flex-direction: row; flex-wrap: wrap; gap: 5px; }
+.optionsInline .option { width: auto; }
 .option {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 6px;
   width: 100%;
-  min-height: 36px;
-  padding: 7px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.05);
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
   color: rgba(255, 255, 255, 0.95);
   font: inherit;
   font-size: 13.5px;
+  line-height: 1.35;
   text-align: left;
   cursor: pointer;
 }
-.option:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.32); }
+.option:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.36); }
 .option b { color: #c4b5fd; }
 .optionLabel { flex: 1; min-width: 0; }
-.pick { border-color: rgba(167, 139, 250, 0.6); }
+.result { display: block; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+.box { font-size: 14px; line-height: 1; color: rgba(255, 255, 255, 0.75); }
+.pick { border-color: #a78bfa; }
+.ticked { background: rgba(167, 139, 250, 0.2); border-color: #a78bfa; }
+.ticked .box { color: #c4b5fd; }
 .sent { background: rgba(52, 211, 153, 0.16); border-color: #34d399; }
 .option:disabled { cursor: default; }
 .option:disabled:not(.sent) { opacity: 0.45; }
 .tag { font-size: 11px; color: #c4b5fd; white-space: nowrap; }
-.sent .tag { color: #6ee7b7; }
-.explain {
-  all: unset;
-  margin-top: 5px;
-  padding: 2px 0;
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.6);
+.sent .tag { color: #6ee7b7; font-size: 13px; }
+.send {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid #a78bfa;
+  border-radius: 6px;
+  background: #a78bfa;
+  color: #14101f;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
 }
-.explain:hover { color: #fff; }
+.optionsInline .send { margin-left: auto; }
+.options:not(.optionsInline) .send { align-self: flex-end; }
+.send:disabled { background: transparent; color: rgba(255, 255, 255, 0.45); border-color: rgba(255, 255, 255, 0.2); cursor: default; }
+.send:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.explain {
+  all: unset;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-size: 13px;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.explain:hover { opacity: 1; background: rgba(255, 255, 255, 0.1); }
 .failed { margin-top: 4px; font-size: 12.5px; color: #fbbf24; }
 
 /* Stages */
@@ -134,6 +161,8 @@
 .stage_paused { outline: 1px solid #e2b93b; }
 .stage_running { outline: 1px solid #60a5fa; }
 .stage_open, .stage_skipped { color: rgba(255, 255, 255, 0.55); }
+.stagesLink { display: inline-block; margin-top: 7px; font-size: 13px; font-weight: 600; color: #93c5fd; overflow-wrap: anywhere; }
+.stagesNote { margin-top: 7px; font-size: 12.5px; line-height: 1.45; color: rgba(255, 255, 255, 0.8); }
 
 /* Markdown */
 .markdown { padding-top: 6px; font-size: 13px; line-height: 1.5; color: rgba(255, 255, 255, 0.9); overflow-x: auto; }
@@ -172,3 +201,8 @@
 .background { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; min-width: 0; container-type: inline-size; }
 /* Phone: progress cards are drawn for the desktop's 12px; bring them to reading size. */
 .mobile .background { zoom: 1.25; }
+.mobile .send { min-height: 44px; padding: 10px 16px; font-size: 16px; border: 1px solid #a78bfa; background: #a78bfa; color: #14101f; }
+.mobile .send:disabled { background: transparent; color: rgba(255, 255, 255, 0.5); border-color: rgba(255, 255, 255, 0.25); opacity: 1; }
+.mobile .option.ticked { background: rgba(167, 139, 250, 0.22); border-color: #a78bfa; }
+.mobile .found, .mobile .where, .mobile .result, .mobile .stagesNote, .mobile .stagesLink { font-size: 14px; }
+.mobile .explain { font-size: 18px; padding: 4px 8px; }

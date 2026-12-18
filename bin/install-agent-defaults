@@ -39,6 +39,14 @@ elif [ -e "$STEPS_LINK" ] || [ -L "$STEPS_LINK" ]; then echo "skip $STEPS_LINK e
 elif [ $APPLY = 1 ]; then mkdir -p "$(dirname "$STEPS_LINK")"; ln -s "$STEPS_SRC" "$STEPS_LINK"; echo "done linked $STEPS_LINK"
 else echo "todo link $STEPS_LINK -> $STEPS_SRC"; fi
 
+# 1d. end-of-turn status block (hy-deliver) -> the session's views
+STATUS_LINK="$HOME/.claude/PLANS/.hooks/status-changed"
+STATUS_SRC="$BIN/ovr-status-hook"
+if [ "$(readlink "$STATUS_LINK" 2>/dev/null)" = "$STATUS_SRC" ]; then echo "ok   status-changed hook already linked"
+elif [ -e "$STATUS_LINK" ] || [ -L "$STATUS_LINK" ]; then echo "skip $STATUS_LINK exists and is not our link"
+elif [ $APPLY = 1 ]; then mkdir -p "$(dirname "$STATUS_LINK")"; ln -s "$STATUS_SRC" "$STATUS_LINK"; echo "done linked $STATUS_LINK"
+else echo "todo link $STATUS_LINK -> $STATUS_SRC"; fi
+
 # 2. Claude SessionStart hook
 NEW=$(python3 - "$SETTINGS" "$HOOK" <<'PY'
 import json, sys, os

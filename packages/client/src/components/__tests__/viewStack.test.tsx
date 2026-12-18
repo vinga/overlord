@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionView } from '../../types';
 import { ViewStack } from '../views/ViewStack';
-import { orderViews, viewSummary } from '../views/viewModel';
+import { optionLayout, orderViews, viewSummary } from '../views/viewModel';
 import { splitViewBlocks, withViewStubs, clickedViewGo } from '../../lib/viewMarker';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,9 +84,9 @@ describe('ViewStack', () => {
     open('decisions');
     const option = card('decisions').querySelector<HTMLButtonElement>('[data-decision="2"] [data-option="b"]')!;
     await act(async () => { option.click(); });
-    expect(calls).toEqual([{ overlordId: 'ovr-1', surfaceId: 'decisions', name: 'answer', context: { decision: '2', option: 'b' } }]);
+    expect(calls).toEqual([{ overlordId: 'ovr-1', surfaceId: 'decisions', name: 'answer', context: { decision: '2', options: ['b'] } }]);
     expect(sent).toEqual(['Decision 2 ("Fix now?"): b — fix now']);
-    expect(option.textContent).toContain('sent');
+    expect(option.querySelector('[aria-label="sent"]')).not.toBeNull();
     expect([...card('decisions').querySelectorAll<HTMLButtonElement>('[data-decision="2"] [data-option]')].every(b => b.disabled)).toBe(true);
     expect(card('decisions').querySelector<HTMLButtonElement>('[data-decision="1"] [data-option="a"]')!.disabled).toBe(false);
   });
@@ -106,7 +106,7 @@ describe('ViewStack', () => {
   it('shows the server-recorded answer and offers no actions without a way to send', () => {
     render([{ ...decisions, answered: { 1: 'b' } }]);
     open('decisions');
-    expect(card('decisions').querySelector('[data-decision="1"] [data-option="b"]')!.textContent).toContain('sent');
+    expect(card('decisions').querySelector('[data-decision="1"] [data-option="b"] [aria-label="sent"]')).not.toBeNull();
     expect(card('decisions').querySelector('[data-explain]')).toBeNull();
   });
 
@@ -162,5 +162,95 @@ describe('view marker stubs', () => {
     const render = vi.fn((md: string) => md.toUpperCase());
     expect(withViewStubs('hello', render)).toBe('HELLO');
     expect(render).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('decisions: layout, multiple choice, actions, refresh', () => {
+  const view: SessionView = {
+    surfaceId: 'for-you', component: 'Decisions', title: 'For you', attention: true, updatedAt: Date.now(), source: 'push', refreshPrompt: '/status',
+    data: { items: [
+      { id: 'q-short', question: 'Keep?', options: [{ key: 'y', label: 'yes' }, { key: 'n', label: 'no' }], pick: 'y' },
+      { id: 'q-long', question: 'Where?', found: 'Two callers.', options: [{ key: 'a', label: 'in this PR', result: 'adds 2 files' }, { key: 'b', label: 'later' }] },
+      { id: 'q-multi', question: 'Which?', multiple: true, options: [{ key: 'a', label: 'retry' }, { key: 'b', label: 'cache' }, { key: 'c', label: 'timeout' }] },
+      { id: 'approve', question: 'Ask a reviewer to approve PR 848', options: [], where: 'in GitHub' },
+    ] },
+  };
+  const item = (id: string) => card('for-you').querySelector<HTMLElement>(`[data-decision="${id}"]`)!;
+
+  it('short answers go on one line, long or explained ones stack', () => {
+    const d = (labels: string[], result?: string) => ({ id: 'x', question: 'q', options: labels.map((label, i) => ({ key: String(i), label, ...(result ? { result } : {}) })) });
+    expect(optionLayout(d(['yes', 'no']))).toBe('inline');
+    expect(optionLayout(d(['x'.repeat(18)]))).toBe('inline');
+    expect(optionLayout(d(['yes', 'x'.repeat(19)]))).toBe('stacked');
+    expect(optionLayout(d(['yes'], 'leads to this'))).toBe('stacked');
+    render([view], () => true);
+    open('for-you');
+    expect(item('q-short').querySelector('[data-layout]')!.getAttribute('data-layout')).toBe('inline');
+    expect(item('q-long').querySelector('[data-layout]')!.getAttribute('data-layout')).toBe('stacked');
+    expect(item('q-long').textContent).toContain('adds 2 files');
+    expect(item('q-long').textContent).toContain('Two callers.');
+    expect(item('q-short').querySelector('[data-option="y"] [aria-label="recommended"]')).not.toBeNull();
+  });
+
+  it('multiple choice: ticks select, Send sends them together once', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, action: { userMessage: 'Decision q-multi ("Which?"): a, c — retry; timeout' } }));
+    }));
+    const sent: string[] = [];
+    render([view], (t) => { sent.push(t); return true; });
+    open('for-you');
+    const opt = (k: string) => item('q-multi').querySelector<HTMLButtonElement>(`[data-option="${k}"]`)!;
+    const send = () => item('q-multi').querySelector<HTMLButtonElement>('[data-send]');
+    expect(send()!.disabled).toBe(true);
+    act(() => { opt('a').click(); });
+    act(() => { opt('b').click(); });
+    act(() => { opt('c').click(); });
+    act(() => { opt('b').click(); }); // untick
+    expect(calls).toEqual([]);
+    expect([opt('a'), opt('b'), opt('c')].map(o => o.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'true']);
+    expect(send()!.textContent).toBe('Send 2');
+    await act(async () => { send()!.click(); });
+    expect(calls).toEqual([{ overlordId: 'ovr-1', surfaceId: 'for-you', name: 'answer', context: { decision: 'q-multi', options: ['a', 'c'] } }]);
+    expect(sent).toEqual(['Decision q-multi ("Which?"): a, c — retry; timeout']);
+    expect(send()).toBeNull();
+    expect([opt('a'), opt('b'), opt('c')].every(o => o.disabled)).toBe(true);
+    expect([opt('a'), opt('b'), opt('c')].map(o => !!o.querySelector('[aria-label="sent"]'))).toEqual([true, false, true]);
+  });
+
+  it('shows a recorded multiple answer after a reload', () => {
+    render([{ ...view, answered: { 'q-multi': 'a,c' } }], () => true);
+    open('for-you');
+    expect(['a', 'b', 'c'].map(k => !!item('q-multi').querySelector(`[data-option="${k}"] [aria-label="sent"]`))).toEqual([true, false, true]);
+    expect(viewSummary({ ...view, answered: { 'q-multi': 'a,c' } })).toBe('3 waiting');
+  });
+
+  it('an action has no buttons and no explain, only where to do it', () => {
+    render([view], () => true);
+    open('for-you');
+    expect(item('approve').querySelector('button')).toBeNull();
+    expect(item('approve').querySelector('[data-action]')!.textContent).toBe('→ in GitHub');
+  });
+
+  it('↻ asks the server for the stored prompt and sends it; no ↻ without a prompt', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, action: { userMessage: '/status' } }));
+    }));
+    const sent: string[] = [];
+    render([view, { ...decisions, surfaceId: 'plain' }], (t) => { sent.push(t); return true; });
+    expect(card('plain').querySelector('[data-refresh]')).toBeNull();
+    await act(async () => { card('for-you').querySelector<HTMLButtonElement>('[data-refresh]')!.click(); });
+    expect(calls).toEqual([{ overlordId: 'ovr-1', surfaceId: 'for-you', name: 'refresh', context: {} }]);
+    expect(sent).toEqual(['/status']);
+  });
+
+  it('stages show their link and note', () => {
+    render([{ ...stages, data: { ...stages.data, note: 'Agent: watching PR 848', link: { label: 'BACKEND-1 — Title', url: 'https://example.test/1' } } }]);
+    open('delivery');
+    expect(card('delivery').querySelector('a')!.getAttribute('href')).toBe('https://example.test/1');
+    expect(card('delivery').querySelector('[data-stages-note]')!.textContent).toBe('Agent: watching PR 848');
   });
 });

@@ -820,15 +820,24 @@ export interface DecisionItem {
   id: string;
   question: string;
   context?: string;
-  options: Array<{ key: string; label: string }>;
+  /** The fact that makes it a question. */
+  found?: string;
+  /** Empty = an action outside the chat, no buttons (see `where`). `result` =
+   *  what choosing the option leads to. */
+  options: Array<{ key: string; label: string; result?: string }>;
   /** The producer's recommended option key. */
   pick?: string;
+  /** Several options may be chosen and sent together. */
+  multiple?: boolean;
+  /** Actions: where it is done ("in GitHub"). */
+  where?: string;
 }
 export interface StageItem { name: string; state: StageState }
 export type ViewData =
   | { markdown: string }
   | { items: DecisionItem[] }
-  | { items: StageItem[] };
+  /** `note`: one line under the stages; `link`: what the stages are about. */
+  | { items: StageItem[]; note?: string; link?: { label: string; url: string } };
 export interface SessionView {
   /** The key: the same id replaces the view. */
   surfaceId: string;
@@ -840,6 +849,8 @@ export interface SessionView {
   updatedAt: number;
   /** 'message' = a marker block in the agent's message; 'push' = `ovr view set`. */
   source: 'message' | 'push';
-  /** Decisions: item id -> option key the user already sent. */
+  /** Decisions: item id -> option key the user already sent (`a,c` for several). */
   answered?: Record<string, string>;
+  /** A ↻ on the card sends this prompt: the producer's way to be asked for a fresh view. */
+  refreshPrompt?: string;
 }

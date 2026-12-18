@@ -335,7 +335,7 @@ agent message   <!--ovr:view <id> title="T" attention--> … <!--/ovr:view-->
 script / agent  ovr view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] < data
                  ─► PUT /api/views { ptyId | overlordId | sessionId, surfaceId, component, title?, attention?, data }
 both            ─► replaceView ─► OverlordSession.views ─► Session.views in the snapshot
-click           ─► POST /api/views/action { surfaceId, name: answer|explain, context: { decision, option? } }
+click           ─► POST /api/views/action { surfaceId, name: answer|explain|refresh, context: { decision, option? | options? } }
                  ─► { action: { …, userMessage } } + answered[decision] recorded ─► the client sends userMessage
 ```
 
@@ -343,12 +343,20 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain,
   `updatedAt`, `source: message|push`, `answered?`. Rules in `session/views.ts`: max 8
   views per session, data ≤ 32 kB, ≤ 30 items, ≤ 6 options per decision; full replace by
   `surfaceId`, position kept. `DELETE /api/views/:surfaceId` removes one.
-- Data: `Markdown { markdown }` · `Decisions { items: [{ id, question, context?, options:
-  [{ key, label }], pick? }] }` · `Stages { items: [{ name, state: done|running|paused|
-  open|skipped }] }`.
+- Data: `Markdown { markdown }` · `Decisions { items: [{ id, question, context?, found?,
+  options: [{ key, label, result? }], pick?, multiple?, where? }] }` · `Stages { items:
+  [{ name, state: done|running|paused|open|skipped }], note?, link?: { label, url } }`.
+- **Decisions on screen.** Answers whose labels are all ≤ 18 chars and carry no `result`
+  sit on one line (`optionLayout`), others stack with the `result` under the label; the
+  pick has a violet frame and ★. `multiple`: options are toggles and one **Send** posts
+  `context.options`; the answer is stored as `a,c`. An item without options is an action
+  outside the chat: no buttons, `→ <where>`, and it keeps counting as waiting.
+- **Refresh.** `refresh` on the PUT (`ovr view set --refresh "<prompt>"`, ≤ 200 chars) is
+  kept as `SessionView.refreshPrompt`; the card's ↻ sends it through the action route
+  (`name: refresh`). It costs the agent a turn — the producer decides whether to offer it.
 - **Actions.** The server builds `userMessage` from the stored view
-  (`Decision 2 ("…"): b — fix now`), never from the request, so the route cannot be used to
-  send arbitrary text. An answer survives a replace only while its decision is unchanged.
+  (`Decision 2 ("…"): b — fix now`; several: `a, c — retry; timeout`; a `result` follows its
+  label in brackets), never from the request, so the route cannot be used to send arbitrary text. An answer survives a replace only while its decision is unchanged.
 - **Marker blocks** (`session/viewMarker.ts`, client `lib/viewMarker.ts`): fence-aware;
   unclosed or empty blocks stay inline. A block replaces a view only when its message is
   newer than the view; a removal sets `OverlordSession.viewsClearedAt`, below which
@@ -372,6 +380,17 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain,
   full and lite snapshots, absent at 0) → a violet count pill on the session row
   (`RoomTabs`, phone `SessionList`). It clears when every decision is answered, the
   producer replaces the view without `attention`, or the view is removed — not on open.
+- **Status hook.** `bin/ovr-status-hook`, linked by `bin/install-agent-defaults --apply` as
+  `~/.claude/PLANS/.hooks/status-changed` (git-hook style: the file's presence is the
+  switch; a script that prints an end-of-turn status block runs it). stdin: `{ ticket,
+  title, url, stages: [{ name, state }], agent, steps?, pending: [{ id, what, context?,
+  found?, options: [{ key, label, result? }], pick?, multiple?, where? }] }`. It sets
+  `delivery` (Stages: link, stages, `Agent: … · Steps: …` note, ↻ = `OVR_STATUS_REFRESH`,
+  default `/hy-deliver status`) and `for-you` (Decisions, `attention`; removed when
+  nothing is pending). Only when both calls succeed does it print one line
+  (`[X-1](url) · resolve ⏸️ · 👉 You: 2 waiting, see Views`) for the caller to print in
+  place of its block; otherwise nothing, and the caller prints the full markdown — so
+  outside a session, with the server down, or over a limit, nothing is lost. Always exit 0.
 - Agents learn it from the default rules (`agentInstructions.ts`, "Views").
 
 ## Branch sync & fetch

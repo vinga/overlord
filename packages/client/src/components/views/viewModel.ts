@@ -9,6 +9,12 @@ export const stepsViewId = (group: string) => `steps:${group}`;
 export const decisionsOf = (v: SessionView): DecisionItem[] => (v.component === 'Decisions' ? (v.data.items as DecisionItem[] | undefined) ?? [] : []);
 export const stagesOf = (v: SessionView): StageItem[] => (v.component === 'Stages' ? (v.data.items as StageItem[] | undefined) ?? [] : []);
 
+/** Short answers sit on one line; long ones, or ones that say what they lead to, stack. */
+export const INLINE_LABEL_MAX = 18;
+export function optionLayout(d: DecisionItem): 'inline' | 'stacked' {
+  return d.options.every(o => o.label.length <= INLINE_LABEL_MAX && !o.result) ? 'inline' : 'stacked';
+}
+
 /** The one line a collapsed view shows. */
 export function viewSummary(v: SessionView): string {
   if (v.component === 'Decisions') {
@@ -39,7 +45,7 @@ export interface ViewActionResult { userMessage: string }
 /** Ask the server for the prompt of a click (it builds the text from the stored
  *  view and records the answer). null = refused or unreachable. */
 export async function requestViewAction(
-  overlordId: string, surfaceId: string, name: 'answer' | 'explain', context: { decision: string; option?: string },
+  overlordId: string, surfaceId: string, name: 'answer' | 'explain' | 'refresh', context: { decision?: string; options?: string[] },
 ): Promise<ViewActionResult | null> {
   try {
     const res = await fetch('/api/views/action', {

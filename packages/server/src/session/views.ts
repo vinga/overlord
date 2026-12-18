@@ -4,6 +4,7 @@ export const MAX_VIEWS = 8;
 export const MAX_VIEW_BYTES = 32_000;
 export const MAX_VIEW_ITEMS = 30;
 export const MAX_DECISION_OPTIONS = 6;
+export const MAX_REFRESH_PROMPT = 200;
 
 const SURFACE_ID_RE = /^[\w.-]{1,40}$/;
 const COMPONENTS: ViewComponent[] = ['Markdown', 'Decisions', 'Stages'];
@@ -15,6 +16,7 @@ export interface ViewInput {
   title: string;
   attention: boolean;
   data: ViewData;
+  refreshPrompt?: string;
 }
 
 const str = (v: unknown): string | undefined =>
@@ -57,32 +59,40 @@ function validateDecisions(data: unknown): { items: DecisionItem[] } | { error: 
     if (seen.has(id)) return { error: `Decisions: duplicate id ${id}` };
     seen.add(id);
     if (!question) return { error: `Decisions: item ${id} needs a question` };
-    if (!Array.isArray(r.options) || r.options.length === 0) return { error: `Decisions: item ${id} needs options` };
-    if (r.options.length > MAX_DECISION_OPTIONS) return { error: `Decisions: item ${id} has more than ${MAX_DECISION_OPTIONS} options` };
+    // No options = an action outside the chat: a row without buttons.
+    if (r.options !== undefined && !Array.isArray(r.options)) return { error: `Decisions: item ${id}: options must be an array` };
+    const rawOptions = (r.options ?? []) as unknown[];
+    if (rawOptions.length > MAX_DECISION_OPTIONS) return { error: `Decisions: item ${id} has more than ${MAX_DECISION_OPTIONS} options` };
     const options: DecisionItem['options'] = [];
     const keys = new Set<string>();
-    for (const o of r.options) {
+    for (const o of rawOptions) {
       const key = isObj(o) ? str(o.key)?.trim() : undefined;
       const label = isObj(o) ? str(o.label)?.trim() : undefined;
       if (!key || !/^[\w.-]{1,12}$/.test(key) || !label) return { error: `Decisions: item ${id}: each option needs a key ([\\w.-], 1-12 chars) and a label` };
       if (keys.has(key)) return { error: `Decisions: item ${id}: duplicate option ${key}` };
       keys.add(key);
-      options.push({ key, label: cut(label, 120) });
+      const result = isObj(o) ? str(o.result)?.trim() : undefined;
+      options.push({ key, label: cut(label, 120), ...(result ? { result: cut(result, 200) } : {}) });
     }
     const context = str(r.context)?.trim();
     const pick = str(r.pick)?.trim();
+    const found = str(r.found)?.trim();
+    const where = str(r.where)?.trim();
     items.push({
       id,
       question: cut(question, 300),
       ...(context ? { context: cut(context, 500) } : {}),
+      ...(found ? { found: cut(found, 300) } : {}),
       options,
       ...(pick && keys.has(pick) ? { pick } : {}),
+      ...(r.multiple === true && options.length > 1 ? { multiple: true } : {}),
+      ...(where ? { where: cut(where, 80) } : {}),
     });
   }
   return { items };
 }
 
-function validateStages(data: unknown): { items: StageItem[] } | { error: string } {
+function validateStages(data: unknown): Extract<ViewData, { items: StageItem[] }> | { error: string } {
   const raw = isObj(data) ? data.items : Array.isArray(data) ? data : undefined;
   if (!Array.isArray(raw)) return { error: 'Stages: data.items (array) required' };
   if (raw.length > MAX_VIEW_ITEMS) return { error: `Stages: at most ${MAX_VIEW_ITEMS} items` };
@@ -94,7 +104,16 @@ function validateStages(data: unknown): { items: StageItem[] } | { error: string
     if (!STAGE_STATES.includes(state as StageState)) return { error: `Stages: item ${name}: state must be one of ${STAGE_STATES.join(', ')}` };
     items.push({ name: cut(name, 40), state: state as StageState });
   }
-  return { items };
+  const note = isObj(data) ? str(data.note)?.trim() : undefined;
+  const link = isObj(data) && isObj(data.link) ? data.link : undefined;
+  const url = link ? str(link.url)?.trim() : undefined;
+  const label = link ? str(link.label)?.trim() : undefined;
+  if (url && !/^https?:\/\//i.test(url)) return { error: 'Stages: link.url must be http(s)' };
+  return {
+    items,
+    ...(note ? { note: cut(note, 300) } : {}),
+    ...(url ? { link: { label: cut(label || url, 120), url: cut(url, 500) } } : {}),
+  };
 }
 
 /** Validate a pushed view ({ surfaceId, component, title?, attention?, data }). */
@@ -113,12 +132,15 @@ export function validateViewInput(body: Record<string, unknown>): ViewInput | { 
   if ('error' in data) return data;
   if (Buffer.byteLength(JSON.stringify(data)) > MAX_VIEW_BYTES) return { error: `data over ${MAX_VIEW_BYTES} bytes` };
   const title = str(body.title)?.trim();
+  const refresh = str(body.refresh)?.trim();
+  if (refresh && refresh.length > MAX_REFRESH_PROMPT) return { error: `refresh: at most ${MAX_REFRESH_PROMPT} chars` };
   return {
     surfaceId: body.surfaceId,
     component,
     title: cut(title || body.surfaceId, 60),
     attention: body.attention === true || body.attention === 'true',
     data,
+    ...(refresh ? { refreshPrompt: refresh } : {}),
   };
 }
 
@@ -154,6 +176,7 @@ export function replaceView(
     updatedAt: now,
     source,
     ...(answered ? { answered } : {}),
+    ...(input.refreshPrompt ? { refreshPrompt: input.refreshPrompt } : {}),
   };
   return { views: at >= 0 ? views.map((v, i) => (i === at ? view : v)) : [...views, view] };
 }
@@ -163,17 +186,32 @@ export function removeView(list: SessionView[] | undefined, surfaceId: string): 
   return list.filter(v => v.surfaceId !== surfaceId);
 }
 
-export type ViewAction = { name: 'answer'; decision: string; option: string } | { name: 'explain'; decision: string };
+export type ViewAction =
+  | { name: 'answer'; decision: string; options: string[] }
+  | { name: 'explain'; decision: string }
+  | { name: 'refresh' };
 
 /** The prompt a click sends, built here from the stored view (never from the request). */
-export function actionMessage(view: SessionView, action: ViewAction): { userMessage: string } | { error: string } {
+export function actionMessage(view: SessionView, action: ViewAction): { userMessage: string; answer?: string } | { error: string } {
+  if (action.name === 'refresh') return view.refreshPrompt ? { userMessage: view.refreshPrompt } : { error: 'this view has no refresh' };
   if (view.component !== 'Decisions') return { error: 'this view has no actions' };
   const item = (view.data as { items: DecisionItem[] }).items.find(d => d.id === action.decision);
   if (!item) return { error: `no decision ${action.decision} in this view` };
   if (action.name === 'explain') return { userMessage: `Explain decision ${item.id} ("${item.question}")` };
-  const option = item.options.find(o => o.key === action.option);
-  if (!option) return { error: `decision ${item.id} has no option ${action.option}` };
-  return { userMessage: `Decision ${item.id} ("${item.question}"): ${option.key} — ${option.label}` };
+  if (item.options.length === 0) return { error: `decision ${item.id} is an action, it has no answers` };
+  const keys = [...new Set(action.options)];
+  if (keys.length === 0) return { error: 'option required' };
+  if (keys.length > 1 && !item.multiple) return { error: `decision ${item.id} takes one answer` };
+  const chosen: DecisionItem['options'] = [];
+  // In the view's order, whatever order they were ticked in.
+  for (const o of item.options) if (keys.includes(o.key)) chosen.push(o);
+  const unknown = keys.find(k => !item.options.some(o => o.key === k));
+  if (unknown !== undefined) return { error: `decision ${item.id} has no option ${unknown}` };
+  const says = (o: DecisionItem['options'][number]) => (o.result ? `${o.label} (${o.result})` : o.label);
+  return {
+    userMessage: `Decision ${item.id} ("${item.question}"): ${chosen.map(o => o.key).join(', ')} — ${chosen.map(says).join('; ')}`,
+    answer: chosen.map(o => o.key).join(','),
+  };
 }
 
 /** Record an answer on the view. Returns the same list when nothing changes. */

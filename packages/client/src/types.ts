@@ -781,8 +781,12 @@ export interface DecisionItem {
   id: string;
   question: string;
   context?: string;
-  options: Array<{ key: string; label: string }>;
+  found?: string;
+  /** Empty = an action outside the chat. */
+  options: Array<{ key: string; label: string; result?: string }>;
   pick?: string;
+  multiple?: boolean;
+  where?: string;
 }
 export interface StageItem { name: string; state: StageState }
 export interface SessionView {
@@ -790,8 +794,10 @@ export interface SessionView {
   component: ViewComponent;
   title: string;
   attention?: boolean;
-  data: { markdown?: string; items?: unknown[] };
+  data: { markdown?: string; items?: unknown[]; note?: string; link?: { label: string; url: string } };
   updatedAt: number;
   source: 'message' | 'push';
+  /** Item id -> option key sent (`a,c` for several). */
   answered?: Record<string, string>;
+  refreshPrompt?: string;
 }

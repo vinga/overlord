@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# ovr-status-hook — show a script's end-of-turn status as views of the Overlord
+# session it runs in, and take the long status block out of the conversation.
+#
+# Meant to be linked as a "status changed" hook (see install-agent-defaults).
+# stdin, one JSON object:
+#   { ticket, title, url, stages: [{ name, state: done|running|paused|open|skipped }],
+#     agent, steps?, pending: [{ id, what, context?, found?, options: [{ key, label, result? }],
+#     pick?, multiple?, where? }] }
+# It sets two views: "delivery" (Stages) and "for-you" (Decisions, attention; removed
+# when nothing is pending). Only when both are shown does it print ONE line for the
+# caller to print in place of its full block. Outside an Overlord session, with the
+# server down, or with data the views refuse, it prints nothing — the caller then
+# prints the full block itself. Always exits 0.
+#
+# OVR_STATUS_REFRESH: the prompt the views' ↻ sends (default "/hy-deliver status";
+# empty = no ↻).
+BIN="$(cd "$(dirname "$(readlink "$0" 2>/dev/null || echo "$0")")" && pwd)"
+TMP=$(mktemp -d 2>/dev/null) || exit 0
+trap 'rm -rf "$TMP"' EXIT
+REFRESH=${OVR_STATUS_REFRESH-/hy-deliver status}
+
+# Split the payload into the two views' data and the line to print. (The
+# script itself comes on python's stdin, so the payload goes through a file.)
+cat > "$TMP/in.json" || exit 0
+python3 - "$TMP" <<'PY' 2>/dev/null || exit 0
+import json, sys
+tmp = sys.argv[1]
+p = json.load(open(tmp + "/in.json"))
+if not isinstance(p, dict): sys.exit(1)
+ICON = {"done": "✅", "running": "▶️", "paused": "⏸️", "open": "⬜", "skipped": "⏭️"}
+stages = [{"name": str(s["name"]), "state": s["state"]} for s in p.get("stages") or []]
+if not stages: sys.exit(1)
+ticket, title, url = (str(p.get(k) or "").strip() for k in ("ticket", "title", "url"))
+note = " · ".join(x for x in ("Agent: " + str(p["agent"]).strip() if p.get("agent") else "", str(p.get("steps") or "").strip()) if x)
+delivery = {"items": stages}
+if note: delivery["note"] = note
+if url.startswith(("http://", "https://")):
+    delivery["link"] = {"label": " — ".join(x for x in (ticket, title) if x) or url, "url": url}
+items = []
+for q in p.get("pending") or []:
+    item = {"id": q["id"], "question": q["what"], "options": q.get("options") or []}
+    for key in ("context", "found", "pick", "where"):
+        if q.get(key): item[key] = q[key]
+    if q.get("multiple"): item["multiple"] = True
+    items.append(item)
+json.dump(delivery, open(tmp + "/delivery.json", "w"), ensure_ascii=False)
+if items: json.dump({"items": items}, open(tmp + "/for-you.json", "w"), ensure_ascii=False)
+current = next((s for s in stages if s["state"] not in ("done", "skipped")), None)
+head = "[%s](%s)" % (ticket, url) if ticket and "link" in delivery else ticket or title
+where = "%s %s" % (current["name"], ICON.get(current["state"], "")) if current else "done ✅"
+you = "👉 You: %d waiting, see Views" % len(items) if items else "✔ You: nothing to do"
+line = " · ".join(x for x in (head, where.strip(), you) if x)
+open(tmp + "/line", "w").write(line[:300])
+PY
+
+refresh_args=()
+[ -n "$REFRESH" ] && refresh_args=(--refresh "$REFRESH")
+"$BIN/ovr" view set delivery --component Stages --title Delivery "${refresh_args[@]}" --file "$TMP/delivery.json" >/dev/null 2>&1 &
+delivery_pid=$!
+if [ -f "$TMP/for-you.json" ]; then
+  "$BIN/ovr" view set for-you --component Decisions --title "For you" --attention --file "$TMP/for-you.json" >/dev/null 2>&1
+  you_ok=$?
+else
+  # Nothing waits: the view goes. Not having one is as good as removing it.
+  "$BIN/ovr" view rm for-you >/dev/null 2>&1
+  you_ok=0
+fi
+wait "$delivery_pid" && [ "$you_ok" = 0 ] && cat "$TMP/line" && echo
+exit 0

@@ -14,6 +14,7 @@ ovr view set decisions --component Decisions --attention < decisions.json   # a 
 ovr view set status --component Markdown --title Status < status.md
 ovr view ls
 ovr view rm <id>
+ovr view set status --component Markdown --refresh "show the status again" < status.md   # ↻ on the card sends the prompt
 ovr whoami
 ```
 

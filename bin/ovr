@@ -36,16 +36,24 @@ Commands:
                                  Sends the whole list each time; same <group>
                                  replaces. Waits at most 2 s.
   todo steps <group> --clear     Remove the group
-  view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] [--file F]
+  view set <id> --component Decisions|Stages|Markdown [--title T] [--attention]
+           [--refresh PROMPT] [--file F]
                                  Show a view in this session's right column (out
                                  of the conversation). Reads the component's
                                  data from stdin (or F); the same <id> replaces:
                                    Decisions  {"items":[{"id","question","context"?,
-                                              "options":[{"key","label"}],"pick"?}]}
+                                              "found"?,"options":[{"key","label",
+                                              "result"?}],"pick"?,"multiple"?,
+                                              "where"?}]}  — no options = an
+                                              action outside the chat ("where");
+                                              "multiple": tick several, one Send
                                    Stages     {"items":[{"name","state":
-                                              "done|running|paused|open|skipped"}]}
+                                              "done|running|paused|open|skipped"}],
+                                              "note"?,"link"?:{"label","url"}}
                                    Markdown   plain markdown text
-                                 --attention: it waits on the user. Waits at most 2 s.
+                                 --attention: it waits on the user. --refresh: a ↻
+                                 on the card sends PROMPT to this session.
+                                 Waits at most 2 s.
   view ls                        List this session's views (id, component, title)
   view rm <id>                   Remove a view
   room ls                        List rooms (id, name, sessions, folder); * = this
@@ -353,12 +361,13 @@ cmd_mute() {
 
 cmd_view() {
   local sub=$1; shift || true
-  local id="" component="" title="" file="" attention=false
+  local id="" component="" title="" file="" attention=false refresh=""
   while [ $# -gt 0 ]; do
     case $1 in
       --component) [ $# -ge 2 ] || die "--component needs a value"; component=$2; shift ;;
       --title) [ $# -ge 2 ] || die "--title needs a value"; title=$2; shift ;;
       --file) [ $# -ge 2 ] || die "--file needs a value"; file=$2; shift ;;
+      --refresh) [ $# -ge 2 ] || die "--refresh needs a value"; refresh=$2; shift ;;
       --attention) attention=true ;;
       --session) [ $# -ge 2 ] || die "--session needs a value"; SESSION_OVERRIDE=$2; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -369,10 +378,10 @@ cmd_view() {
   done
   case $sub in
     set)
-      { [ -n "$id" ] && [ -n "$component" ]; } || die "usage: $PROG view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] [--file F] < data"
+      { [ -n "$id" ] && [ -n "$component" ]; } || die "usage: $PROG view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] [--refresh PROMPT] [--file F] < data"
       local raw; if [ -n "$file" ]; then raw=$(cat "$file") || exit 1; else raw=$(cat); fi
       local body; body=$(python3 -c 'import json,sys
-sid, component, title, attention, raw = sys.argv[1:6]
+sid, component, title, attention, refresh, raw = sys.argv[1:7]
 if component == "Markdown":
     try:
         data = json.loads(raw)
@@ -380,7 +389,7 @@ if component == "Markdown":
     except ValueError: data = raw
 else:
     data = json.loads(raw)
-print(json.dumps({"surfaceId": sid, "component": component, "title": title or None, "attention": attention == "true", "data": data}))' "$id" "$component" "$title" "$attention" "$raw") \
+print(json.dumps({"surfaceId": sid, "component": component, "title": title or None, "attention": attention == "true", "refresh": refresh or None, "data": data}))' "$id" "$component" "$title" "$attention" "$refresh" "$raw") \
         || die "data: expected JSON for $component (see $PROG help)"
       local t; t=$(target_json) || exit $?
       MAXTIME=2 call PUT /api/views "$(merge "$t" "$body")" >/dev/null || exit $?

@@ -7,7 +7,7 @@ import { VIEW_FOCUS_EVENT } from '../../lib/viewMarker';
 import { ProgressList, dockSummary, useDockLists, type DockLists } from '../ProgressCard';
 import { StepList, groupSteps, stepsSummary, type StepPin } from '../TodoGroup';
 import { removeStepGroup } from '../TodoList';
-import { BACKGROUND_VIEW_ID, STAGE_ICON, decisionsOf, orderViews, removeView, requestViewAction, stagesOf, stepsViewId, viewSummary } from './viewModel';
+import { BACKGROUND_VIEW_ID, STAGE_ICON, decisionsOf, optionLayout, orderViews, removeView, requestViewAction, stagesOf, stepsViewId, viewSummary } from './viewModel';
 import styles from './ViewStack.module.css';
 
 type Variant = 'desktop' | 'mobile';
@@ -23,43 +23,75 @@ const DecisionsView = React.memo(function DecisionsView({ view, overlordId, onSe
   const items = decisionsOf(view);
   // Shown at once on click; the server's `answered` confirms it on the next snapshot.
   const [pending, setPending] = useState<Record<string, string>>({});
+  // Multiple choice: what is ticked and not sent yet.
+  const [ticked, setTicked] = useState<Record<string, string[]>>({});
   const [failed, setFailed] = useState<string | null>(null);
-  const act = useCallback(async (name: 'answer' | 'explain', decision: string, option?: string) => {
+  const act = useCallback(async (name: 'answer' | 'explain', decision: string, options?: string[]) => {
     if (!onSend) return;
     setFailed(null);
-    if (name === 'answer' && option) setPending(p => ({ ...p, [decision]: option }));
-    const result = await requestViewAction(overlordId, view.surfaceId, name, { decision, option });
+    if (name === 'answer' && options?.length) setPending(p => ({ ...p, [decision]: options.join(',') }));
+    const result = await requestViewAction(overlordId, view.surfaceId, name, { decision, options });
     const sent = result ? onSend(result.userMessage) !== false : false;
     if (!sent) {
       setPending(p => { const { [decision]: _dropped, ...rest } = p; return rest; });
       setFailed(decision);
     }
   }, [onSend, overlordId, view.surfaceId]);
+  const tick = useCallback((decision: string, key: string) => {
+    setTicked(t => {
+      const cur = t[decision] ?? [];
+      return { ...t, [decision]: cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key] };
+    });
+  }, []);
   return (
     <div className={styles.decisions}>
-      {items.map(d => {
+      {items.map((d, i) => {
         const answer = view.answered?.[d.id] ?? pending[d.id];
+        const answeredKeys = answer?.split(',') ?? [];
+        const chosen = ticked[d.id] ?? [];
+        const layout = optionLayout(d);
         return (
           <div key={d.id} className={styles.decision} data-decision={d.id}>
-            <div className={styles.question}><span className={styles.num}>{d.id}</span>{d.question}</div>
-            {d.context && <div className={styles.context}>{d.context}</div>}
-            <div className={styles.options}>
-              {d.options.map(o => (
-                <button
-                  key={o.key}
-                  type="button"
-                  className={`${styles.option} ${d.pick === o.key ? styles.pick : ''} ${answer === o.key ? styles.sent : ''}`}
-                  disabled={!onSend || answer !== undefined}
-                  onClick={() => act('answer', d.id, o.key)}
-                  data-option={o.key}
-                  title={answer === o.key ? 'Sent' : `Send: decision ${d.id}, ${o.key}`}
-                >
-                  <b>{o.key}</b><span className={styles.optionLabel}>{o.label}</span>
-                  {answer === o.key ? <span className={styles.tag}>sent</span> : d.pick === o.key && <span className={styles.tag}>recommended</span>}
-                </button>
-              ))}
+            <div className={styles.question}>
+              <span className={styles.num}>{i + 1}</span>{d.question}
+              {onSend && d.options.length > 0 && (
+                <button type="button" className={styles.explain} onClick={() => act('explain', d.id)} data-explain title="Ask the agent to explain this question" aria-label={`Explain: ${d.question}`}>💡</button>
+              )}
             </div>
-            {onSend && <button type="button" className={styles.explain} onClick={() => act('explain', d.id)} data-explain>💡 explain</button>}
+            {d.found && <div className={styles.found}>{d.found}</div>}
+            {d.context && <div className={styles.context}>{d.context}</div>}
+            {d.options.length === 0 && <div className={styles.where} data-action>→ {d.where ?? 'outside the chat'}</div>}
+            {d.options.length > 0 && (
+              <div className={`${styles.options} ${layout === 'inline' ? styles.optionsInline : ''}`} data-layout={layout} role={d.multiple ? 'group' : undefined}>
+                {d.options.map(o => {
+                  const sent = answeredKeys.includes(o.key);
+                  const on = d.multiple && chosen.includes(o.key);
+                  const picked = d.pick === o.key;
+                  return (
+                    <button
+                      key={o.key}
+                      type="button"
+                      className={`${styles.option} ${picked ? styles.pick : ''} ${sent ? styles.sent : ''} ${on ? styles.ticked : ''}`}
+                      disabled={!onSend || answer !== undefined}
+                      onClick={() => (d.multiple ? tick(d.id, o.key) : act('answer', d.id, [o.key]))}
+                      data-option={o.key}
+                      aria-pressed={d.multiple ? on || sent : undefined}
+                      title={[sent ? 'Sent' : d.multiple ? 'Tick, then Send' : `Send: ${o.label}`, picked ? 'recommended' : '', o.result ?? ''].filter(Boolean).join(' · ')}
+                    >
+                      {d.multiple && <span className={styles.box} aria-hidden="true">{on || sent ? '☑' : '☐'}</span>}
+                      <b>{o.key}</b>
+                      <span className={styles.optionLabel}>{o.label}{o.result && layout === 'stacked' && <span className={styles.result}>{o.result}</span>}</span>
+                      {sent ? <span className={styles.tag} aria-label="sent">✓</span> : picked && <span className={styles.tag} aria-label="recommended">★</span>}
+                    </button>
+                  );
+                })}
+                {d.multiple && onSend && answer === undefined && (
+                  <button type="button" className={styles.send} disabled={chosen.length === 0} onClick={() => act('answer', d.id, chosen)} data-send>
+                    Send{chosen.length > 0 ? ` ${chosen.length}` : ''}
+                  </button>
+                )}
+              </div>
+            )}
             {failed === d.id && <div className={styles.failed} data-failed>Not sent. Try again.</div>}
           </div>
         );
@@ -69,14 +101,19 @@ const DecisionsView = React.memo(function DecisionsView({ view, overlordId, onSe
 });
 
 const StagesView = React.memo(function StagesView({ view }: { view: SessionView }) {
+  const { link, note } = view.data;
   return (
-    <div className={styles.stages}>
-      {stagesOf(view).map(s => (
-        <div key={s.name} className={`${styles.stage} ${styles[`stage_${s.state}`] ?? ''}`} data-stage={s.name} data-state={s.state}>
-          <span aria-hidden="true">{STAGE_ICON[s.state]}</span><span>{s.name}</span>
-        </div>
-      ))}
-    </div>
+    <>
+      {link && <a className={styles.stagesLink} href={link.url} target="_blank" rel="noreferrer noopener">{link.label}</a>}
+      <div className={styles.stages}>
+        {stagesOf(view).map(s => (
+          <div key={s.name} className={`${styles.stage} ${styles[`stage_${s.state}`] ?? ''}`} data-stage={s.name} data-state={s.state}>
+            <span aria-hidden="true">{STAGE_ICON[s.state]}</span><span>{s.name}</span>
+          </div>
+        ))}
+      </div>
+      {note && <div className={styles.stagesNote} data-stages-note>{note}</div>}
+    </>
   );
 });
 
@@ -92,9 +129,11 @@ const MarkdownView = React.memo(function MarkdownView({ view, onSend }: { view: 
 });
 
 /** The frame every card shares: a one-line head that folds the body. */
-function CardShell({ id, title, summary, attention, open, onToggle, onRemove, removeLabel, variant, children }: {
+function CardShell({ id, title, summary, attention, open, onToggle, onRemove, removeLabel, onRefresh, variant, children }: {
   id: string; title: string; summary: string; attention?: boolean; open: boolean;
-  onToggle: (id: string, open: boolean) => void; onRemove?: () => void; removeLabel?: string; variant: Variant; children: React.ReactNode;
+  onToggle: (id: string, open: boolean) => void; onRemove?: () => void; removeLabel?: string;
+  /** Shows a ↻ that asks the producer for a fresh view. */
+  onRefresh?: () => void; variant: Variant; children: React.ReactNode;
 }) {
   return (
     <section
@@ -108,6 +147,7 @@ function CardShell({ id, title, summary, attention, open, onToggle, onRemove, re
           <span className={styles.title}>{attention && <span className={styles.dot} aria-label="waits on you" />}{title}</span>
           <span className={styles.summary}>{summary}</span>
         </button>
+        {onRefresh && <button type="button" className={styles.remove} onClick={onRefresh} title="Ask the agent to refresh this view (sends a prompt)" aria-label={`Refresh view: ${title}`} data-refresh>↻</button>}
         {onRemove && <button type="button" className={styles.remove} onClick={onRemove} title={removeLabel} aria-label={`${removeLabel}: ${title}`}>×</button>}
       </div>
       {open && <div className={styles.body}>{children}</div>}
@@ -120,9 +160,13 @@ const ViewCard = React.memo(function ViewCard({ view, overlordId, open, onToggle
 }) {
   const summary = useMemo(() => viewSummary(view), [view]);
   const remove = useCallback(() => removeView(overlordId, view.surfaceId), [overlordId, view.surfaceId]);
+  const refresh = useCallback(async () => {
+    const result = await requestViewAction(overlordId, view.surfaceId, 'refresh', {});
+    if (result) onSend?.(result.userMessage);
+  }, [overlordId, view.surfaceId, onSend]);
   return (
     <CardShell id={view.surfaceId} title={view.title} summary={summary} attention={view.attention} open={open} onToggle={onToggle}
-      onRemove={remove} removeLabel="Remove this view" variant={variant}>
+      onRemove={remove} removeLabel="Remove this view" onRefresh={view.refreshPrompt && onSend ? refresh : undefined} variant={variant}>
       {view.component === 'Decisions' && <DecisionsView view={view} overlordId={overlordId} onSend={onSend} />}
       {view.component === 'Stages' && <StagesView view={view} />}
       {view.component === 'Markdown' && <MarkdownView view={view} onSend={onSend} />}

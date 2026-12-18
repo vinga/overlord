@@ -48,7 +48,7 @@ describe('bin/ovr view', () => {
     expect(r).toEqual({ code: 0, out: 'view delivery: shown', err: '' });
     expect(seen).toHaveLength(1);
     expect([seen[0].method, seen[0].url]).toEqual(['PUT', '/api/views']);
-    expect(JSON.parse(seen[0].body)).toEqual({ ptyId: 'pty-test', surfaceId: 'delivery', component: 'Stages', title: 'Delivery', attention: true, data });
+    expect(JSON.parse(seen[0].body)).toEqual({ ptyId: 'pty-test', surfaceId: 'delivery', component: 'Stages', title: 'Delivery', attention: true, refresh: null, data });
   });
 
   it('set takes plain text for Markdown', async () => {

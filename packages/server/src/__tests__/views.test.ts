@@ -35,7 +35,7 @@ describe('validateViewInput', () => {
     expect(err({ surfaceId: 'a', component: 'Chart', data: {} })).toMatch(/component/);
     expect(err({ surfaceId: 'a', component: 'Markdown', data: '  ' })).toMatch(/markdown/);
     expect(err({ surfaceId: 'a', component: 'Stages', data: { items: [{ name: 'x', state: 'nope' }] } })).toMatch(/state/);
-    expect(err({ surfaceId: 'a', component: 'Decisions', data: { items: [{ id: '1', question: 'q', options: [] }] } })).toMatch(/options/);
+    expect(err({ surfaceId: 'a', component: 'Decisions', data: { items: [{ id: '1', question: 'q', options: 'a' }] } })).toMatch(/options/);
     expect(err({ surfaceId: 'a', component: 'Decisions', data: { items: [decisions.items[0], decisions.items[0]] } })).toMatch(/duplicate id/);
     expect(err({ surfaceId: 'a', component: 'Decisions', data: { items: Array.from({ length: 31 }, (_, i) => ({ id: String(i), question: 'q', options: [{ key: 'a', label: 'x' }] })) } })).toMatch(/at most 30/);
     expect(err({ surfaceId: 'a', component: 'Decisions', data: { items: [{ id: '1', question: 'q', options: Array.from({ length: 7 }, (_, i) => ({ key: `k${i}`, label: 'x' })) }] } })).toMatch(/more than 6/);
@@ -87,12 +87,15 @@ describe('replaceView / removeView', () => {
 describe('actionMessage', () => {
   const view = (replaceView(undefined, input(), 'push') as { views: SessionView[] }).views[0];
   it('builds a prompt that names the question', () => {
-    expect(actionMessage(view, { name: 'answer', decision: '2', option: 'b' })).toEqual({ userMessage: 'Decision 2 ("Fix now?"): b — fix now' });
+    expect(actionMessage(view, { name: 'answer', decision: '2', options: ['b'] })).toEqual({ userMessage: 'Decision 2 ("Fix now?"): b — fix now', answer: 'b' });
     expect(actionMessage(view, { name: 'explain', decision: '1' })).toEqual({ userMessage: 'Explain decision 1 ("Keep it?")' });
   });
   it('refuses unknown decisions and options', () => {
-    expect(actionMessage(view, { name: 'answer', decision: '9', option: 'a' })).toHaveProperty('error');
-    expect(actionMessage(view, { name: 'answer', decision: '1', option: 'z' })).toHaveProperty('error');
+    expect(actionMessage(view, { name: 'answer', decision: '9', options: ['a'] })).toHaveProperty('error');
+    expect(actionMessage(view, { name: 'answer', decision: '1', options: ['z'] })).toHaveProperty('error');
+    expect(actionMessage(view, { name: 'answer', decision: '1', options: [] })).toHaveProperty('error');
+    // One answer unless the item says `multiple`.
+    expect(actionMessage(view, { name: 'answer', decision: '1', options: ['a', 'b'] })).toEqual({ error: 'decision 1 takes one answer' });
   });
 });
 
@@ -144,7 +147,7 @@ describe('view routes', () => {
     expect((await call('GET', '/api/views?overlordId=ovr-1')).body.views).toHaveLength(1);
 
     const answer = await call('POST', '/api/views/action', { overlordId: 'ovr-1', surfaceId: 'decisions', name: 'answer', context: { decision: '2', option: 'b' }, userMessage: 'rm -rf /' });
-    expect(answer.body.action).toEqual({ name: 'answer', surfaceId: 'decisions', sourceComponentId: 'root', context: { decision: '2', option: 'b' }, userMessage: 'Decision 2 ("Fix now?"): b — fix now' });
+    expect(answer.body.action).toEqual({ name: 'answer', surfaceId: 'decisions', sourceComponentId: 'root', context: { decision: '2', options: ['b'] }, userMessage: 'Decision 2 ("Fix now?"): b — fix now' });
     expect(store.get('ovr-1')![0].answered).toEqual({ 2: 'b' });
 
     const explain = await call('POST', '/api/views/action', { overlordId: 'ovr-1', surfaceId: 'decisions', name: 'explain', context: { decision: '1' } });
@@ -189,5 +192,54 @@ describe('reserved ids', () => {
   it('refuses the id of the built-in background card', () => {
     expect(validateViewInput({ surfaceId: 'background', component: 'Markdown', data: 'x' })).toEqual({ error: 'surfaceId "background" is reserved' });
     expect(validateViewInput({ surfaceId: 'steps:g', component: 'Markdown', data: 'x' })).toHaveProperty('error');
+  });
+});
+
+describe('stage 3 data', () => {
+  const put = (body: Record<string, unknown>) => validateViewInput(body) as ViewInput;
+  const stored = (body: Record<string, unknown>) => (replaceView(undefined, put(body), 'push') as { views: SessionView[] }).views[0];
+  const multi = {
+    surfaceId: 'for-you', component: 'Decisions', attention: true,
+    data: { items: [
+      { id: 'q-scope', question: 'Which fixes go in?', found: 'Three are open.', multiple: true,
+        options: [{ key: 'a', label: 'retry' }, { key: 'b', label: 'cache' }, { key: 'c', label: 'timeout', result: 'adds 2 files' }] },
+      { id: 'approve', question: 'Ask a reviewer to approve PR 848', where: 'in GitHub' },
+    ] },
+  };
+
+  it('keeps found, result, multiple and where; an item without options is an action', () => {
+    const items = (put(multi).data as unknown as { items: Array<Record<string, unknown>> }).items;
+    expect(items[0]).toMatchObject({ found: 'Three are open.', multiple: true });
+    expect((items[0].options as Array<Record<string, unknown>>)[2]).toEqual({ key: 'c', label: 'timeout', result: 'adds 2 files' });
+    expect(items[1]).toEqual({ id: 'approve', question: 'Ask a reviewer to approve PR 848', options: [], where: 'in GitHub' });
+  });
+
+  it('sends several answers as one sentence, in the view\'s order, once each', () => {
+    const view = stored(multi);
+    expect(actionMessage(view, { name: 'answer', decision: 'q-scope', options: ['c', 'a', 'c'] })).toEqual({
+      userMessage: 'Decision q-scope ("Which fixes go in?"): a, c — retry; timeout (adds 2 files)', answer: 'a,c',
+    });
+    expect(actionMessage(view, { name: 'answer', decision: 'q-scope', options: ['a', 'z'] })).toHaveProperty('error');
+    expect(actionMessage(view, { name: 'answer', decision: 'approve', options: ['a'] })).toHaveProperty('error');
+  });
+
+  it('an action counts as waiting and cannot be answered away', () => {
+    const view = stored(multi);
+    expect(viewAttentionCount([view])).toBe(2);
+    expect(viewAttentionCount(recordAnswer([view], 'for-you', 'q-scope', 'a,c'))).toBe(1);
+  });
+
+  it('stages carry a note and an http link', () => {
+    const data = { items: [{ name: 'pr', state: 'paused' }], note: 'Agent: watching PR 848', link: { label: 'BACKEND-1', url: 'https://example.test/1' } };
+    expect(put({ surfaceId: 'delivery', component: 'Stages', data }).data).toEqual(data);
+    expect(validateViewInput({ surfaceId: 'delivery', component: 'Stages', data: { ...data, link: { url: 'javascript:alert(1)' } } })).toEqual({ error: 'Stages: link.url must be http(s)' });
+  });
+
+  it('refresh: a stored prompt the card can send, kept across a replace only when sent again', () => {
+    const view = stored({ surfaceId: 's', component: 'Markdown', data: 'x', refresh: '/hy-deliver status' });
+    expect(view.refreshPrompt).toBe('/hy-deliver status');
+    expect(actionMessage(view, { name: 'refresh' })).toEqual({ userMessage: '/hy-deliver status' });
+    expect(actionMessage(stored({ surfaceId: 's', component: 'Markdown', data: 'x' }), { name: 'refresh' })).toHaveProperty('error');
+    expect(validateViewInput({ surfaceId: 's', component: 'Markdown', data: 'x', refresh: 'r'.repeat(201) })).toHaveProperty('error');
   });
 });
