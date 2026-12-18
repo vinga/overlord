@@ -784,7 +784,9 @@ export interface DecisionItem {
   found?: string;
   /** Empty = an action outside the chat. */
   options: Array<{ key: string; label: string; result?: string }>;
+  /** Recommended key (`multiple`: keys joined by `,`). */
   pick?: string;
+  pickWhy?: string;
   multiple?: boolean;
   where?: string;
 }

@@ -169,13 +169,23 @@ describe('decisions: layout, multiple choice, actions, refresh', () => {
   const view: SessionView = {
     surfaceId: 'for-you', component: 'Decisions', title: 'For you', attention: true, updatedAt: Date.now(), source: 'push', refreshPrompt: '/status',
     data: { items: [
-      { id: 'q-short', question: 'Keep?', options: [{ key: 'y', label: 'yes' }, { key: 'n', label: 'no' }], pick: 'y' },
+      { id: 'q-short', question: 'Keep?', options: [{ key: 'y', label: 'yes' }, { key: 'n', label: 'no' }], pick: 'y', pickWhy: 'it is cheap' },
       { id: 'q-long', question: 'Where?', found: 'Two callers.', options: [{ key: 'a', label: 'in this PR', result: 'adds 2 files' }, { key: 'b', label: 'later' }] },
-      { id: 'q-multi', question: 'Which?', multiple: true, options: [{ key: 'a', label: 'retry' }, { key: 'b', label: 'cache' }, { key: 'c', label: 'timeout' }] },
+      { id: 'q-multi', question: 'Which?', multiple: true, pick: 'a,c', options: [{ key: 'a', label: 'retry' }, { key: 'b', label: 'cache' }, { key: 'c', label: 'timeout' }] },
       { id: 'approve', question: 'Ask a reviewer to approve PR 848', options: [], where: 'in GitHub' },
     ] },
   };
   const item = (id: string) => card('for-you').querySelector<HTMLElement>(`[data-decision="${id}"]`)!;
+
+  it('shows the recommendation with its reason, and a labelled explain button', () => {
+    render([view], () => true);
+    open('for-you');
+    expect(item('q-short').querySelector('[data-pick-why]')!.textContent).toBe('★ Pick y — it is cheap');
+    expect(item('q-multi').querySelector('[data-pick-why]')!.textContent).toBe('★ Pick a, c');
+    expect([...item('q-multi').querySelectorAll('[aria-label="recommended"]')]).toHaveLength(2);
+    expect(item('q-long').querySelector('[data-pick-why]')).toBeNull();
+    expect(item('q-long').querySelector('[data-explain]')!.textContent).toBe('💡 explain');
+  });
 
   it('short answers go on one line, long or explained ones stack', () => {
     const d = (labels: string[], result?: string) => ({ id: 'x', question: 'q', options: labels.map((label, i) => ({ key: String(i), label, ...(result ? { result } : {}) })) });

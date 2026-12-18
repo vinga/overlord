@@ -25,7 +25,7 @@ const payload = {
   agent: 'watching PR 8', steps: 'Steps: resolve 3 of 5 done',
   pending: [
     { id: 'approve', what: 'Ask a reviewer to approve PR 8', options: [], where: 'do it in GitHub' },
-    { id: 'q-flaky', what: 'Fix the flaky tests?', context: 'They fail 1 in 5.', found: 'ci.log', pick: 'y', multiple: false,
+    { id: 'q-flaky', what: 'Fix the flaky tests?', context: 'They fail 1 in 5.', found: 'ci.log', pick: 'y — cheap, and it unblocks CI', multiple: false,
       options: [{ key: 'y', label: 'yes', result: 'after the merge' }, { key: 'n', label: 'no' }] },
   ],
 };
@@ -67,7 +67,7 @@ describe('bin/ovr-status-hook', () => {
       ptyId: 'pty-test', surfaceId: 'for-you', component: 'Decisions', title: 'For you', attention: true, refresh: null,
       data: { items: [
         { id: 'approve', question: 'Ask a reviewer to approve PR 8', options: [], where: 'do it in GitHub' },
-        { id: 'q-flaky', question: 'Fix the flaky tests?', options: payload.pending[1].options, context: 'They fail 1 in 5.', found: 'ci.log', pick: 'y' },
+        { id: 'q-flaky', question: 'Fix the flaky tests?', options: payload.pending[1].options, context: 'They fail 1 in 5.', found: 'ci.log', pick: 'y', pickWhy: 'cheap, and it unblocks CI' },
       ] },
     });
   });
@@ -76,6 +76,19 @@ describe('bin/ovr-status-hook', () => {
     const r = await run(JSON.stringify({ ...payload, pending: [], stages: payload.stages.map(s => ({ ...s, state: 'done' })) }), env);
     expect(r.out).toBe('[X-1](https://jira.test/browse/X-1) · done ✅ · ✔ You: nothing to do\n');
     expect(seen.map(s => `${s.method} ${s.url}`).sort()).toEqual(['DELETE /api/views/for-you?ptyId=pty-test', 'PUT /api/views']);
+  });
+
+  it('pick: several keys only for a multiple choice; a pick naming no option is dropped', async () => {
+    const options = [{ key: 'a', label: 'retry' }, { key: 'b', label: 'cache' }, { key: 'c', label: 'timeout' }];
+    await run(JSON.stringify({ ...payload, pending: [
+      { id: 'm', what: 'Which?', multiple: true, pick: 'a, c — the cheap ones', options },
+      { id: 's', what: 'Which one?', pick: 'a, c', options },
+      { id: 'n', what: 'Which one?', pick: 'none yet', options },
+    ] }), env);
+    const items = put('for-you').data.items;
+    expect(items[0]).toMatchObject({ pick: 'a,c', pickWhy: 'the cheap ones', multiple: true });
+    expect(items[1].pick).toBeUndefined();
+    expect(items[2].pick).toBeUndefined();
   });
 
   it('carries the QA line in the note', async () => {

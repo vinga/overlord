@@ -75,7 +75,11 @@ function validateDecisions(data: unknown): { items: DecisionItem[] } | { error: 
       options.push({ key, label: cut(label, 120), ...(result ? { result: cut(result, 200) } : {}) });
     }
     const context = str(r.context)?.trim();
-    const pick = str(r.pick)?.trim();
+    // The recommendation: one key, or several (`a,c`) for a multiple choice.
+    const multiple = r.multiple === true && options.length > 1;
+    const pickKeys = (str(r.pick) ?? '').split(',').map(k => k.trim()).filter(Boolean);
+    const pick = pickKeys.length > 0 && pickKeys.every(k => keys.has(k)) && (multiple || pickKeys.length === 1) ? pickKeys.join(',') : undefined;
+    const pickWhy = str(r.pickWhy)?.trim();
     const found = str(r.found)?.trim();
     const where = str(r.where)?.trim();
     items.push({
@@ -84,8 +88,8 @@ function validateDecisions(data: unknown): { items: DecisionItem[] } | { error: 
       ...(context ? { context: cut(context, 500) } : {}),
       ...(found ? { found: cut(found, 300) } : {}),
       options,
-      ...(pick && keys.has(pick) ? { pick } : {}),
-      ...(r.multiple === true && options.length > 1 ? { multiple: true } : {}),
+      ...(pick ? { pick, ...(pickWhy ? { pickWhy: cut(pickWhy, 200) } : {}) } : {}),
+      ...(multiple ? { multiple: true } : {}),
       ...(where ? { where: cut(where, 80) } : {}),
     });
   }

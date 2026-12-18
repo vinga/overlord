@@ -43,7 +43,7 @@ Commands:
                                  data from stdin (or F); the same <id> replaces:
                                    Decisions  {"items":[{"id","question","context"?,
                                               "found"?,"options":[{"key","label",
-                                              "result"?}],"pick"?,"multiple"?,
+                                              "result"?}],"pick"?,"pickWhy"?,"multiple"?,
                                               "where"?}]}  — no options = an
                                               action outside the chat ("where");
                                               "multiple": tick several, one Send

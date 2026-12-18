@@ -24,7 +24,7 @@ REFRESH=${OVR_STATUS_REFRESH-Show the hy-deliver status again}
 # script itself comes on python's stdin, so the payload goes through a file.)
 cat > "$TMP/in.json" || exit 0
 python3 - "$TMP" <<'PY' 2>/dev/null || exit 0
-import json, sys
+import json, re, sys
 tmp = sys.argv[1]
 p = json.load(open(tmp + "/in.json"))
 if not isinstance(p, dict): sys.exit(1)
@@ -41,8 +41,16 @@ if url.startswith(("http://", "https://")):
 items = []
 for q in p.get("pending") or []:
     item = {"id": q["id"], "question": q["what"], "options": q.get("options") or []}
-    for key in ("context", "found", "pick", "where"):
+    for key in ("context", "found", "where"):
         if q.get(key): item[key] = q[key]
+    # pick: "b", "a, c" or "b — the reason". The keys mark the options, the rest is shown as the why.
+    keys = {str(o.get("key")) for o in item["options"]}
+    m = re.match(r"\s*([\w.-]+(?:\s*,\s*[\w.-]+)*)(.*)", str(q.get("pick") or ""), re.S)
+    picked = [k.strip() for k in m.group(1).split(",")] if m else []
+    if picked and all(k in keys for k in picked) and (q.get("multiple") or len(picked) == 1):
+        item["pick"] = ",".join(picked)
+        why = m.group(2).strip().lstrip("—–-:·").strip()
+        if why: item["pickWhy"] = why[:200]
     if q.get("multiple"): item["multiple"] = True
     items.append(item)
 json.dump(delivery, open(tmp + "/delivery.json", "w"), ensure_ascii=False)

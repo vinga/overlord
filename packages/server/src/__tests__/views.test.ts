@@ -42,6 +42,17 @@ describe('validateViewInput', () => {
     expect(err({ surfaceId: 'a', component: 'Markdown', data: 'x'.repeat(33_000) })).toMatch(/bytes/);
   });
 
+  it('pick: one key, or several for a multiple choice, with its reason', () => {
+    const options = [{ key: 'a', label: 'x' }, { key: 'b', label: 'y' }];
+    const v = validateViewInput({ surfaceId: 'a', component: 'Decisions', title: 't', data: { items: [
+      { id: '1', question: 'q', options, pick: 'b', pickWhy: 'cheaper' },
+      { id: '2', question: 'q', options, pick: 'a, b', multiple: true },
+      { id: '3', question: 'q', options, pick: 'a,b' },
+      { id: '4', question: 'q', options, pickWhy: 'no pick, no why' },
+    ] } }) as unknown as { data: { items: Array<{ pick?: string; pickWhy?: string }> } };
+    expect(v.data.items.map(i => [i.pick, i.pickWhy])).toEqual([['b', 'cheaper'], ['a,b', undefined], [undefined, undefined], [undefined, undefined]]);
+  });
+
   it('cuts long strings and drops a pick that is not an option', () => {
     const v = validateViewInput({ surfaceId: 'a', component: 'Decisions', title: 't'.repeat(80), data: { items: [{ id: 1, question: 'q'.repeat(400), options: [{ key: 'a', label: 'l'.repeat(200) }], pick: 'z' }] } }) as ViewInput;
     const item = (v.data as typeof decisions).items[0];

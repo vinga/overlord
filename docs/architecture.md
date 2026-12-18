@@ -344,11 +344,13 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
   views per session, data ≤ 32 kB, ≤ 30 items, ≤ 6 options per decision; full replace by
   `surfaceId`, position kept. `DELETE /api/views/:surfaceId` removes one.
 - Data: `Markdown { markdown }` · `Decisions { items: [{ id, question, context?, found?,
-  options: [{ key, label, result? }], pick?, multiple?, where? }] }` · `Stages { items:
+  options: [{ key, label, result? }], pick?, pickWhy?, multiple?, where? }] }` · `Stages { items:
   [{ name, state: done|running|paused|open|skipped }], note?, link?: { label, url } }`.
 - **Decisions on screen.** Answers whose labels are all ≤ 18 chars and carry no `result`
   sit on one line (`optionLayout`), others stack with the `result` under the label; the
-  pick has a violet frame and ★. `multiple`: options are toggles and one **Send** posts
+  pick has a violet frame and ★, and a `★ Pick b — <pickWhy>` line under the options
+  (`pick` is one key, or `a,c` for `multiple`; the status hook splits a `b — reason` pick).
+  Each question has a `💡 explain` button. `multiple`: options are toggles and one **Send** posts
   `context.options`; the answer is stored as `a,c`. An item without options is an action
   outside the chat: no buttons, `→ <where>`, and it keeps counting as waiting.
 - **Refresh.** `refresh` on the PUT (`ovr view set --refresh "<prompt>"`, ≤ 200 chars) is

@@ -825,8 +825,10 @@ export interface DecisionItem {
   /** Empty = an action outside the chat, no buttons (see `where`). `result` =
    *  what choosing the option leads to. */
   options: Array<{ key: string; label: string; result?: string }>;
-  /** The producer's recommended option key. */
+  /** The producer's recommended option key (`multiple`: keys joined by `,`). */
   pick?: string;
+  /** Why it recommends that. */
+  pickWhy?: string;
   /** Several options may be chosen and sent together. */
   multiple?: boolean;
   /** Actions: where it is done ("in GitHub"). */

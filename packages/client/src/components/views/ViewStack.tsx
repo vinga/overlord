@@ -50,12 +50,13 @@ const DecisionsView = React.memo(function DecisionsView({ view, overlordId, onSe
         const answeredKeys = answer?.split(',') ?? [];
         const chosen = ticked[d.id] ?? [];
         const layout = optionLayout(d);
+        const pickKeys = d.pick?.split(',') ?? [];
         return (
           <div key={d.id} className={styles.decision} data-decision={d.id}>
             <div className={styles.question}>
               <span className={styles.num}>{i + 1}</span>{d.question}
               {onSend && d.options.length > 0 && (
-                <button type="button" className={styles.explain} onClick={() => act('explain', d.id)} data-explain title="Ask the agent to explain this question" aria-label={`Explain: ${d.question}`}>💡</button>
+                <button type="button" className={styles.explain} onClick={() => act('explain', d.id)} data-explain title="Ask the agent to explain this question" aria-label={`Explain: ${d.question}`}>💡 explain</button>
               )}
             </div>
             {d.found && <div className={styles.found}>{d.found}</div>}
@@ -66,7 +67,7 @@ const DecisionsView = React.memo(function DecisionsView({ view, overlordId, onSe
                 {d.options.map(o => {
                   const sent = answeredKeys.includes(o.key);
                   const on = d.multiple && chosen.includes(o.key);
-                  const picked = d.pick === o.key;
+                  const picked = pickKeys.includes(o.key);
                   return (
                     <button
                       key={o.key}
@@ -91,6 +92,9 @@ const DecisionsView = React.memo(function DecisionsView({ view, overlordId, onSe
                   </button>
                 )}
               </div>
+            )}
+            {pickKeys.length > 0 && answer === undefined && (
+              <div className={styles.pickWhy} data-pick-why>★ Pick <b>{pickKeys.join(', ')}</b>{d.pickWhy ? ` — ${d.pickWhy}` : ''}</div>
             )}
             {failed === d.id && <div className={styles.failed} data-failed>Not sent. Try again.</div>}
           </div>
