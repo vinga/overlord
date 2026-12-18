@@ -406,7 +406,7 @@ export const RoomTabs = React.memo(function RoomTabs({
   // on hover; solid and always visible once the session is starred. A span, not
   // a button — the row itself is one. Starred-room rows carry it too.
   const starToggle = (d: SessionDot) => (<>
-    <CopyUrl url={d.sessionId} label="Copy session ID" className={styles.copyId} />
+    <CopyUrl url={`Overlord session ID: ${d.id} (${d.name})`} label="Copy session ID" className={styles.copyId} />
     <span
       role="button"
       tabIndex={-1}
