@@ -383,9 +383,9 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
 - **Status hook.** `bin/ovr-status-hook`, linked by `bin/install-agent-defaults --apply` as
   `~/.claude/PLANS/.hooks/status-changed` (git-hook style: the file's presence is the
   switch; a script that prints an end-of-turn status block runs it). stdin: `{ ticket,
-  title, url, stages: [{ name, state }], agent, steps?, pending: [{ id, what, context?,
+  title, url, stages: [{ name, state }], agent, steps?, qa?, pending: [{ id, what, context?,
   found?, options: [{ key, label, result? }], pick?, multiple?, where? }] }`. It sets
-  `delivery` (Stages: link, stages, `Agent: … · Steps: …` note, ↻ = `OVR_STATUS_REFRESH`,
+  `delivery` (Stages: link, stages, `Agent: … · Steps: … · QA: …` note, ↻ = `OVR_STATUS_REFRESH`,
   default `/hy-deliver status`) and `for-you` (Decisions, `attention`; removed when
   nothing is pending). Only when both calls succeed does it print one line
   (`[X-1](url) · resolve ⏸️ · 👉 You: 2 waiting, see Views`) for the caller to print in

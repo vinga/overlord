@@ -5,7 +5,7 @@
 # Meant to be linked as a "status changed" hook (see install-agent-defaults).
 # stdin, one JSON object:
 #   { ticket, title, url, stages: [{ name, state: done|running|paused|open|skipped }],
-#     agent, steps?, pending: [{ id, what, context?, found?, options: [{ key, label, result? }],
+#     agent, steps?, qa?, pending: [{ id, what, context?, found?, options: [{ key, label, result? }],
 #     pick?, multiple?, where? }] }
 # It sets two views: "delivery" (Stages) and "for-you" (Decisions, attention; removed
 # when nothing is pending). Only when both are shown does it print ONE line for the
@@ -32,7 +32,8 @@ ICON = {"done": "✅", "running": "▶️", "paused": "⏸️", "open": "⬜", "
 stages = [{"name": str(s["name"]), "state": s["state"]} for s in p.get("stages") or []]
 if not stages: sys.exit(1)
 ticket, title, url = (str(p.get(k) or "").strip() for k in ("ticket", "title", "url"))
-note = " · ".join(x for x in ("Agent: " + str(p["agent"]).strip() if p.get("agent") else "", str(p.get("steps") or "").strip()) if x)
+note = " · ".join(x for x in ("Agent: " + str(p["agent"]).strip() if p.get("agent") else "", str(p.get("steps") or "").strip(),
+                             "QA: " + str(p["qa"]).strip() if p.get("qa") else "") if x)
 delivery = {"items": stages}
 if note: delivery["note"] = note
 if url.startswith(("http://", "https://")):

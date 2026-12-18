@@ -78,6 +78,11 @@ describe('bin/ovr-status-hook', () => {
     expect(seen.map(s => `${s.method} ${s.url}`).sort()).toEqual(['DELETE /api/views/for-you?ptyId=pty-test', 'PUT /api/views']);
   });
 
+  it('carries the QA line in the note', async () => {
+    await run(JSON.stringify({ ...payload, steps: undefined, qa: 'ready, hints in the ticket' }), env);
+    expect(put('delivery').data.note).toBe('Agent: watching PR 8 · QA: ready, hints in the ticket');
+  });
+
   it('OVR_STATUS_REFRESH empty: no refresh prompt', async () => {
     await run(JSON.stringify(payload), { ...env, OVR_STATUS_REFRESH: '' });
     expect(put('delivery').refresh).toBeNull();
