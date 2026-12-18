@@ -386,7 +386,8 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
   title, url, stages: [{ name, state }], agent, steps?, qa?, pending: [{ id, what, context?,
   found?, options: [{ key, label, result? }], pick?, multiple?, where? }] }`. It sets
   `delivery` (Stages: link, stages, `Agent: … · Steps: … · QA: …` note, ↻ = `OVR_STATUS_REFRESH`,
-  default `/hy-deliver status`) and `for-you` (Decisions, `attention`; removed when
+  default `Show the hy-deliver status again` — a sentence, because a slash command
+  is unknown to Codex and Antigravity) and `for-you` (Decisions, `attention`; removed when
   nothing is pending). Only when both calls succeed does it print one line
   (`[X-1](url) · resolve ⏸️ · 👉 You: 2 waiting, see Views`) for the caller to print in
   place of its block; otherwise nothing, and the caller prints the full markdown — so
