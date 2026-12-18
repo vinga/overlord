@@ -633,6 +633,7 @@ const currentDisplayName =
     handleScrollJumpUp,
     handleScrollJumpDown,
     recomputeJump,
+    keepPositionOnPrepend,
   } = useTranscriptScroll({
     feed: selectedSession?.activityFeed,
     extraFeed,
@@ -2007,7 +2008,7 @@ const currentDisplayName =
                                       <button
                                         className={styles.loadOlderBtn}
                                         disabled={loadingOlder}
-                                        onClick={() => loadOlder(mergedFeed[0]?.timestamp)}
+                                        onClick={() => { keepPositionOnPrepend(); loadOlder(mergedFeed[0]?.timestamp); }}
                                       >
                                         {loadingOlder ? '…' : '· · ·'}
                                       </button>

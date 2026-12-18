@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+/** A prepend anchor older than this belongs to a fetch that brought nothing. */
+const PREPEND_ANCHOR_MS = 15000;
 
 /** How long a tab switch keeps re-applying the restored scroll position. */
 const RESTORE_WINDOW_MS = 1000;
@@ -221,6 +224,23 @@ export function useTranscriptScroll({
     return () => cancelAnimationFrame(raf);
   }, [feed, extraFeed, subagentFeed]);
 
+  // Older history prepended ("· · ·"): keep the messages the user was looking
+  // at in place. At scrollTop 0 the browser does no scroll anchoring, so the
+  // view would otherwise land on the first of the loaded messages.
+  const prependAnchorRef = useRef<{ height: number; top: number; at: number } | null>(null);
+  const keepPositionOnPrepend = useCallback(() => {
+    const el = transcriptRef.current;
+    if (el) prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop, at: Date.now() };
+  }, []);
+  useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    prependAnchorRef.current = null;
+    const el = transcriptRef.current;
+    if (!anchor || !el || Date.now() - anchor.at > PREPEND_ANCHOR_MS) return;
+    const grown = el.scrollHeight - anchor.height;
+    if (grown > 0) el.scrollTop = anchor.top + grown;
+  }, [extraFeed]);
+
   // Back on a tab that shows the transcript: restore where the user was. At the
   // bottom → stay pinned there while late content (markdown, images, code) grows
   // the feed; scrolled up → return to that offset. Two frames after a single
@@ -277,5 +297,6 @@ export function useTranscriptScroll({
     handleScrollJumpDown,
     recomputeJump,
     scrollToBottom,
+    keepPositionOnPrepend,
   };
 }
