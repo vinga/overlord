@@ -642,6 +642,7 @@ const currentDisplayName =
     feed: selectedSession?.activityFeed,
     extraFeed,
     subagentFeed: selectedSubagent?.activityFeed,
+    feedKey: `${selectedSession?.sessionId ?? ''}/${selectedSubagent?.agentId ?? ''}`,
     activeTab,
     sendCount: localSent.length,
     hasScrollTarget: !!effectiveScrollTarget,

@@ -3,6 +3,30 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 /** A prepend anchor older than this belongs to a fetch that brought nothing. */
 const PREPEND_ANCHOR_MS = 15000;
 
+/** Room kept above a long answer's first line — the sticky question header covers the top. */
+const ANSWER_TOP_ROOM = 52;
+/** An answer counts as the newest item when this little follows it (status rows, padding). */
+const ANSWER_TAIL_MAX = 96;
+/** After a session is opened its feed keeps loading this long; what shows up then is not a new answer. */
+const OPEN_SETTLE_MS = 3000;
+
+/**
+ * Where to scroll so the newest agent answer is read from its first line: its
+ * top when it is the last thing in the feed and taller than the view, else null
+ * (follow the bottom). `data-ts` names the answer so it is placed only once.
+ */
+function longLatestAnswer(el: HTMLElement): { ts: string; top: number } | null {
+  const answers = el.querySelectorAll<HTMLElement>('[class*="role_assistant"][data-ts]');
+  const last = answers[answers.length - 1];
+  if (!last) return null;
+  const outer = el.getBoundingClientRect();
+  const r = last.getBoundingClientRect();
+  const top = r.top - outer.top + el.scrollTop;
+  if (el.scrollHeight - (top + r.height) > ANSWER_TAIL_MAX) return null;
+  if (r.height <= el.clientHeight - ANSWER_TOP_ROOM) return null;
+  return { ts: last.dataset.ts ?? '', top: Math.max(0, top - ANSWER_TOP_ROOM) };
+}
+
 /** How long a tab switch keeps re-applying the restored scroll position. */
 const RESTORE_WINDOW_MS = 1000;
 
@@ -16,6 +40,9 @@ interface UseTranscriptScrollArgs {
   // auto-scroll fires when the async history arrives after session switch.
   extraFeed?: unknown;
   subagentFeed: unknown;
+  // Which conversation is shown (session + subagent). Opening one lands at the
+  // bottom; only an answer that arrives later is shown from its first line.
+  feedKey?: string;
   activeTab: string;
   // Triggers force-scroll-to-bottom (user sent a message)
   sendCount: number;
@@ -28,6 +55,7 @@ export function useTranscriptScroll({
   feed,
   extraFeed,
   subagentFeed,
+  feedKey,
   activeTab,
   sendCount,
   hasScrollTarget,
@@ -210,19 +238,33 @@ export function useTranscriptScroll({
     return () => cancelAnimationFrame(raf1);
   }, []);
 
-  // Auto-scroll when feed changes, only if already at bottom
+  // Auto-scroll when feed changes, only if already at bottom. A new answer
+  // taller than the view is shown from its first line instead — following the
+  // bottom would hide its start. Each answer is placed once (`placedAnswerRef`),
+  // so reading on to its end does not snap back up on the next feed tick.
+  const placedAnswerRef = useRef('');
+  const openedRef = useRef<{ key: string | undefined; at: number }>({ key: undefined, at: 0 });
   useEffect(() => {
+    if (openedRef.current.key !== feedKey || openedRef.current.at === 0) openedRef.current = { key: feedKey, at: Date.now() };
     if (Date.now() < autoScrollLockUntilRef.current) return;
     if (!isAtBottomRef.current) return;
     const raf = requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        if (transcriptRef.current) {
-          transcriptRef.current.scrollTop = Number.MAX_SAFE_INTEGER;
+        const el = transcriptRef.current;
+        if (!el) return;
+        const answer = longLatestAnswer(el);
+        if (answer && answer.ts !== placedAnswerRef.current) {
+          placedAnswerRef.current = answer.ts;
+          if (Date.now() - openedRef.current.at > OPEN_SETTLE_MS) {
+            el.scrollTop = answer.top;
+            return;
+          }
         }
+        el.scrollTop = Number.MAX_SAFE_INTEGER;
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, [feed, extraFeed, subagentFeed]);
+  }, [feed, extraFeed, subagentFeed, feedKey]);
 
   // Older history prepended ("· · ·"): keep the messages the user was looking
   // at in place. At scrollTop 0 the browser does no scroll anchoring, so the
