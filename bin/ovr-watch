@@ -2,6 +2,8 @@
 # ovr-watch — polling wrapper that emits Overlord ::progress markers.
 # Works on macOS bash 3.2 and Linux bash. Needs python3 (state/message parsing).
 
+# Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
+case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 PROG=${0##*/}
 
 usage() {

@@ -5,6 +5,8 @@
 #
 #   install-agent-defaults          # dry run: show what would change
 #   install-agent-defaults --apply  # apply
+# Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
+case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 set -euo pipefail
 BIN="$(cd "$(dirname "$0")" && pwd)"
 HOOK="$BIN/agent-instructions-hook"

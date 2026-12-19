@@ -17,6 +17,8 @@
 # folder) and npm then failed there with ENOENT package.json.
 case "$OSTYPE" in msys*|cygwin*) export PATH="/usr/bin:/mingw64/bin:$PATH" ;; esac
 
+# Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
+case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 PROG=${0##*/}
 case "$0" in */*) BIN_DIR=${0%/*} ;; *) BIN_DIR=. ;; esac
 ROOT=$(cd "$BIN_DIR/.." && pwd)

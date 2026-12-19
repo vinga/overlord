@@ -12,6 +12,7 @@ import { GitSyncStatus } from './GitSyncStatus';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
 import { PrHoverCard } from './PrHoverCard';
 import { RoomFilesPanel } from './RoomFilesPanel';
+import { SharedAgentRow } from './SharedAgentConfig';
 import { ContextViewSwitch, NotesBody, NotesScopeRow, useContextView, useNotesFilled, useNotesScope, type ContextTab } from './ContextView';
 import { OPEN_ROOM_TAB_EVENT, takeRoomTab, type RoomPanelTab } from '../lib/roomPanelTab';
 import { ROOM_GRID_ENABLED } from '../config/featureFlags';
@@ -212,6 +213,7 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
             <span className={styles.contextFieldLabel}>Sessions</span>
             <span>{room.sessions.filter(s => s.state !== 'closed').length} active · {archivedCount ?? 0} archived</span>
           </div>
+          <SharedAgentRow cwd={room.cwd} fieldClass={styles.contextField} labelClass={styles.contextFieldLabel} mutedClass={styles.contextMuted} />
           <div className={styles.contextGit}>
             <RoomGitInfo
               branch={room.gitBranch}

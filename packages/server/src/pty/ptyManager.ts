@@ -8,6 +8,14 @@ import { ensureFolderTrusted, isAutoTrustEnabled } from './folderTrust.js';
 import { withLazyMcpConfig } from './lazyMcp.js';
 import { applyClaudeAuth, type ClaudeAuthMode } from './claudeAuth.js';
 import { sessionStore } from '../session/sessionStore.js';
+import { withOvrBinOnPath } from './ovrBinPath.js';
+import { globalSettingsStore } from '../session/globalSettingsStore.js';
+import { isSharedAgentConfigEnabled, prepareFolderForProvider } from '../session/sharedAgentConfig.js';
+
+/** Before a Codex/Antigravity spawn: share the folder's CLAUDE.md and .claude/skills. Best-effort. */
+export function prepareSharedAgentFolder(cwd: string, executable: string | undefined): void {
+  prepareFolderForProvider(cwd, executable, isSharedAgentConfigEnabled(globalSettingsStore.get().sharedAgentConfig));
+}
 
 let pty: typeof import('node-pty') | null = null;
 try {
@@ -66,7 +74,7 @@ function sanitizedSpawnEnv(ptyId: string): Record<string, string> {
   env.OVERLORD_URL = `http://localhost:${Number(process.env.OVERLORD_PORT) || 3173}`;
   delete env.OVERLORD_OVR_ID;
   delete env.OVERLORD_ANTHROPIC_API_KEY;
-  return env;
+  return withOvrBinOnPath(env);
 }
 
 // `claude --resume` restores the transcript's last permission mode, which beats
@@ -107,6 +115,7 @@ export class PtyManager extends EventEmitter {
         console.warn('[PtyManager] auto-trust failed:', (err as Error).message);
       }
     }
+    if (_retryCount === 0) prepareSharedAgentFolder(cwd, executable);
     const ptyProcess = pty.spawn(bin, executable === undefined ? withLazyMcpConfig(withDefaultPermissionMode(args)) : args, {
       name: 'xterm-color',
       cols,

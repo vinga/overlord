@@ -394,6 +394,8 @@ interface GlobalSettings {
   autoResumeOnRestart: boolean;
   /** Sessions survive a server restart (PTY host). Takes effect on the next start. */
   persistentPtys?: boolean;
+  /** Share CLAUDE.md and .claude/skills with Codex and Antigravity. Absent ⇒ on. */
+  sharedAgentConfig?: boolean;
   /** Absent in settings.json written before this existed — read as `!== false`. */
   showStickyUserMessage: boolean;
   /** Session dots in room tab chips. Absent ⇒ on; read as `!== false`. */

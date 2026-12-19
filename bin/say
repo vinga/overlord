@@ -11,6 +11,8 @@
 #   -o / --output-file (render to a file, no audio) → always the real say
 # Works on macOS bash 3.2.
 
+# Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
+case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 REAL=${OVERLORD_REAL_SAY:-/usr/bin/say}
 BASE="${OVERLORD_HOST:-http://localhost:3173}"
 

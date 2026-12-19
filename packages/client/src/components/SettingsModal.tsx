@@ -5,6 +5,7 @@ import { parseLanguages, resolveVoiceConfig, type VoiceInputConfig } from '../li
 import { KOKORO_VOICES, kokoro, type KokoroState } from '../lib/kokoroVoice';
 import { ReplyVoice } from '../lib/speechOutput';
 import { LazyMcpSettings } from './LazyMcpSettings';
+import { SharedAgentGlobalStatus } from './SharedAgentConfig';
 import { CleanupSettings } from './CleanupSettings';
 import { normalizeSpawnDefault, type SpawnProvider } from './quickSpawn';
 import styles from './SettingsModal.module.css';
@@ -29,7 +30,8 @@ export type PageId =
   | 'ai.intent'
   | 'integrations'
   | 'integrations.jira'
-  | 'integrations.mcp';
+  | 'integrations.mcp'
+  | 'integrations.agents';
 
 interface TreeNode {
   id: PageId;
@@ -67,6 +69,7 @@ const TREE: TreeNode[] = [
     keywords: 'integrations external services',
     children: [
       { id: 'integrations.jira', label: 'JIRA', keywords: 'jira atlassian ticket chip issue api token email base url project keys' },
+      { id: 'integrations.agents', label: 'Agent Rules', keywords: 'codex antigravity agy gemini claude.md agents.md skills shared rules' },
       { id: 'integrations.mcp', label: 'MCP Servers', keywords: 'mcp lazy server chrome devtools memory ram on demand first use browser shared isolated port' },
     ],
   },
@@ -702,6 +705,21 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
             </div>
           </>
         );
+
+      case 'integrations.agents': {
+        const on = settings.sharedAgentConfig !== false;
+        return (
+          <>
+            <ToggleRow
+              label="Share CLAUDE.md and skills with Codex and Antigravity"
+              hint="Codex reads CLAUDE.md where a folder has no AGENTS.md; both see ~/.claude/skills. Before a Codex or Antigravity session starts in a repo, Overlord links .agents/skills to .claude/skills and adds an always-on rule that includes CLAUDE.md, listed in .git/info/exclude so git status stays clean. Nothing that is not Overlord's is changed. Remove a folder's links with `ovr agents unlink --yes`."
+              on={on}
+              onToggle={() => onUpdate({ sharedAgentConfig: !on })}
+            />
+            <SharedAgentGlobalStatus enabled={on} />
+          </>
+        );
+      }
 
       case 'integrations.mcp':
         return <LazyMcpSettings settings={settings} onUpdate={onUpdate} />;

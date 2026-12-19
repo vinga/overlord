@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as net from 'net';
 import { spawn as spawnProcess } from 'child_process';
-import { PtyManager } from '../pty/ptyManager.js';
+import { PtyManager, prepareSharedAgentFolder } from '../pty/ptyManager.js';
 import type { ClaudeAuthMode } from '../pty/claudeAuth.js';
 import { sessionStore } from '../session/sessionStore.js';
 import {
@@ -113,6 +113,7 @@ export class RemotePtyManager extends PtyManager {
     // Resolved here: the host has no session store.
     const resumeIndex = args.indexOf('--resume');
     const effective = authMode ?? (resumeIndex >= 0 ? sessionStore.getBySessionId(args[resumeIndex + 1])?.claudeAuthMode : undefined);
+    if (_retryCount === 0) prepareSharedAgentFolder(cwd, executable);
     this.live.set(sessionId, { pid: 0 });
     this.tell({ t: 'spawn', id: sessionId, cwd, cols, rows, args, executable, authMode: effective });
     const owner = this.owners.get(sessionId);

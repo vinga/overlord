@@ -2,6 +2,8 @@
 # ovr — Overlord CLI for agents running inside an Overlord session.
 # Works on macOS bash 3.2 and Linux bash. Needs curl + python3.
 
+# Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
+case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 PROG=${0##*/}
 BASE="${OVERLORD_HOST:-http://localhost:3173}"
 
@@ -66,6 +68,12 @@ Commands:
                                  the conversation instead of speaking
   ptyd status|stop               PTY host (sessions that survive server restarts):
                                  show it, or end it with all its sessions
+  agents status [DIR]            Shared agent config: are CLAUDE.md and
+                                 .claude/skills shared with Codex / Antigravity
+                                 (global steps, and DIR — default: here)
+  agents unlink [DIR] [--yes]    List (or, with --yes, remove) what Overlord
+                                 created in DIR's repo: .agents/skills junction,
+                                 .agents/rules/overlord-claude.md, exclude block
   help                           Show this help
 
 Target session: \$OVERLORD_PTY_ID (set by Overlord at spawn), else the
@@ -349,6 +357,46 @@ else:
   esac
 }
 
+cmd_agents() {
+  local sub=${1:-status} dir="" yes=false r q
+  shift || true
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) yes=true ;;
+      -*) die "unknown option: $1" ;;
+      *) dir=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$dir" ] || dir=$(pwd -W 2>/dev/null || pwd)
+  q=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$dir")
+  case $sub in
+    status) r=$(call GET "/api/shared-agent-config?cwd=$q") || exit $?
+      printf '%s' "$r" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+print("shared agent config: %s" % ("on" if d["enabled"] else "off"))
+g=d.get("global")
+if g:
+    print("  codex CLAUDE.md fallback: %s" % g["codexFallback"])
+    print("  codex user skills:        %s" % g["codexSkills"])
+    print("  antigravity user skills:  %s" % g["agySkills"])
+for f in d.get("folders", []):
+    print("%s" % f["root"])
+    for l in f["linked"]: print("  ok    %s" % l)
+    for s in f["skipped"]: print("  skip  %s: %s" % (s["path"], s["reason"]))
+if not d.get("folders"):
+    print("this folder: not linked yet (happens at the next Codex/Antigravity spawn here)")' ;;
+    unlink)
+      r=$(call POST /api/shared-agent-config/unlink "$(python3 -c 'import json,sys; print(json.dumps({"cwd":sys.argv[1],"dryRun":sys.argv[2]!="true"}))' "$dir" "$yes")") || exit $?
+      printf '%s' "$r" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+if not d["items"]: print("nothing Overlord-managed in %s" % d["root"]); sys.exit()
+print(("removed from %s:" if d["removed"] else "would remove from %s (rerun with --yes):") % d["root"])
+for i in d["items"]: print("  " + i)' ;;
+    *) die "usage: $PROG agents status|unlink [DIR] [--yes]" ;;
+  esac
+}
+
 cmd_mute() {
   local r
   case ${1:-status} in
@@ -419,6 +467,7 @@ case ${1:-help} in
   room) shift; cmd_room "$@" ;;
   mute) shift; cmd_mute "$@" ;;
   ptyd) shift; cmd_ptyd "$@" ;;
+  agents) shift; cmd_agents "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 1 ;;
 esac

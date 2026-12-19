@@ -58,6 +58,7 @@ import { resolveAllowedPath } from './pathGuard.js';
 import { resolvePathCandidates } from './pathCandidates.js';
 import { getProgressCards, getProgressHistory, ingestPushed } from '../session/progressStore.js';
 import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityRules } from '../session/agentInstructions.js';
+import { ensureFolderSharedConfig, isSharedAgentConfigEnabled, sharedAgentStatus, unlinkFolder } from '../session/sharedAgentConfig.js';
 import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
 
 const BTW_MAX_CHARS = 4000;
@@ -292,6 +293,9 @@ export function registerApiRoutes(
     }
     if (typeof body.persistentPtys === 'boolean') {
       partial.persistentPtys = body.persistentPtys;
+    }
+    if (typeof body.sharedAgentConfig === 'boolean') {
+      partial.sharedAgentConfig = body.sharedAgentConfig;
     }
     if (typeof body.showStickyUserMessage === 'boolean') {
       partial.showStickyUserMessage = body.showStickyUserMessage;
@@ -713,6 +717,32 @@ export function registerApiRoutes(
     if (!next) { res.status(404).json({ error: 'pin not found' }); return; }
     savePins(t, next);
     res.json({ ok: true });
+  });
+
+  // Shared agent config: CLAUDE.md + .claude/skills for Codex and Antigravity.
+  // GET ?cwd= reports one folder (linking it on demand when the toggle is on);
+  // no cwd ⇒ global steps and every folder linked since boot.
+  app.get('/api/shared-agent-config', (req, res) => {
+    const enabled = isSharedAgentConfigEnabled(globalSettingsStore.get().sharedAgentConfig);
+    const cwd = typeof req.query.cwd === 'string' ? req.query.cwd : '';
+    if (cwd && !fs.existsSync(cwd)) { res.status(400).json({ error: 'cwd does not exist' }); return; }
+    try {
+      if (cwd && enabled && sharedAgentStatus(cwd).folders.length === 0 && req.query.link === '1') ensureFolderSharedConfig(cwd);
+      res.json({ enabled, ...sharedAgentStatus(cwd || undefined) });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Manual removal of the managed items in one folder. dryRun (default true) lists them.
+  app.post('/api/shared-agent-config/unlink', express.json(), (req, res) => {
+    const cwd = typeof req.body?.cwd === 'string' ? req.body.cwd : '';
+    if (!cwd || !fs.existsSync(cwd)) { res.status(400).json({ error: 'cwd required' }); return; }
+    try {
+      res.json(unlinkFolder(cwd, req.body?.dryRun !== false));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   // Default agent rules — every new Claude session pulls them via a SessionStart
