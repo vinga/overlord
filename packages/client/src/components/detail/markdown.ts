@@ -111,6 +111,8 @@ export function linkifyPaths(html: string, wrapFences = true): string {
     if (fileUrl) {
       let path = fileUrl[1];
       try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+      // file:///C:/x → "/C:/x": no such path on Windows, drop the slash.
+      if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
       const span = doc.createElement('span');
       span.setAttribute('data-file-path', path);
       if (fileUrl[2]) span.setAttribute('data-file-line', fileUrl[2]);
