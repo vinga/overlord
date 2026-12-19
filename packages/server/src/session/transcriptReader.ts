@@ -11,7 +11,7 @@ import { parseGitPushOutput } from '../git/pushRef.js';
 import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
 import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
 import { isAntigravityTranscriptPath } from './antigravitySession.js';
-import { antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
+import { antigravityBackground, antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
 import { stripAnswerMarker } from './answerMarker.js';
 
 const JIRA_MAX_KEYS = 5;
@@ -2295,7 +2295,13 @@ function codexFeed(lines: string[], maxMessages: number): {
 }
 /** Antigravity (`agy`) transcript → state + feed. Cached like the others; the
  *  open-turn state is re-evaluated from time alone between file changes. */
-function readAntigravityTranscriptState(filePath: string): ReturnType<typeof readCodexTranscriptState> {
+function readAntigravityTranscriptState(filePath: string): ReturnType<typeof readCodexTranscriptState> & {
+  backgroundTasks?: BackgroundTask[];
+  backgroundTaskStatuses?: Record<string, string>;
+  scheduledWakeupAt?: number;
+  scheduledWakeupSetAt?: number;
+  scheduledWakeupReason?: string;
+} {
   try {
     const now = Date.now();
     const cached = transcriptCache.get(filePath);
@@ -2303,17 +2309,32 @@ function readAntigravityTranscriptState(filePath: string): ReturnType<typeof rea
     if (cached && !cached.dirty && cached.mtimeMs === stat.mtimeMs && cached.fileSize === stat.size) {
       cached.lastCheckedAt = now;
       const reEval = reEvalStateFromCache(cached);
-      if (reEval.state !== cached.result.state) cached.result = { ...cached.result, state: reEval.state };
+      // A schedule's next run passes with no new step when agy is gone: drop the badge then.
+      const scheduledWakeupAt = reEvalScheduledWakeup(cached.result.scheduledWakeupAt);
+      if (reEval.state !== cached.result.state || scheduledWakeupAt !== cached.result.scheduledWakeupAt) {
+        cached.result = {
+          ...cached.result, state: reEval.state, scheduledWakeupAt,
+          scheduledWakeupSetAt: scheduledWakeupAt ? cached.result.scheduledWakeupSetAt : undefined,
+          scheduledWakeupReason: scheduledWakeupAt ? cached.result.scheduledWakeupReason : undefined,
+        };
+      }
       return cached.result;
     }
     const lines = readFileTail(filePath, stat.size);
     const steps = parseAntigravityLines(lines);
-    const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100);
+    // …/<conversation>/.system_generated/logs/transcript_full.jsonl → …/.system_generated/tasks
+    const background = antigravityBackground(steps, path.join(path.dirname(path.dirname(filePath)), 'tasks'), now);
+    const { activityFeed, lastMessage, model, inputTokens } = antigravityFeed(steps, 100, background.notes);
     const open = antigravityTurnOpen(steps);
     const pendingQuestion = antigravityPendingQuestion(steps);
     const stateHint: TranscriptCache['stateHint'] = open ? 'turn_open' : steps.length > 0 ? 'turn_ended' : 'none';
     const ageSec = (now - stat.mtimeMs) / 1000;
-    const userTexts = activityFeed.filter(i => i.kind === 'message' && i.role === 'user').map(i => i.content);
+    const sched = background.schedule;
+    // Grace like Claude's ScheduleWakeup: a run lands a few seconds late.
+    const scheduledWakeupAt = sched?.fireAt !== undefined && now < sched.fireAt + SCHEDULED_WAKEUP_GRACE_MS ? sched.fireAt : undefined;
+    const userTexts = activityFeed
+      .filter(i => i.kind === 'message' && i.role === 'user' && !i.content.startsWith('<task-notification>'))
+      .map(i => i.content);
     const allTexts = activityFeed.map(i => [i.content, i.resultJson ?? ''].join('\n'));
     const jiraKeys = extractJiraKeys(userTexts, getJiraProjectRegex());
     const prRefs = extractPrRefs(allTexts);
@@ -2327,6 +2348,13 @@ function readAntigravityTranscriptState(filePath: string): ReturnType<typeof rea
       jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
       prRefs: prRefs.length > 0 ? prRefs : undefined,
       pendingQuestion,
+      backgroundTasks: background.tasks.length > 0 ? background.tasks : undefined,
+      backgroundTaskStatuses: Object.keys(background.statuses).length > 0 ? background.statuses : undefined,
+      scheduledWakeupAt,
+      scheduledWakeupSetAt: scheduledWakeupAt && sched && Number.isFinite(sched.setAt) ? sched.setAt : undefined,
+      scheduledWakeupReason: scheduledWakeupAt && sched
+        ? `Schedule ${sched.done}${sched.max ? `/${sched.max}` : ''}: ${sched.prompt.replace(/\s+/g, ' ').slice(0, 80)}`
+        : undefined,
     };
     transcriptCache.set(filePath, { mtimeMs: stat.mtimeMs, fileSize: stat.size, fileModifiedMs: stat.mtimeMs, lastCheckedAt: now, stateHint, result, dirty: false });
     evictTranscriptCache(now);
