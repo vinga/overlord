@@ -57,22 +57,44 @@ export function autoFetchSkipReason(fetchedAt: number | null, now: number, toggl
 
 const inFlight = new Map<string, Promise<string | null>>();
 
-/** One `git fetch` of the checkout's default remote; never prompts. Resolves to
- *  null on success, else a one-line error. Concurrent calls for a cwd share one run. */
-export function gitFetch(cwd: string, timeoutMs = 30_000): Promise<string | null> {
-  const running = inFlight.get(cwd);
-  if (running) return running;
-  const p = new Promise<string | null>((resolve) => {
+/** A failed fetch is tried once more after this long: another fetcher of the
+ *  same checkout (an IDE, another session, a panel's background fetch) holding
+ *  a ref lock, or a network blip, fails one run and clears by the next. */
+export const FETCH_RETRY_DELAY_MS = 2_000;
+
+/** One `git fetch` run: null on success, else the error. */
+function fetchOnce(cwd: string, timeoutMs: number): Promise<{ error: string; timedOut: boolean } | null> {
+  return new Promise((resolve) => {
     execFile('git', ['fetch', '--quiet'], {
       cwd,
       timeout: timeoutMs,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' },
     }, (err, _stdout, stderr) => {
       if (!err) return resolve(null);
-      const line = String(stderr || err.message).trim().split('\n').filter(Boolean).pop() ?? 'git fetch failed';
-      resolve(err.killed ? `git fetch timed out after ${Math.round(timeoutMs / 1000)} s` : line.slice(0, 200));
+      if (err.killed) return resolve({ error: `git fetch timed out after ${Math.round(timeoutMs / 1000)} s`, timedOut: true });
+      resolve({ error: String(stderr || err.message).trim(), timedOut: false });
     });
-  }).finally(() => { inFlight.delete(cwd); });
+  });
+}
+
+/** One `git fetch` of the checkout's default remote; never prompts. Resolves to
+ *  null on success, else a one-line error. A failure (not a timeout) is retried
+ *  once; failures are logged in full. Concurrent calls for a cwd share one run. */
+export function gitFetch(cwd: string, timeoutMs = 30_000, retryDelayMs = FETCH_RETRY_DELAY_MS): Promise<string | null> {
+  const running = inFlight.get(cwd);
+  if (running) return running;
+  const p = (async () => {
+    let failed = await fetchOnce(cwd, timeoutMs);
+    if (failed && !failed.timedOut) {
+      console.warn(`[git-fetch] ${cwd}: ${failed.error} (retrying in ${retryDelayMs} ms)`);
+      await new Promise((r) => setTimeout(r, retryDelayMs));
+      failed = await fetchOnce(cwd, timeoutMs);
+    }
+    if (!failed) return null;
+    console.warn(`[git-fetch] ${cwd}: failed: ${failed.error}`);
+    const line = failed.error.split('\n').filter(Boolean).pop() ?? 'git fetch failed';
+    return line.slice(0, 200);
+  })().finally(() => { inFlight.delete(cwd); });
   inFlight.set(cwd, p);
   return p;
 }

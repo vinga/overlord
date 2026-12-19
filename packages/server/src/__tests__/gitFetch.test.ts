@@ -73,11 +73,22 @@ describe('readLastFetch / gitFetch', () => {
     const broken = join(sandbox, 'broken');
     git(sandbox, 'clone', '-q', join(sandbox, 'remote.git'), broken);
     git(broken, 'remote', 'set-url', 'origin', join(sandbox, 'gone.git'));
-    const error = await gitFetch(broken);
+    const error = await gitFetch(broken, 30_000, 0);
     expect(error).toBeTruthy();
     expect(error).not.toContain('\n');
     expect(readLastFetch(broken)).toBeNull();
   });
+
+  it('retries a failed fetch once: a failure that clears in between is no failure', async () => {
+    const flaky = join(sandbox, 'flaky');
+    git(sandbox, 'clone', '-q', join(sandbox, 'remote.git'), flaky);
+    git(flaky, 'remote', 'set-url', 'origin', join(sandbox, 'gone.git'));
+    const run = gitFetch(flaky, 30_000, 1_500);
+    // The first run fails fast on the missing remote; fix it before the retry.
+    setTimeout(() => git(flaky, 'remote', 'set-url', 'origin', join(sandbox, 'remote.git')), 700);
+    expect(await run).toBeNull();
+    expect(readLastFetch(flaky)).not.toBeNull();
+  }, 15_000);
 });
 
 describe('autoFetchSkipReason', () => {
