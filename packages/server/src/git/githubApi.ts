@@ -71,6 +71,16 @@ async function restGet<T>(
     tokenCache.delete(key);
     token = await resolveToken(key, repo, cwd);
     res = await send(token);
+  } else if (res.status === 404 && token) {
+    // A private repo the cached token cannot see reads as 404, not 401: the
+    // folder's credential may have moved to another account since it was
+    // cached. Look it up again; resend only when it changed.
+    tokenCache.delete(key);
+    const fresh = await resolveToken(key, repo, cwd);
+    if (fresh && fresh !== token) {
+      token = fresh;
+      res = await send(token);
+    }
   }
   if (!res.ok) {
     const hint = !token && (res.status === 404 || res.status === 401)

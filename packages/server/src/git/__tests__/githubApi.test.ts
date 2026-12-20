@@ -153,6 +153,18 @@ describe('ghApiGet', () => {
     // cached old → 401 → git re-read gives new → 200
     expect(fetchCalls.map(c => c.auth)).toEqual(['Bearer old', 'Bearer old', 'Bearer old', 'Bearer new']);
   });
+
+  it('after a 404 re-reads the credential, and resends only when it changed', async () => {
+    state.creds['path=o/r.git'] = 'other-account';
+    fetchImpl = (_u, auth) => auth === 'Bearer right' ? { status: 200, body: [] } : { status: 404, body: {} };
+    // Same token again: no second request, the 404 stands.
+    await expect(ghApiGet('/repos/o/r/pulls')).rejects.toThrow(/404/);
+    expect(fetchCalls.map(c => c.auth)).toEqual(['Bearer other-account']);
+    // The folder's credential now names the right account: picked up at once.
+    state.creds['path=o/r.git'] = 'right';
+    await ghApiGet('/repos/o/r/pulls');
+    expect(fetchCalls.map(c => c.auth)).toEqual(['Bearer other-account', 'Bearer other-account', 'Bearer right']);
+  });
 });
 
 describe('getGithubLogin', () => {
