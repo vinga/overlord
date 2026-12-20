@@ -48,6 +48,7 @@ import { selectStaleSessions } from '../session/staleSessions.js';
 import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, setPinText, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
 import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
 import { registerViewRoutes } from './viewRoutes.js';
+import { registerSessionAdminRoutes } from './sessionAdminRoutes.js';
 import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
@@ -2375,13 +2376,15 @@ export function registerApiRoutes(
   });
 
   // Archive: archive a live session
-  app.post('/api/archive/:sessionId', (req, res) => {
+  // Archive a session: shared by the UI route below and `ovr session archive`
+  // (sessionAdminRoutes). Resolves with the HTTP reply as soon as the session is
+  // out of the room; the heavy work goes on after that.
+  const archiveSession = (sessionId: string): Promise<{ status: number; body: Record<string, unknown> }> => new Promise((reply) => {
     void (async () => {
-      const { sessionId } = req.params;
       const session = stateManager.getSession(sessionId);
-      if (!session) { res.status(404).json({ error: 'session not found' }); return; }
+      if (!session) { reply({ status: 404, body: { error: 'session not found' } }); return; }
       if (archiveManager.isArchived(sessionId)) {
-        res.json({ ok: true, entry: archiveManager.get(sessionId), alreadyArchived: true });
+        reply({ status: 200, body: { ok: true, entry: archiveManager.get(sessionId), alreadyArchived: true } });
         return;
       }
       // Resolve transcript: the same resolver the live reader uses (Codex /
@@ -2432,7 +2435,7 @@ export function registerApiRoutes(
       // process kill, file cleanup) runs in the background — the room is already
       // empty in the broadcast snapshot, and `archive:added` populates the archive
       // list when the work finishes.
-      res.json({ ok: true, pending: true, sessionId });
+      reply({ status: 200, body: { ok: true, pending: true, sessionId } });
 
       // Run git status + transcript read in parallel — they're independent.
       const [gitResult, transcriptResult] = await Promise.all([
@@ -2490,33 +2493,54 @@ export function registerApiRoutes(
       log('session:killed', 'Session archived', { sessionId, sessionName: entry.name });
     })();
   });
+  app.post('/api/archive/:sessionId', (req, res) => {
+    void archiveSession(req.params.sessionId).then(r => res.status(r.status).json(r.body));
+  });
 
   // Archive: unarchive — restore transcript into ~/.claude/projects and drop the entry
-  app.post('/api/archive/:sessionId/unarchive', (req, res) => {
-    const { sessionId } = req.params;
+  const unarchiveSession = (sessionId: string): { status: number; body: Record<string, unknown> } => {
     const entry = archiveManager.get(sessionId);
-    if (!entry) { res.status(404).json({ error: 'archive entry not found' }); return; }
-    if (!archiveManager.unarchiveForAdoption(sessionId)) {
-      res.status(500).json({ error: 'failed to restore transcript' });
-      return;
-    }
+    if (!entry) return { status: 404, body: { error: 'archive entry not found' } };
+    if (!archiveManager.unarchiveForAdoption(sessionId)) return { status: 500, body: { error: 'failed to restore transcript' } };
     stateManager.rehydrateFromSessionStore(sessionId);
     if (broadcastRaw) broadcastRaw({ type: 'archive:removed', sessionId, roomId: entry.roomId });
     log('info', 'Session unarchived', { sessionId, sessionName: entry.name });
-    res.json({ ok: true, sessionId, cwd: entry.cwd, name: entry.name });
+    return { status: 200, body: { ok: true, sessionId, cwd: entry.cwd, name: entry.name } };
+  };
+  app.post('/api/archive/:sessionId/unarchive', (req, res) => {
+    const r = unarchiveSession(req.params.sessionId);
+    res.status(r.status).json(r.body);
   });
 
   // Archive: delete — permanently remove an archived session (transcripts +
   // record). Does NOT restore the transcript. No going back.
-  app.delete('/api/archive/:sessionId', (req, res) => {
-    const { sessionId } = req.params;
+  const deleteArchivedSession = (sessionId: string, via?: string): { status: number; body: Record<string, unknown> } => {
     const entry = archiveManager.get(sessionId);
-    if (!entry) { res.status(404).json({ error: 'archive entry not found' }); return; }
-    const ok = archiveManager.deleteArchive(sessionId);
-    if (!ok) { res.status(500).json({ error: 'failed to delete archive' }); return; }
+    if (!entry) return { status: 404, body: { error: 'archive entry not found' } };
+    if (!archiveManager.deleteArchive(sessionId)) return { status: 500, body: { error: 'failed to delete archive' } };
     if (broadcastRaw) broadcastRaw({ type: 'archive:removed', sessionId, roomId: entry.roomId });
-    log('session:killed', 'Archived session deleted', { sessionId, sessionName: entry.name });
-    res.json({ ok: true, sessionId, roomId: entry.roomId });
+    log('session:killed', 'Archived session deleted', { sessionId, sessionName: entry.name, ...(via ? { extra: via } : {}) });
+    return { status: 200, body: { ok: true, sessionId, roomId: entry.roomId } };
+  };
+  app.delete('/api/archive/:sessionId', (req, res) => {
+    const r = deleteArchivedSession(req.params.sessionId);
+    res.status(r.status).json(r.body);
+  });
+
+  // `ovr session ls|archive|unarchive|delete` — see sessionAdminRoutes.ts.
+  registerSessionAdminRoutes(app, {
+    listLive: () => stateManager.getSnapshot().rooms.flatMap(r => r.sessions
+      .filter(s => !s.isWorker)
+      .map(s => ({ kind: 'live' as const, sessionId: s.sessionId, overlordId: s.overlordId ?? s.sessionId, name: s.proposedName ?? '', state: s.state, room: r.name }))),
+    listArchived: () => archiveManager.list().map(e => ({ kind: 'archived' as const, sessionId: e.sessionId, overlordId: e.overlordId, name: e.name, state: 'archived', room: e.cwd })),
+    callerOvrId: (src) => {
+      const t = resolvePinTarget({ ptyId: src.ptyId, overlordId: src.overlordId, sessionId: src.sessionId });
+      return 'error' in t || t.kind !== 'session' ? undefined : t.ovrId;
+    },
+    archive: archiveSession,
+    unarchive: unarchiveSession,
+    deleteLive: (sessionId, reason) => deleteSession(sessionId, stateManager.getSession(sessionId)?.pid, reason),
+    deleteArchived: deleteArchivedSession,
   });
 
   // Archive: clone-prepare — restore transcript into ~/.claude/projects but keep archive entry

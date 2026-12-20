@@ -448,6 +448,15 @@ room without touching its process — the move is **logical**.
   repo checked out, preferring the one on the PR's head branch (`lib/roomMismatch.ts`,
   `RoomMismatchNotice.tsx`). The reason is in the tooltip; no matching room → nothing shown.
 
+## Session admin from ovr
+
+`bin/ovr session ls|archive|unarchive|delete` lets an agent archive and delete sessions (`api/sessionAdminRoutes.ts`).
+
+- **Resolution:** `resolveSessionRef` matches an overlordId or sessionId exactly, else a name, case-insensitively and in full. Live sessions come from the snapshot and archived ones from `archiveManager`, one entry per overlordId. More than one match → 409 with `candidates`. `self` names the calling session (`ptyId`/`overlordId` in the body).
+- **Routes:** `GET /api/sessions/find?q=&archived=1`; `POST /api/sessions/admin/{archive,unarchive,delete}` with `{ ref, yes?, force?, self? }`. They run the same code as the UI. Archive uses `archiveSession` (extracted from `POST /api/archive/:id`), unarchive uses `unarchiveSession`. A live delete goes through `deleteSession`, an archived one through `deleteArchivedSession`. The log line names the caller: `via ovr, by <ovrId>`.
+- **Guards (server):** `delete` without `yes` is a dry run. A `working` session needs `force` (423). The caller's own session must be named `self` (403).
+- **Consent** is an agent rule, not a server switch (the default instructions' "Archiving and deleting sessions" section): use `--yes` only with the user's approval of this deletion, or a "delete without asking" given in the same conversation.
+
 ## Shared agent config
 
 `CLAUDE.md` and `.claude/skills` stay the one source; Codex and Antigravity read them too,

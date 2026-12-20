@@ -53,6 +53,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Views:** `bin/ovr view set <id> --component Decisions|Stages|Markdown < data` or a `<!--ovr:view id-->` block in an agent message → `PUT /api/views` / `syncMessageViews` → a keyed, collapsible panel in the session's right column (`ViewStack`, also home of the built-in step-group and Background cards); decision clicks send a prompt; `Session.viewAttention` → count pill on the session row. `bin/ovr-status-hook` (`~/.claude/PLANS/.hooks/status-changed`) turns a script's status block into the `delivery` + `for-you` views and one line in the conversation. See `docs/architecture.md#views`.
 
+**Session admin:** `bin/ovr session ls|archive|unarchive|delete <id|name|self>` → `/api/sessions/find`, `/api/sessions/admin/*` (`api/sessionAdminRoutes.ts`); delete is a dry run without `--yes`, which agents pass only with the user's consent in that conversation. See `docs/architecture.md#session-admin-from-ovr`.
+
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 
 **Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.

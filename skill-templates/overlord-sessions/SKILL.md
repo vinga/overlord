@@ -286,6 +286,28 @@ Takes the **Claude sessionId** (from `/api/debug/state`, or a record's `lineage.
 not the overlordId. Announce what you sent and to whom; never inject on a guess about which session
 the user meant.
 
+## Archive or delete sessions
+
+Use `ovr session` (it resolves names and ids for you and applies the guards):
+
+```bash
+ovr session ls                 # live: overlordId, state, name, room; * = you
+ovr session ls --archived      # plus archived ones; `ovr session ls <id|name>` filters
+ovr session archive <s>...     # stops the session, keeps the transcript (reversible)
+ovr session unarchive <s>...   # restores an archived one (not resumed)
+ovr session delete <s>...      # dry run: prints what would be deleted
+ovr session delete <s>... --yes   # PERMANENT: session + transcripts
+```
+
+`<s>` = overlordId, sessionId, exact name (case-insensitive) or `self`. An ambiguous name stops
+with the candidates; a `working` session needs `--force`; your own session must be named `self`.
+REST behind it: `GET /api/sessions/find?q=&archived=1`, `POST /api/sessions/admin/{archive,unarchive,delete}`
+with `{ ref, yes?, force?, ptyId|overlordId }`.
+
+**Consent:** archive when the user asks. Pass `--yes` to delete only when the user approved this
+exact deletion, or said in this conversation that you may delete sessions without asking — that
+consent lasts until this session ends. Otherwise run the dry run, show the list and ask.
+
 ## Clickable links — REQUIRED in every answer
 
 Whenever you mention a session, print its deep link. The Overlord UI selects the worker and scrolls
@@ -322,3 +344,4 @@ nothing. The link looks fine and quietly does half its job. Copy the format abov
   matches the task. A wall of default `user` glyphs makes the office unreadable.
 - Spawning and injecting are visible actions with side effects: say what you did, and don't do
   either speculatively.
+- Never delete a session (`ovr session delete --yes`) without the user's consent, as above.

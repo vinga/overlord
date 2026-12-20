@@ -68,6 +68,19 @@ Commands:
                                  the conversation instead of speaking
   ptyd status|stop               PTY host (sessions that survive server restarts):
                                  show it, or end it with all its sessions
+  session ls [--archived] [QUERY] Sessions: overlordId, state, name, room;
+                                 * = this one. QUERY = id or exact name
+  session archive <s>... [--force]
+                                 Archive (stops the process; reversible)
+  session unarchive <s>...       Restore an archived session (not resumed)
+  session delete <s>... [--yes] [--force]
+                                 PERMANENT: removes the session and its
+                                 transcripts. Without --yes: only lists what
+                                 would go. Use --yes only with the user's
+                                 consent (this deletion, or "delete without
+                                 asking" given in this conversation).
+                                 <s> = overlordId, sessionId, exact name, or
+                                 self. A working session needs --force.
   agents status [DIR]            Shared agent config: are CLAUDE.md and
                                  .claude/skills shared with Codex / Antigravity
                                  (global steps, and DIR — default: here)
@@ -463,7 +476,78 @@ for v in views: print("%s\t%-9s %s%s" % (v["surfaceId"], v["component"], v["titl
   esac
 }
 
+# POST /api/sessions/admin/<action>; prints "<code>\n<body>". 409 bodies carry candidates.
+admin_post() {
+  local out
+  out=$(curl -sS -w '\n%{http_code}' -X POST "$BASE/api/sessions/admin/$1" -H 'Content-Type: application/json' --data-binary "$2" 2>&1) \
+    || EXIT=2 die "cannot reach Overlord at $BASE — is the server running?"
+  printf '%s\n%s' "${out##*$'\n'}" "${out%$'\n'*}"
+}
+
+cmd_session() {
+  local sub=$1; shift || true
+  local yes=false force=false archived=false refs=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes|-y) yes=true ;;
+      --force) force=true ;;
+      --archived) archived=true ;;
+      --session) [ $# -ge 2 ] || die "--session needs a value"; SESSION_OVERRIDE=$2; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -*) die "unknown option: $1" ;;
+      *) refs+=("$1") ;;
+    esac
+    shift
+  done
+  # The calling session, for the self guard; outside a session there is none.
+  local t; t=$(target_json 2>/dev/null) || t='{}'
+  case $sub in
+    ls|list)
+      local mine; mine=$(printf '%s' "$t" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("overlordId") or "")')
+      if [ -z "$mine" ] && [ -n "$OVERLORD_PTY_ID" ]; then
+        mine=$(curl -fsS "$BASE/api/resolve?ptyId=$OVERLORD_PTY_ID" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("overlordId",""))' 2>/dev/null)
+      fi
+      local q; q=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlencode({"q": " ".join(sys.argv[2:]), "archived": "1" if sys.argv[1] == "true" else ""}))' "$archived" "${refs[@]}")
+      local r; r=$(call GET "/api/sessions/find?$q") || exit $?
+      printf '%s' "$r" | python3 -c '
+import json,sys
+mine=sys.argv[1]
+m=json.load(sys.stdin)["matches"]
+if not m: print("no sessions")
+for s in m:
+    print("%s %-36s %-9s %-30s %s" % ("*" if s["overlordId"]==mine else " ", s["overlordId"], s["state"], (s["name"] or "-")[:30], s["room"]))' "$mine" ;;
+    archive|unarchive|delete|rm)
+      [ "$sub" = rm ] && sub=delete
+      [ ${#refs[@]} -gt 0 ] || die "usage: $PROG session $sub <overlordId|sessionId|name|self>..."
+      local rc=0 ref body res code out
+      for ref in "${refs[@]}"; do
+        body=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(ref=sys.argv[2], yes=sys.argv[3]=="true", force=sys.argv[4]=="true"); print(json.dumps(d))' "$t" "$ref" "$yes" "$force")
+        res=$(admin_post "$sub" "$body") || exit $?
+        code=${res%%$'\n'*}; out=${res#*$'\n'}
+        printf '%s' "$out" | python3 -c '
+import json,sys
+action, code, ref = sys.argv[1], sys.argv[2], sys.argv[3]
+try: d=json.loads(sys.stdin.read() or "{}")
+except ValueError: d={"error": "bad reply"}
+s=d.get("session") or {}
+label="%s (%s, %s, %s)" % (s.get("name") or "-", s.get("overlordId","?"), s.get("state","?"), s.get("room","?")) if s else ref
+if not code.startswith("2"):
+    print("%s: %s" % (ref, d.get("error","HTTP "+code)), file=sys.stderr)
+    for c in d.get("candidates", []):
+        print("  %s  %s  %s  %s" % (c["overlordId"], c["state"], c["name"], c["room"]), file=sys.stderr)
+    sys.exit(1)
+if d.get("dryRun"): print("would delete: %s (add --yes to delete it for good)" % label)
+elif d.get("alreadyArchived"): print("already archived: %s" % label)
+else: print("%s: %s" % ({"archive":"archived","unarchive":"unarchived","delete":"deleted"}[action], label))' "$sub" "$code" "$ref" || rc=1
+      done
+      return $rc ;;
+    ""|-h|--help|help) usage ;;
+    *) die "unknown session command: $sub (ls|archive|unarchive|delete)" ;;
+  esac
+}
+
 case ${1:-help} in
+  session|sessions) shift; cmd_session "$@" ;;
   whoami) shift; while [ $# -gt 0 ]; do case $1 in --session) SESSION_OVERRIDE=$2; shift ;; esac; shift; done; cmd_whoami ;;
   pin) shift; cmd_pin "$@" ;;
   todo) shift; cmd_todo "$@" ;;
