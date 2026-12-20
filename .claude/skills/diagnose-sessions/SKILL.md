@@ -1,3 +1,8 @@
+---
+name: diagnose-sessions
+description: "Diagnose Overlord session issues: missing, ghost or stuck sessions, orphaned transcripts. Runs every check automatically and ends with a summary table."
+---
+
 # Diagnose Session Issues
 
 Run all session diagnostic checks automatically and produce a summary report. Diagnoses: missing sessions, ghost sessions, stuck states, orphaned transcripts, /clear detection failures, PTY linking issues, duplicate sessions, and PID mismatches.

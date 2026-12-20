@@ -1,3 +1,8 @@
+---
+name: server-performance-optimizations
+description: "Reference for Overlord server startup performance: bottleneck history and the rules that keep boot fast. Use before changing boot, hydration or snapshot code."
+---
+
 # Server Performance Optimizations
 
 Reference guide for understanding and maintaining Overlord server startup performance.

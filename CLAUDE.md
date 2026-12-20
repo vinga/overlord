@@ -67,6 +67,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Q&A answers:** agents mark an answer with a `<!--ovr:answer-->` line (default agent rule); `questionIndex` prefers it, falls back to the last text, and stops at task notifications / other-session messages. Marker stripped in the feed (`session/answerMarker.ts`). See `docs/architecture.md#qa-answers`.
 
+**Shared agent config:** `CLAUDE.md` + `.claude/skills` are read by Codex and Antigravity too: boot sets Codex's `CLAUDE.md` fallback and global skill links; a codex/agy spawn links `.agents/skills` and an always-on rule including `CLAUDE.md`, git-excluded. `ovr agents status|unlink`. See `docs/architecture.md#shared-agent-config`.
+
 **Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
 
 ## Bridge Binary

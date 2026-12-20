@@ -1,3 +1,8 @@
+---
+name: overlord-sessions
+description: "Work with the sessions Overlord manages: list live state, search records and transcripts, look up Jira tickets and plans, spawn sessions into a room, message a running session."
+---
+
 # Overlord Sessions
 
 Work with the Claude Code sessions Overlord manages: list live state, search records and

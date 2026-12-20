@@ -448,6 +448,40 @@ room without touching its process — the move is **logical**.
   repo checked out, preferring the one on the PR's head branch (`lib/roomMismatch.ts`,
   `RoomMismatchNotice.tsx`). The reason is in the tooltip; no matching room → nothing shown.
 
+## Shared agent config
+
+`CLAUDE.md` and `.claude/skills` stay the one source; Codex and Antigravity read them too,
+with no clicks and nothing in `git status` (`session/sharedAgentConfig.ts`). Setting
+`sharedAgentConfig` (Settings → Integrations → Agent Rules, absent ⇒ on;
+`OVERLORD_SHARED_AGENT_CONFIG=0` forces off).
+
+- **Boot** (each step only when the agent's config folder exists):
+  `~/.codex/config.toml` top-level `project_doc_fallback_filenames` gains `"CLAUDE.md"`
+  (Codex reads it in folders with no `AGENTS.md`); `~/.agents/skills/<n>` → junction to each
+  `~/.claude/skills/<n>` (Codex user skills; a taken name is skipped);
+  `~/.gemini/config/skills.json` gets `~/.claude/skills`, plus, for each symlinked skill
+  there, its real parent folder with `include_only` — agy skips a skill folder that is itself
+  a link.
+- **Spawn** (`PtyManager.spawn` / `RemotePtyManager.spawn` → `prepareSharedAgentFolder`, only
+  for a `codex` or `agy` executable, first attempt only, best-effort): in the repo root
+  (`git rev-parse --show-toplevel`), `.agents/skills` → junction to `.claude/skills` (Codex
+  and agy both scan it), and `.agents/rules/overlord-claude.md`, an always-on rule
+  (`trigger: always_on` is required — without it agy treats the file as on-demand) holding
+  `@[CLAUDE.md](../../CLAUDE.md)` (relative; absolute include paths are not expanded). Both
+  go in a marked block of `git rev-parse --git-path info/exclude`.
+- **Never someone else's file**: an existing non-junction `.agents/skills`, a rule file
+  without `<!-- overlord:managed shared-rules -->`, or an `AGENTS.md` in the root
+  (agents read that instead) → skipped, reported.
+- **Skills other agents drop**: Codex and agy need frontmatter with `name` and
+  `description` that parses as YAML; Claude tolerates neither missing nor loose ones
+  (an unquoted `Usage: /x` drops the skill). `skillProblem()` reports them.
+- **Status / removal**: `GET /api/shared-agent-config[?cwd=]` (folder status falls back to
+  a read-only look at disk after a restart; `skillIssues` lists skills others will not
+  load) → room context row "Agent rules" and `ovr agents status`.
+  `ovr agents unlink [DIR] [--yes]` (→ `POST /api/shared-agent-config/unlink`, dry run
+  unless `--yes`) removes only verified-managed items in one folder; with the setting on,
+  the next Codex/agy spawn there links it again. Global files are never removed.
+
 ## Lazy MCP
 
 Opt-in (`settings.json` → `lazyMcp.enabled`, Settings → Integrations → MCP

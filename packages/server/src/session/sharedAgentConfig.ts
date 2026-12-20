@@ -163,18 +163,54 @@ export function ensureUserSkillLinks(
 }
 
 /** Register ~/.claude/skills in Antigravity's global skills.json. */
+/**
+ * Agy skips a skill folder that is itself a symlink/junction, so for each
+ * symlinked ~/.claude/skills/<n> the entry points at the real parent folder,
+ * narrowed with include_only to the linked names.
+ */
+export function symlinkedSkillEntries(claudeSkills: string): Array<{ path: string; include_only: string[] }> {
+  if (!isDir(claudeSkills)) return [];
+  const byParent = new Map<string, Set<string>>();
+  for (const name of fs.readdirSync(claudeSkills)) {
+    const link = path.join(claudeSkills, name);
+    if (!lstatOrNull(link)?.isSymbolicLink() || !isDir(link)) continue;
+    let real: string;
+    try { real = fs.realpathSync(link); } catch { continue; }
+    if (!fs.existsSync(path.join(real, 'SKILL.md'))) continue;
+    const parent = path.dirname(real).replace(/\\/g, '/');
+    if (!byParent.has(parent)) byParent.set(parent, new Set());
+    byParent.get(parent)!.add(path.basename(real));
+  }
+  return [...byParent].map(([p, names]) => ({ path: p, include_only: [...names].sort() }));
+}
+
+type AgyEntry = { path?: string; include_only?: string[]; [k: string]: unknown };
+
 export function ensureAgyGlobalSkills(agyConfigDir = path.join(home(), '.gemini', 'config')): string {
   if (!isDir(agyConfigDir)) return 'no-antigravity';
   const file = path.join(agyConfigDir, 'skills.json');
-  let cfg: { entries?: Array<{ path?: string }>; [k: string]: unknown } = {};
+  let cfg: { entries?: AgyEntry[]; [k: string]: unknown } = {};
   if (fs.existsSync(file)) {
     try { cfg = JSON.parse(fs.readFileSync(file, 'utf-8')); } catch { return 'skipped: skills.json is not valid JSON'; }
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return 'skipped: skills.json is not an object';
   }
-  const entries = Array.isArray(cfg.entries) ? cfg.entries : [];
+  const before = JSON.stringify(cfg);
+  const entries: AgyEntry[] = Array.isArray(cfg.entries) ? cfg.entries.map((e) => ({ ...e })) : [];
   const abs = path.join(home(), '.claude', 'skills');
-  if (entries.some((e) => e?.path === AGY_SKILLS_ENTRY || (e?.path && path.resolve(e.path) === abs))) return 'unchanged';
-  cfg.entries = [...entries, { path: AGY_SKILLS_ENTRY }];
+  const same = (e: AgyEntry, p: string): boolean => {
+    if (!e?.path) return false;
+    const resolve = (x: string) => path.resolve(x.replace(/^~(?=[\\/])/, home())).toLowerCase();
+    return resolve(e.path) === resolve(p);
+  };
+  if (!entries.some((e) => e?.path === AGY_SKILLS_ENTRY || same(e, abs))) entries.push({ path: AGY_SKILLS_ENTRY });
+  for (const want of symlinkedSkillEntries(abs)) {
+    const have = entries.find((e) => same(e, want.path));
+    if (!have) entries.push(want);
+    // An entry without include_only already loads the whole folder.
+    else if (Array.isArray(have.include_only)) have.include_only = [...new Set([...have.include_only, ...want.include_only])].sort();
+  }
+  cfg.entries = entries;
+  if (JSON.stringify(cfg) === before) return 'unchanged';
   atomicWrite(file, `${JSON.stringify(cfg, null, 2)}\n`);
   return 'written';
 }
@@ -294,15 +330,57 @@ export function prepareFolderForProvider(cwd: string, executable: string | undef
   }
 }
 
+// ── Skill check ──────────────────────────────────────────────────────
+
+/**
+ * Why Codex / Antigravity would not load a SKILL.md that Claude accepts.
+ * Claude falls back to the folder name and tolerates loose YAML; the others
+ * need a frontmatter block with `name` and `description` that parses — an
+ * unquoted value holding ": " (e.g. "Usage: /x") drops the whole skill.
+ */
+export function skillProblem(text: string): string | null {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return 'no frontmatter (name, description)';
+  const end = lines.indexOf('---', 1);
+  if (end === -1) return 'frontmatter not closed with ---';
+  const fields = new Map<string, string>();
+  for (const line of lines.slice(1, end)) {
+    const m = line.match(/^([A-Za-z_][\w-]*):\s?(.*)$/);
+    if (m) fields.set(m[1], m[2].trim());
+  }
+  for (const key of ['name', 'description']) {
+    if (!fields.has(key)) return `frontmatter has no ${key}`;
+    const v = fields.get(key)!;
+    const plain = v !== '' && !/^["'|>]/.test(v);
+    if (plain && (/:\s/.test(v) || /\s#/.test(v))) return `${key} is not valid YAML — quote it`;
+  }
+  return null;
+}
+
+/** Skills in `dir` (one level deep) that other agents would not load. */
+export function skillIssues(dir: string): Skip[] {
+  if (!isDir(dir)) return [];
+  const out: Skip[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name, 'SKILL.md');
+    let text: string;
+    try { text = fs.readFileSync(file, 'utf-8'); } catch { continue; }
+    const problem = skillProblem(text);
+    if (problem) out.push({ path: file, reason: problem });
+  }
+  return out;
+}
+
 // ── Status & manual unlink ───────────────────────────────────────────
 
-export function sharedAgentStatus(cwd?: string): { global: GlobalStatus | null; folders: FolderStatus[] } {
+export function sharedAgentStatus(cwd?: string): { global: GlobalStatus | null; folders: FolderStatus[]; skillIssues: Skip[] } {
+  const userIssues = skillIssues(path.join(home(), '.claude', 'skills'));
   if (cwd) {
     const { root } = resolveRepo(cwd);
     const s = folderStatus.get(root.toLowerCase()) ?? inspectFolder(root);
-    return { global: globalStatus, folders: s ? [s] : [] };
+    return { global: globalStatus, folders: s ? [s] : [], skillIssues: [...skillIssues(path.join(root, '.claude', 'skills')), ...userIssues] };
   }
-  return { global: globalStatus, folders: [...folderStatus.values()] };
+  return { global: globalStatus, folders: [...folderStatus.values()], skillIssues: userIssues };
 }
 
 /** Read-only status from disk (after a restart, before the next spawn). */

@@ -1,3 +1,8 @@
+---
+name: restart-server
+description: "Restart the Overlord dev servers (server 3173, optionally client 5173) with bin/ovr-restart. Use after editing packages/server code or when a port is stuck."
+---
+
 # Restart Overlord Dev Servers
 
 Restarts the **server** (port 3173) and optionally the **client** (port 5173).

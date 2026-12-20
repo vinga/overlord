@@ -1,6 +1,6 @@
 ---
 name: overlord-pins
-description: Pin links (Jira ticket, PR, branch, any URL) to this Overlord session or its room, so they show as chips above the session tabs or in the room view. Use when starting work on a ticket, after opening a PR or pushing a branch, or when the user says "pin this", "przypnij". Usage: /overlord-pins add <url> [--title T] [--room] | ls | rm <pinId>
+description: "Pin links (Jira ticket, PR, branch, any URL) to this Overlord session or its room, so they show as chips above the session tabs or in the room view. Use when starting work on a ticket, after opening a PR or pushing a branch, or when the user says \"pin this\", \"przypnij\". Usage: /overlord-pins add <url> [--title T] [--room] | ls | rm <pinId>"
 ---
 
 # Overlord Pins

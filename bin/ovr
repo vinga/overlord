@@ -385,7 +385,11 @@ for f in d.get("folders", []):
     for l in f["linked"]: print("  ok    %s" % l)
     for s in f["skipped"]: print("  skip  %s: %s" % (s["path"], s["reason"]))
 if not d.get("folders"):
-    print("this folder: not linked yet (happens at the next Codex/Antigravity spawn here)")' ;;
+    print("this folder: not linked yet (happens at the next Codex/Antigravity spawn here)")
+issues=d.get("skillIssues", [])
+if issues:
+    print("skills Codex / Antigravity will not load (Claude does):")
+    for s in issues: print("  %s: %s" % (s["path"], s["reason"]))' ;;
     unlink)
       r=$(call POST /api/shared-agent-config/unlink "$(python3 -c 'import json,sys; print(json.dumps({"cwd":sys.argv[1],"dryRun":sys.argv[2]!="true"}))' "$dir" "$yes")") || exit $?
       printf '%s' "$r" | python3 -c 'import json,sys

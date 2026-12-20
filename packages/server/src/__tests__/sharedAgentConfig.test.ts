@@ -7,6 +7,7 @@ import {
   withClaudeFallback, ensureCodexClaudeFallback, ensureUserSkillLinks, ensureAgyGlobalSkills,
   ensureFolderSharedConfig, withExcludeBlock, unlinkFolder, managedItems, isLinkTo,
   providerFromExecutable, isSharedAgentConfigEnabled, prepareFolderForProvider, RULE_MARKER, sharedAgentStatus,
+  skillProblem, skillIssues,
 } from '../session/sharedAgentConfig.js';
 
 let tmp: string;
@@ -75,6 +76,20 @@ describe('global steps', () => {
     expect(ensureAgyGlobalSkills()).toBe('unchanged');
     const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'skills.json'), 'utf-8'));
     expect(cfg).toEqual({ entries: [{ path: '~/x' }, { path: '~/.claude/skills' }], inherits: [] });
+  });
+  it('antigravity: points symlinked skills at their real folder', () => {
+    fs.mkdirSync(path.join(tmp, '.gemini', 'config'), { recursive: true });
+    const real = path.join(tmp, 'templates', 'linked');
+    fs.mkdirSync(real, { recursive: true });
+    fs.writeFileSync(path.join(real, 'SKILL.md'), '---\nname: linked\ndescription: x\n---\n');
+    fs.mkdirSync(path.join(tmp, '.claude', 'skills'), { recursive: true });
+    fs.symlinkSync(real, path.join(tmp, '.claude', 'skills', 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect(ensureAgyGlobalSkills()).toBe('written');
+    expect(ensureAgyGlobalSkills()).toBe('unchanged');
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmp, '.gemini', 'config', 'skills.json'), 'utf-8'));
+    expect(cfg.entries).toHaveLength(2);
+    expect(cfg.entries[1].include_only).toEqual(['linked']);
+    expect(fs.realpathSync(cfg.entries[1].path)).toBe(fs.realpathSync(path.join(tmp, 'templates')));
   });
   it('antigravity: leaves invalid JSON alone', () => {
     const dir = path.join(tmp, '.gemini', 'config');
@@ -169,5 +184,26 @@ describe('spawn gate', () => {
     expect(fs.existsSync(path.join(dir, '.agents'))).toBe(false);
     expect(prepareFolderForProvider(dir, 'agy', true)?.linked).toHaveLength(2);
     expect(fs.readFileSync(path.join(dir, '.agents', 'rules', 'overlord-claude.md'), 'utf-8')).toContain(RULE_MARKER);
+  });
+});
+
+describe('skillProblem', () => {
+  it('accepts valid frontmatter, quoted or block values', () => {
+    expect(skillProblem('---\nname: a\ndescription: plain text, fine\n---\nbody')).toBeNull();
+    expect(skillProblem('---\nname: a\ndescription: "Usage: /a x"\n---\n')).toBeNull();
+    expect(skillProblem('---\nname: a\ndescription: >-\n  Usage: x\n---\n')).toBeNull();
+  });
+  it('flags what Codex / Antigravity reject', () => {
+    expect(skillProblem('# Title\ntext')).toMatch(/no frontmatter/);
+    expect(skillProblem('---\nname: a\n---\n')).toMatch(/no description/);
+    expect(skillProblem('---\nname: a\ndescription: Do it. Usage: /a add <url>\n---\n')).toMatch(/quote it/);
+  });
+  it('lists issues per skill folder', () => {
+    const dir = path.join(tmp, 'skills');
+    fs.mkdirSync(path.join(dir, 'ok'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'bad'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'ok', 'SKILL.md'), '---\nname: ok\ndescription: fine\n---\n');
+    fs.writeFileSync(path.join(dir, 'bad', 'SKILL.md'), '# Bad\n');
+    expect(skillIssues(dir).map((i) => path.basename(path.dirname(i.path)))).toEqual(['bad']);
   });
 });

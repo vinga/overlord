@@ -1,3 +1,8 @@
+---
+name: overlord-plans
+description: "Manage Overlord plans (draft, active, done) for this session via /api/artifacts. Use to create a plan before coding, get it approved, and mark it done."
+---
+
 # Manage Overlord Plans
 
 Manage plans linked to this Claude session via the Overlord server.
