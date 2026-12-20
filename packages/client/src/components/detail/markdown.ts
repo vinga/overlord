@@ -6,12 +6,14 @@ import { setJiraProjectAllowlist, hasJiraAllowlist, urlTicketKey, prUrlRef, coll
 import { marked } from 'marked';
 import { localImageSrc } from '../../lib/localImage';
 import { replaceAskLinks } from '../../lib/askLink';
+import { keepWindowsPathBackslashes } from '../../lib/windowsPathEscapes';
 
 marked.setOptions({ breaks: true });
 
-// Open all links in new tab
+// Open all links in new tab; keep `\.` etc. in Windows paths (see windowsPathEscapes)
 marked.use({
   hooks: {
+    preprocess: keepWindowsPathBackslashes,
     postprocess(html: string) {
       return html.replace(/<a /g, '<a target="_blank" rel="noopener noreferrer" ');
     },
