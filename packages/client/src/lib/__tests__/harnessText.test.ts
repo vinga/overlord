@@ -14,6 +14,14 @@ describe('harnessLabel', () => {
     expect(harnessLabel(text)).toBe('New session');
   });
 
+  it('folds a skill reloaded after compaction', () => {
+    const text = '(Reload of /hy-deliver: nothing was run. Below is the text loaded earlier. For a new run, call the Skill tool again.)\n\n'
+      + 'Base directory for this skill: /Users/u/.claude/skills/hy-deliver\n\n# PR Lifecycle Skill';
+    expect(isHarnessText(text)).toBe(true);
+    expect(harnessLabel(text)).toBe('Skill reload · hy-deliver');
+    expect(isHarnessText('(Reload of the page please)')).toBe(false);
+  });
+
   it('leaves ordinary messages alone', () => {
     expect(isHarnessText('fix the base directory')).toBe(false);
     expect(isHarnessText(undefined)).toBe(false);

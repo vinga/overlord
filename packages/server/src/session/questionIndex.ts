@@ -44,6 +44,7 @@ const SYNTHETIC_USER_PREFIXES = [
   'Continue from where you left off.',
   'Another Claude session sent a message:',
   'Base directory for this skill:',
+  '(Reload of /',
   '# AGENTS.md instructions',
   '<environment_context',
 ];
