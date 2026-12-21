@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityItem } from '../types';
 import { retainEvicted, RETAINED_FEED_MAX } from '../lib/retainedFeed';
+import { dropBeforeFloor, useConversationTrimMark } from '../lib/conversationTrim';
 
 /** Items that slid out of the focused session's snapshot tail, kept client-side so
  *  a live conversation doesn't keep collapsing to "· · ·" as new tool rows arrive.
@@ -15,11 +16,16 @@ export function useRetainedFeed(sessionId: string | undefined, feed: ActivityIte
   // refill before it lands. Only a session switch aborts it.
   const gapFetchRef = useRef<AbortController | null>(null);
 
+  // A trim removes turns for good: what was retained from before it is stale.
+  // The snapshot can still carry the old tail for a tick after the reset, and
+  // would hand the cut turns back as "evicted" — the floor keeps them out.
+  const { epoch: trimEpoch, floor } = useConversationTrimMark(sessionId);
+
   useEffect(() => {
     setRetained([]);
     prevFeedRef.current = undefined;
     return () => { gapFetchRef.current?.abort(); gapFetchRef.current = null; };
-  }, [sessionId]);
+  }, [sessionId, trimEpoch]);
 
   useEffect(() => {
     const prev = prevFeedRef.current;
@@ -50,5 +56,5 @@ export function useRetainedFeed(sessionId: string | undefined, feed: ActivityIte
       .finally(() => { if (gapFetchRef.current === controller) gapFetchRef.current = null; });
   }, [sessionId, feed]);
 
-  return retained;
+  return useMemo(() => dropBeforeFloor(retained, floor), [retained, floor]);
 }

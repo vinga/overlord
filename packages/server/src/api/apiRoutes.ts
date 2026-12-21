@@ -27,7 +27,7 @@ import { injectViaMac } from '../pty/macInjector.js';
 import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { registerSessionContinuationRoutes } from './sessionContinuationRoutes.js';
-import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups } from '../session/transcriptReader.js';
+import { findTranscriptPathAnywhere, findTranscriptPath, readActivityBefore, readTranscriptState, readScheduledWakeups, clearSessionCaches, markTranscriptDirty } from '../session/transcriptReader.js';
 import { runClaudeQuery, NO_TOOLS_ARGS } from '../ai/claudeQuery.js';
 import { runSideTask } from '../ai/sideTasks.js';
 import { readGitAhead, readGitStatus } from '../git/gitStatus.js';
@@ -49,6 +49,7 @@ import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, setPin
 import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
 import { registerViewRoutes } from './viewRoutes.js';
 import { registerSessionAdminRoutes } from './sessionAdminRoutes.js';
+import { registerConversationTrimRoutes } from './conversationTrimRoutes.js';
 import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
@@ -2545,6 +2546,30 @@ export function registerApiRoutes(
     unarchive: unarchiveSession,
     deleteLive: (sessionId, reason) => deleteSession(sessionId, stateManager.getSession(sessionId)?.pid, reason),
     deleteArchived: deleteArchivedSession,
+  });
+
+  // "Clear older than 7 / 30 days" — see conversationTrimRoutes.ts.
+  registerConversationTrimRoutes(app, {
+    getSession: (id) => stateManager.getSession(id) ?? stateManager.getActiveClaudeByOvr(id),
+    transcriptPath: (s) => s.transcriptPath ?? findTranscriptPath(s.cwd, s.sessionId),
+    hasPty: (ovrId) => ovrToPty.has(ovrId),
+    // Same steps as the WS `session:close`: kill the PTY subtree, drop the
+    // links, mark closed. The record and the transcript stay.
+    closeSession: (s) => {
+      const ovrId = s.overlordId ?? s.sessionId;
+      const ptyId = ovrToPty.get(ovrId);
+      if (ptyId) {
+        ptyManager.kill(ptyId);
+        ptyToOvr.delete(ptyId);
+        ovrToPty.delete(ovrId);
+      }
+      stateManager.markClosed(s.sessionId);
+    },
+    isPidAlive: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+    afterTrim: (s, transcriptPath) => {
+      clearSessionCaches(s.sessionId, transcriptPath, s.cwd);
+      markTranscriptDirty(transcriptPath);
+    },
   });
 
   // Archive: clone-prepare — restore transcript into ~/.claude/projects but keep archive entry

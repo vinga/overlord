@@ -1352,6 +1352,7 @@ const currentDisplayName =
                             body: JSON.stringify({ text: '/clear\r' }),
                           }).catch(() => {});
                         } : undefined}
+                        onResume={onResumeSession}
                         onClose={onCloseSession && selectedSession.state !== 'closed' ? () => onCloseSession(selectedSession.sessionId) : undefined}
                         onArchive={onArchiveSession ? () => { onArchiveSession(selectedSession.sessionId); onClose(); } : undefined}
                         // "New session here" lives in the header toolbar (Fast session), not here.

@@ -82,6 +82,21 @@ A Claude session's `working` / `waiting` comes from where its transcript stands 
 
 Replaying real transcripts line by line, the raw state changed 711 times under the old rule and 65 times under this one (32 turns).
 
+## Trimming a conversation by age
+
+Session menu → **Clear older than 7 days** / **Clear older than 30 days** (Claude sessions only; not notes, shells or archived ones). Unlike **Clear** (`/clear`, everything), it cuts only the turns older than the window out of the transcript, so the agent stops seeing them. Manual, one click, no timer.
+
+- **Routes** (`api/conversationTrimRoutes.ts`): `GET /api/sessions/:id/conversation-trim?days=7|30` previews (`turnsRemoved`, `turnsKept`, `keptHasCompactSummary`); `POST` with `{days}` does it. The menu fetches both previews when it opens and greys an item out when nothing is older ("nothing"), when everything is ("all of it" — use Clear), or while the agent works ("busy").
+- **Order of a trim** (`session/transcriptTrim.ts`): refuse while `working`/`thinking` → stop the PTY (a running claude holds its context in memory; trimming the file under it changes nothing) → wait up to 5 s for the pid to exit → copy the transcript to `~/.claude/overlord/transcript-backups/{ovrId}/{sessionId}.jsonl` → rewrite it in place → drop cached transcript state. The reply carries `wasLive`; the client then sends its usual `terminal:resume`. A closed session is trimmed and stays closed. A live session outside an Overlord terminal (bridge, external) is refused: close it first.
+- **Where the cut lands:** on the first real user prompt inside the window — never on a tool result, a command echo or a compact summary — so `tool_use`/`tool_result` pairs stay whole. That prompt becomes the chain root (`parentUuid: null`). The `queue-operation` / `api-request-route` lines right before it stay with it.
+- **Request diagnostics** (`api-request`, `api-request-blob`, `api-request-shape`) are dropped from the kept part too: they hold rendered request text, old turns included, and claude resumes without them.
+- **Backup:** one per session; the next trim of that session replaces it. Restore by hand: close the session, copy the backup over the transcript, resume. Nothing deletes backups automatically.
+- **`/compact` caveat:** a summary that stays in the kept part still carries what it summarised. The agent forgets for certain only what is older than the last compaction inside the cut; the preview flags it (`keptHasCompactSummary`, shown in the item's tooltip).
+- **Not touched:** earlier transcripts of the lineage (before a `/clear`), subagent transcripts, Codex / Antigravity / OpenCode sessions.
+- **Client:** after a trim the tab drops its cached older pages and retained items for that session (`CONVERSATION_TRIMMED_EVENT`, `lib/conversationTrim.ts`). Another open tab or the phone keeps showing the cut turns until it reloads or switches session.
+
+**Resume race this depends on.** A killed claude leaves `~/.claude/sessions/{pid}.json` behind; the `claude --resume` that replaces it writes its own file and then unlinks the stale one. Both name the same sessionId, so the watcher used to report `removed` for the session the new process had just taken over — dropping its PTY link and marking it closed whenever no later `changed` event repaired it. `takeRemovedSessionId` (`sessionWatcher.ts`) reports a removal only when no other pid file carries that sessionId.
+
 ## Continue with another agent
 
 The session's `⋯` menu on its desk card and conversation header offers **Continue with…** → **Claude · Subscription**, **Claude · API**, or **Codex**. This creates and selects a new session in the source working directory. The source agent is left in its current state. `POST /api/sessions/:sessionId/continue` accepts `provider: "claude" | "codex"` and, for Claude, `claudeAuthMode: "subscription" | "api"` (subscription by default).

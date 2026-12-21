@@ -45,6 +45,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Cleanup:** Settings → General → Cleanup and the room Archive / Plans tabs bulk-archive or delete items older than N days; manual, previewed, no timer. See `docs/session-lifecycle.md` ("Archive: last opened & bulk delete").
 
+**Trim by age:** session menu "Clear older than 7 / 30 days" → `POST /api/sessions/:id/conversation-trim` stops the session, backs the transcript up, cuts the older turns out and the client resumes it; Claude only, manual. See `docs/session-lifecycle.md` ("Trimming a conversation by age").
+
 **PTY host (optional):** `persistentPtys` → terminals live in `ptyd` (`server/src/ptyd/`), so a server restart keeps sessions running. See `docs/session-lifecycle.md` ("PTY host").
 
 **Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ActivityItem, Session } from '../../types';
+import { useConversationTrimMark } from '../../lib/conversationTrim';
 
 type Page = { items?: ActivityItem[]; hasMore?: boolean };
 
@@ -17,6 +18,9 @@ export function useOlderFeed(session: Session | null | undefined) {
   // bring the "· · ·" button back then.
   const reachedFeedStartRef = useRef(false);
 
+  // "Clear older than…" cut turns out of the transcript: reset like a session switch.
+  const { epoch: trimEpoch } = useConversationTrimMark(session?.sessionId);
+
   // Reset when the session changes. Not on feedTruncated: it flips true the
   // moment a live feed outgrows the snapshot tail, and that used to wipe the
   // older messages the user had just loaded.
@@ -25,7 +29,7 @@ export function useOlderFeed(session: Session | null | undefined) {
     reachedFeedStartRef.current = false;
     setHasMore(session?.feedTruncated ?? false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.sessionId]);
+  }, [session?.sessionId, trimEpoch]);
   useEffect(() => {
     if (session?.feedTruncated && !reachedFeedStartRef.current) setHasMore(true);
   }, [session?.feedTruncated]);
@@ -48,7 +52,17 @@ export function useOlderFeed(session: Session | null | undefined) {
       .catch(() => { /* ignore aborts and errors */ });
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.sessionId, session?.state]);
+  }, [session?.sessionId, session?.state, trimEpoch]);
+
+  // A closed session's page reaches up to its last message. Once the session
+  // runs again the snapshot carries that tail itself: keep only what is older,
+  // or the tail shows twice. Also covers a page that lands after the resume.
+  const tailStart = session && session.state !== 'closed' ? session.activityFeed?.[0]?.timestamp : undefined;
+  useEffect(() => {
+    if (!tailStart) return;
+    const overlaps = (it: ActivityItem) => it.timestamp !== undefined && it.timestamp >= tailStart;
+    if (extraFeed.some(overlaps)) setExtraFeed(prev => prev.filter(it => !overlaps(it)));
+  }, [tailStart, extraFeed]);
 
   /** The "· · ·" button: one more page before `oldest`. */
   const loadOlder = (oldest: string | undefined) => {

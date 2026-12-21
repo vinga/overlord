@@ -25,6 +25,23 @@ export function startedBeforeBoot(raw: Pick<RawSession, 'startedAt'>, nowMs = Da
   return raw.startedAt < nowMs - uptimeSec * 1000;
 }
 
+/** Forget an unlinked pid file and return the sessionId to report as removed,
+ *  or null when another pid file still carries that sessionId.
+ *
+ *  A killed claude leaves its `{pid}.json` behind; the `claude --resume` that
+ *  replaces it writes its own file and then unlinks the stale one. Both files
+ *  name the same sessionId, so reporting that unlink would close the session
+ *  the new process has just taken over and drop its PTY link. */
+export function takeRemovedSessionId(sessionIdByPath: Map<string, string>, filePath: string): string | null {
+  const sessionId = sessionIdByPath.get(filePath);
+  sessionIdByPath.delete(filePath);
+  if (!sessionId) return null;
+  for (const other of sessionIdByPath.values()) {
+    if (other === sessionId) return null;
+  }
+  return sessionId;
+}
+
 export interface SessionSource {
   on(event: 'added', listener: (raw: RawSession) => void): this;
   on(event: 'changed', listener: (raw: RawSession) => void): this;
@@ -96,8 +113,7 @@ export class SessionWatcher extends EventEmitter {
 
     this.watcher.on('unlink', (filePath: string) => {
       if (!filePath.endsWith('.json')) return;
-      const sessionId = this.sessionIdByPath.get(filePath);
-      this.sessionIdByPath.delete(filePath);
+      const sessionId = takeRemovedSessionId(this.sessionIdByPath, filePath);
       if (sessionId) {
         this.emit('removed', sessionId);
       }

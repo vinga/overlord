@@ -4,14 +4,18 @@ import type { Session } from '../types';
 import { ColorPicker } from './ColorPicker';
 import { putSessionColor, putSessionIcon } from '../lib/sessionAppearance';
 import { fetchShellHistoryLines, trimShellHistory, SHELL_HISTORY_KEEP_LINES } from '../lib/shellHistory';
+import { fetchTrimPreview, trimConversation, trimItemText, TRIM_DAYS, type TrimDays, type TrimPreview } from '../lib/conversationTrim';
 import { groupNames, putGroup, renameGroup } from '../lib/sessionGroups';
 import { putStar } from '../lib/sessionStar';
 import { continueSession } from '../lib/sessionContinuation';
 import { MergeSessionPicker } from './MergeSessionPicker';
 
 /** Session burger menu — shared by the desk card (Room) and the detail panel header. */
-export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
+export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
   onDelete: () => void; onClone?: () => void; onClear?: () => void; onArchive?: () => void; onClose?: () => void;
+  /** Starts the session again after "Clear older than…" stopped it. Without it
+   *  the items show for closed sessions only. */
+  onResume?: (sessionId: string, cwd: string) => void;
   /** Adds a "New session here" item: quick spawn in the same room (detail panel only). */
   onNewSession?: () => void;
   /** Conversation-only presentation view; omitted for notes and shells. */
@@ -58,6 +62,32 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
   };
   // Shell history length, fetched each time the menu opens (raw sessions only).
   const [historyLines, setHistoryLines] = useState<number | null>(null);
+  // "Clear older than N days": Claude conversations only. Previews are fetched
+  // each time the menu opens; undefined = loading, null = unavailable.
+  const canTrim = !isRaw && session.sessionType !== 'note' && !session.isArchived
+    && (session.provider ?? 'claude') === 'claude'
+    && (session.state === 'closed' || !!onResume);
+  const [trimPreviews, setTrimPreviews] = useState<Partial<Record<TrimDays, TrimPreview | null>>>({});
+  const [trimming, setTrimming] = useState<TrimDays | null>(null);
+  const [trimError, setTrimError] = useState<string | null>(null);
+  React.useEffect(() => {
+    if (!open || !canTrim) { setTrimPreviews({}); setTrimError(null); return; }
+    let cancelled = false;
+    for (const days of TRIM_DAYS) {
+      void fetchTrimPreview(session.sessionId, days).then(p => { if (!cancelled) setTrimPreviews(prev => ({ ...prev, [days]: p })); });
+    }
+    return () => { cancelled = true; };
+  }, [open, canTrim, session.sessionId]);
+  const clearOlderThan = async (days: TrimDays) => {
+    if (trimming) return;
+    setTrimming(days);
+    setTrimError(null);
+    const r = await trimConversation(session.sessionId, days);
+    setTrimming(null);
+    if (!r.ok) { setTrimError(r.error); return; }
+    setOpen(false);
+    if (r.wasLive) onResume?.(r.sessionId, r.cwd || session.cwd);
+  };
   // "Group" swaps the menu body for the group picker; null = main items.
   const [groupView, setGroupView] = useState<null | 'list' | 'new' | 'rename'>(null);
   React.useEffect(() => { if (!open) setGroupView(null); }, [open]);
@@ -258,6 +288,26 @@ export function DeskMenu({ onDelete, onClone, onClear, onArchive, onClose, onNew
               onClick={(e) => { e.stopPropagation(); setMergeView(true); }} />
           )}
           {onClear && <MenuItem icon={ICONS.clear} label="Clear" hover="#fb923c" hoverBg="rgba(251,146,60,0.1)" onClick={act(onClear)} />}
+          {canTrim && TRIM_DAYS.map(days => {
+            const busy = session.state === 'working' || session.state === 'thinking';
+            const t = trimItemText(trimPreviews[days], days, busy);
+            const off = !t.enabled || trimming !== null;
+            return (
+              <MenuItem
+                key={days}
+                icon={ICONS.trim}
+                label={trimming === days ? `Clearing older than ${days} days…` : `Clear older than ${days} days`}
+                hint={trimming === days ? undefined : t.hint}
+                title={t.title}
+                disabled={trimming !== null}
+                {...(off
+                  ? { color: 'rgba(255,255,255,0.45)', hover: 'rgba(255,255,255,0.45)', hoverBg: 'transparent' }
+                  : { hover: '#fb923c', hoverBg: 'rgba(251,146,60,0.1)' })}
+                onClick={(e) => { e.stopPropagation(); if (!off) void clearOlderThan(days); }}
+              />
+            );
+          })}
+          {trimError && <div role="alert" style={{ padding: '6px 12px', maxWidth: 260, fontSize: 13, color: '#ff8a8a', whiteSpace: 'normal' }}>{trimError}</div>}
           {isRaw && (historyLines !== null && historyLines > SHELL_HISTORY_KEEP_LINES ? (
             <MenuItem
               icon={ICONS.trim}
@@ -450,7 +500,7 @@ function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = M
     >
       <span style={{ display: 'flex', opacity: 0.85, flexShrink: 0 }}>{icon}</span>
       {label}
-      {hint && <span style={{ marginLeft: 'auto', paddingLeft: 16, fontSize: 11, color: 'rgba(255,255,255,0.4)', fontVariantNumeric: 'tabular-nums' }}>{hint}</span>}
+      {hint && <span style={{ marginLeft: 'auto', paddingLeft: 16, fontSize: 11, color: 'rgba(255,255,255,0.6)', fontVariantNumeric: 'tabular-nums' }}>{hint}</span>}
     </button>
   );
 }
