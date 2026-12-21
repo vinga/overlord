@@ -1834,18 +1834,20 @@ export function registerApiRoutes(
 
   // Reveal a file or folder in the OS file manager (Finder: selected in its
   // folder). Unguarded on purpose: it reads nothing, only points Finder at it.
-  // `open: true` on a directory opens it as a window instead of selecting it.
+  // `open: true` on a directory opens it as a window instead of selecting it;
+  // on an .html/.htm file it opens the page in the default browser.
   app.post('/api/reveal-path', express.json(), (req, res) => {
     const { path: raw, open } = req.body as { path?: unknown; open?: unknown };
     if (typeof raw !== 'string' || !isAbsolute(raw)) { res.status(400).json({ error: 'absolute path required' }); return; }
     const filePath = resolve(raw);
     if (!fs.existsSync(filePath)) { res.status(404).json({ error: 'not found' }); return; }
-    const openDir = open === true && fs.statSync(filePath).isDirectory();
+    const isDir = fs.statSync(filePath).isDirectory();
+    const openIt = open === true && (isDir || /\.html?$/i.test(filePath));
     let file: string;
     let args: string[];
-    if (process.platform === 'darwin') { file = 'open'; args = openDir ? [filePath] : ['-R', filePath]; }
-    else if (process.platform === 'win32') { file = 'explorer.exe'; args = [openDir ? filePath : `/select,${filePath}`]; }
-    else { file = 'xdg-open'; args = [openDir ? filePath : dirname(filePath)]; }
+    if (process.platform === 'darwin') { file = 'open'; args = openIt ? [filePath] : ['-R', filePath]; }
+    else if (process.platform === 'win32') { file = 'explorer.exe'; args = [openIt ? filePath : `/select,${filePath}`]; }
+    else { file = 'xdg-open'; args = [openIt ? filePath : dirname(filePath)]; }
     execFile(file, args, (err) => {
       // explorer.exe exits 1 even on success.
       if (err && process.platform !== 'win32') res.status(500).json({ error: err.message });

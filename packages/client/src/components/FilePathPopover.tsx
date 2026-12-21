@@ -194,6 +194,13 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
       body: JSON.stringify({ path }),
     }).then((r) => { if (r.ok) setRevealed(path); });
   };
+  const openInBrowser = (path: string) => {
+    void fetch('/api/reveal-path', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, open: true }),
+    }).then((r) => { if (r.ok) setShown(null); });
+  };
 
   return createPortal(
     <div
@@ -262,6 +269,11 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
                 onClick={() => { setShown(null); revealRoomFile(current.room!.cwd, current.room!.rel); }}
               >
                 Show in Files
+              </button>
+            )}
+            {current.kind === 'file' && /\.html?$/i.test(current.path) && (
+              <button type="button" className={styles.btn} onClick={() => openInBrowser(current.path)}>
+                Open in browser
               </button>
             )}
             <button type="button" className={styles.btn} onClick={() => reveal(current.path)}>
