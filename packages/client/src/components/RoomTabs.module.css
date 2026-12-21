@@ -383,6 +383,38 @@
 .matchSource[data-source='ticket'] { color: #6ee7b7; background: rgba(52, 211, 153, 0.12); }
 .matchSource[data-source='pr'] { color: #f0abfc; background: rgba(232, 121, 249, 0.12); }
 
+/* The text around the match, under the labels; the query is marked yellow. */
+.matchSnippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 0 4px 6px 13px;
+  padding-left: 7px;
+  border-left: 2px solid rgba(255, 255, 255, 0.16);
+  font: 400 12.5px/1.4 'Inter', system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.78);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.matchSnippet[data-source='you'] { border-left-color: rgba(251, 191, 36, 0.6); }
+.matchSnippet[data-source='agent'] { border-left-color: rgba(167, 139, 250, 0.6); }
+.matchSnippet[data-source='tool'] { border-left-color: rgba(96, 165, 250, 0.6); }
+.matchSnippet:hover { color: #fff; }
+.matchSnippet strong {
+  font-weight: 600;
+  color: #1a1300;
+  background: #facc15;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+.matchSnippetWho {
+  margin-right: 5px;
+  font-weight: 600;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
 /* Fold chevron: left of the room name; folds the room's session list. */
 .foldBtn {
   position: absolute;

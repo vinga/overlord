@@ -57,6 +57,23 @@ describe('room chip navigation', () => {
   });
 });
 
+describe('search match text', () => {
+  it('shows the text around the match under the session, with the query marked', () => {
+    localStorage.removeItem('overlord:roomTabsCollapsed');
+    const withSession = { ...room, sessions: [{ sessionId: 's1', proposedName: 'Astra', state: 'waiting', cwd: '/project', pid: 1, lastActivity: '' } as unknown as Room['sessions'][number]] };
+    const onSelectSession = vi.fn();
+    act(() => root.render(<RoomTabs rooms={[withSession]} scrollRef={{ current: null }} onMove={vi.fn()}
+      showSessions onSelectSession={onSelectSession} matchQuery="Mikrofon"
+      matchSources={{ s1: ['you'] }} matchSnippets={{ s1: [{ source: 'you', text: '…is the mikrofon still muted…' }] }} />));
+    const snippet = container.querySelector<HTMLElement>('[data-match-snippet]')!;
+    expect(snippet.dataset.source).toBe('you');
+    expect(snippet.textContent).toBe('…is the mikrofon still muted…');
+    expect(snippet.querySelector('strong')?.textContent).toBe('mikrofon');
+    act(() => snippet.click());
+    expect(onSelectSession).toHaveBeenCalled();
+  });
+});
+
 describe('session groups', () => {
   const s = (id: string, name: string, group?: string) =>
     ({ sessionId: id, proposedName: name, state: 'waiting', cwd: '/project', pid: 1, lastActivity: '', ...(group ? { group } : {}) } as unknown as Room['sessions'][number]);

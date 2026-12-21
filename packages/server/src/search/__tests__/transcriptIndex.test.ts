@@ -93,6 +93,16 @@ describe('TranscriptIndex', () => {
     expect(idx.search('overlord', [f])).toEqual({});
   });
 
+  it('returns the text around the latest match in each source', () => {
+    const f = path.join(dir, 's.jsonl');
+    fs.writeFileSync(f, claudeUser('old note about the Mikrofon') + claudeUser('Second ask: is the MIKROFON\nstill   muted after restart?'));
+    const hit = new TranscriptIndex().find('mikrofon', [f])[f];
+    expect(hit.sources).toEqual(['you']);
+    // The newest message wins; whitespace collapses to one line.
+    expect(hit.snippets.you).toContain('second ask: is the mikrofon still muted after restart?');
+    expect(hit.snippets.agent).toBeUndefined();
+  });
+
   it('reads appended bytes, including a line split across writes', () => {
     const f = path.join(dir, 'b.jsonl');
     fs.writeFileSync(f, claudeUser('first'));

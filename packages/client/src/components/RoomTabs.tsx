@@ -6,7 +6,8 @@ import { putStar, roomsForStarred, STARRED_ROOM_ID } from '../lib/sessionStar';
 import { useRoomOrder } from '../hooks/useRoomOrder';
 import { sortRoomSessions } from '../lib/roomSessionOrder';
 import { hasBackground, isAgent, isBusy, turnEnded, viewAttention } from '../lib/sessionAttention';
-import { SOURCE_LABEL, type SearchSource } from '../lib/searchSources';
+import { SOURCE_LABEL, type MatchSnippet, type SearchSource } from '../lib/searchSources';
+import { BoldExcerpt, occurrences } from '../lib/search';
 import { GROUPS_COLLAPSED_EVENT, groupKey, putGroup, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
 import { useShowClosedSessions } from '../lib/showClosedSessions';
 import { renderMarkdown } from '../lib/renderMarkdown';
@@ -44,6 +45,9 @@ interface RoomTabsProps {
   includeClosed?: boolean;
   /** While searching: where the query matched per sessionId (labels under the name). */
   matchSources?: Record<string, SearchSource[]> | null;
+  /** While searching: the text around the match per sessionId, and the query to mark in it. */
+  matchSnippets?: Record<string, MatchSnippet[]> | null;
+  matchQuery?: string;
   /** Every room, hidden ones included — starred sessions are listed in the
    *  virtual "Starred" room even when their own room is not in `rooms`. */
   allRooms?: Room[];
@@ -67,6 +71,7 @@ interface SessionDot {
   tint?: string;
   /** While searching: where the query matched. */
   sources?: SearchSource[];
+  snippets?: MatchSnippet[];
   /** Group (tag) it is filed under in this list. */
   group?: string;
   starred?: boolean;
@@ -91,7 +96,7 @@ const customTint = (color: string | undefined) =>
 const isWaiting = (s: Session) => isAgent(s) && s.state === 'waiting' && s.review == null;
 const dotId = (s: Session) => s.overlordId ?? s.sessionId;
 
-function sessionDots(sessions: Session[], customNames: Record<string, string>, includeClosed: boolean, matchSources?: Record<string, SearchSource[]> | null): SessionDot[] {
+function sessionDots(sessions: Session[], customNames: Record<string, string>, includeClosed: boolean, matchSources?: Record<string, SearchSource[]> | null, matchSnippets?: Record<string, MatchSnippet[]> | null): SessionDot[] {
   const seen = new Set<string>();
   const out: SessionDot[] = [];
   for (const s of sessions) {
@@ -116,6 +121,7 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
       ...(viewAttention(s) > 0 ? { waiting: viewAttention(s) } : {}),
       tint: customTint(s.color),
       ...(matchSources?.[s.sessionId]?.length ? { sources: matchSources[s.sessionId] } : {}),
+      ...(matchSnippets?.[s.sessionId]?.length ? { snippets: matchSnippets[s.sessionId] } : {}),
       ...(s.group ? { group: s.group } : {}),
       ...(s.starred ? { starred: true } : {}),
     });
@@ -196,7 +202,7 @@ function readCollapsed(key = COLLAPSED_KEY): Set<string> {
 }
 
 export const RoomTabs = React.memo(function RoomTabs({
-  rooms, archiveCounts, sessionCounts, onHide, onNewSession, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, allRooms, filterExtra,
+  rooms, archiveCounts, sessionCounts, onHide, onNewSession, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, matchSnippets, matchQuery = '', allRooms, filterExtra,
 }: RoomTabsProps) {
   // Session dots follow the desk order inside each room (drag order, then oldest first).
   const { getOrder } = useRoomOrder();
@@ -204,7 +210,7 @@ export const RoomTabs = React.memo(function RoomTabs({
   const tabsKey = rooms
     .map(r => {
       const waiting = r.sessions.filter(isWaiting).length;
-      const dots = showSessions ? JSON.stringify(sessionDots(sortRoomSessions(r.sessions, getOrder(r.id)), customNames, includeClosed, matchSources)) : '[]';
+      const dots = showSessions ? JSON.stringify(sessionDots(sortRoomSessions(r.sessions, getOrder(r.id)), customNames, includeClosed, matchSources, matchSnippets)) : '[]';
       return `${r.id}\u0001${r.name}\u0001${r.cwd}\u0001${waiting}\u0001${dots}`;
     })
     .join('\u0002');
@@ -611,6 +617,19 @@ export const RoomTabs = React.memo(function RoomTabs({
                     {d.sources.map(x => <span key={x} className={styles.matchSource} data-source={x}>{SOURCE_LABEL[x]}</span>)}
                   </span>
                 )}
+                {d.snippets?.map(sn => (
+                  <span
+                    key={sn.source}
+                    className={styles.matchSnippet}
+                    data-source={sn.source}
+                    data-match-snippet
+                    title={`${SOURCE_LABEL[sn.source]}: ${sn.text}`}
+                    onClick={(e) => { e.stopPropagation(); endPeek(); openSession(t.id, d.sessionId); }}
+                  >
+                    {d.snippets!.length > 1 && <b className={styles.matchSnippetWho}>{SOURCE_LABEL[sn.source]}</b>}
+                    <BoldExcerpt text={sn.text} ranges={occurrences(sn.text, matchQuery)} />
+                  </span>
+                ))}
                 </React.Fragment>
             );
             const { loose, groups, inactive } = splitGroups(t.sessions);

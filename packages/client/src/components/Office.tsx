@@ -20,7 +20,7 @@ import { BtwToastStack, type BtwEntry } from './BtwToast';
 import { parseBtwCommand, isBtwDraft } from '../lib/btwCommand';
 import { useNotesSummaries, getNoteText } from '../hooks/useNotesSummaries';
 import { useConversationMatches } from '../hooks/useConversationMatches';
-import { SOURCE_LABEL, SOURCE_ORDER, metadataSources, mergeSources, passesSourceFilter, type SearchSource } from '../lib/searchSources';
+import { SOURCE_LABEL, SOURCE_ORDER, metadataSources, mergeSources, passesSourceFilter, type MatchSnippet, type SearchSource } from '../lib/searchSources';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { useSharedValue } from '../hooks/useSharedValue';
 import { AgentVoiceToggle } from './AgentVoiceToggle';
@@ -424,6 +424,24 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
     return out;
   }, [visibleRooms, filterQuery, sourcesOf]);
 
+  // The text around the match, under the labels: for the picked conversation
+  // sources, or the first one that matched when no chip is picked.
+  const matchSnippets = useMemo(() => {
+    if (!matchSources) return null;
+    const out: Record<string, MatchSnippet[]> = {};
+    for (const [sid, sources] of Object.entries(matchSources)) {
+      const texts = conversation.snippets[sid];
+      if (!texts) continue;
+      const found = sources.flatMap(src => {
+        const text = src === 'you' || src === 'agent' || src === 'tool' ? texts[src] : undefined;
+        return text ? [{ source: src, text }] : [];
+      });
+      const shown = pickedSources.length ? found.filter(x => pickedSources.includes(x.source)) : found.slice(0, 1);
+      if (shown.length) out[sid] = shown;
+    }
+    return out;
+  }, [matchSources, conversation.snippets, pickedSources]);
+
   // `hiddenRooms` drives the pill list (session-less rooms have nothing to show).
   // `allHiddenRooms` is what "Show all" must operate on: unhideAll only clears the
   // server flag for rooms it is handed, so omitting session-less ones left them
@@ -509,6 +527,8 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
       showSessions={snapshot?.settings?.showRoomTabSessions !== false}
       includeClosed={filterQuery.trim().length > 0}
       matchSources={matchSources}
+      matchSnippets={matchSnippets}
+      matchQuery={filterQuery.trim()}
       customNames={roomCustomNames}
       selectedSessionId={selectedSessionId}
       onSelectSession={roomOnSelectSession}

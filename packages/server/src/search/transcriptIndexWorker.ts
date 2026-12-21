@@ -20,6 +20,24 @@ interface FileIndex {
 
 type Sink = (source: ConversationSource, text: string) => void;
 
+/** One file's matches: the sources, and a short excerpt per source. */
+export interface ConversationHit {
+  sources: ConversationSource[];
+  snippets: Partial<Record<ConversationSource, string>>;
+}
+
+const SNIPPET_BEFORE = 40;
+const SNIPPET_AFTER = 90;
+
+/** The text around a match, on one line. The index is lowercased, so is this. */
+export function snippetAt(text: string, at: number, len: number): string {
+  const from = Math.max(0, at - SNIPPET_BEFORE);
+  const to = Math.min(text.length, at + len + SNIPPET_AFTER);
+  // Tool input is JSON: its escaped newlines and quotes are noise in an excerpt.
+  const body = text.slice(from, to).replace(/\\[nrt]/g, ' ').replace(/\\"/g, '"').replace(/\s+/g, ' ').trim();
+  return `${from > 0 ? '…' : ''}${body}${to < text.length ? '…' : ''}`;
+}
+
 /** Injected, not typed by the user: command echoes, hook output, reminders. */
 function isInjected(text: string): boolean {
   const t = text.trimStart();
@@ -155,13 +173,27 @@ export class TranscriptIndex {
 
   /** Sources that contain `query` (case-insensitive) per file; files with no match are left out. */
   search(query: string, paths: string[]): Record<string, ConversationSource[]> {
-    const q = query.toLowerCase();
     const out: Record<string, ConversationSource[]> = {};
+    for (const [p, hit] of Object.entries(this.find(query, paths))) out[p] = hit.sources;
+    return out;
+  }
+
+  /** Like `search`, plus the text around the latest match in each source. */
+  find(query: string, paths: string[]): Record<string, ConversationHit> {
+    const q = query.toLowerCase();
+    const out: Record<string, ConversationHit> = {};
     for (const p of paths) {
       const idx = this.update(p);
       if (!idx) continue;
-      const hits = (['you', 'agent', 'tool'] as const).filter(k => idx[k].includes(q));
-      if (hits.length) out[p] = hits;
+      const hit: ConversationHit = { sources: [], snippets: {} };
+      for (const k of ['you', 'agent', 'tool'] as const) {
+        // Text is appended in order, so the last occurrence is the newest.
+        const at = idx[k].lastIndexOf(q);
+        if (at < 0) continue;
+        hit.sources.push(k);
+        hit.snippets[k] = snippetAt(idx[k], at, q.length);
+      }
+      if (hit.sources.length) out[p] = hit;
     }
     return out;
   }
@@ -186,7 +218,7 @@ if (parentPort) {
   parentPort.on('message', (msg: { id: number; q: string; paths: string[] }) => {
     const started = Date.now();
     try {
-      const result = index.search(msg.q, msg.paths);
+      const result = index.find(msg.q, msg.paths);
       if (!logged) {
         logged = true;
         console.log(`[search-index] built in ${Date.now() - started}ms: ${msg.paths.length} transcripts, ${(index.chars() / 1e6).toFixed(1)}M chars`);

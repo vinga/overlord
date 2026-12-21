@@ -2281,10 +2281,11 @@ export function registerApiRoutes(
       const result = await searchTranscripts(q, [...byPath.keys()]);
       if (result === null) { res.json({ sources: {}, superseded: true }); return; }
       const sources: Record<string, ConversationSource[]> = {};
-      for (const [p, hits] of Object.entries(result)) {
-        for (const sid of byPath.get(p) ?? []) sources[sid] = hits;
+      const snippets: Record<string, Partial<Record<ConversationSource, string>>> = {};
+      for (const [p, hit] of Object.entries(result)) {
+        for (const sid of byPath.get(p) ?? []) { sources[sid] = hit.sources; snippets[sid] = hit.snippets; }
       }
-      res.json({ sources });
+      res.json({ sources, snippets });
     } catch (err) {
       res.status(503).json({ error: (err as Error).message });
     }

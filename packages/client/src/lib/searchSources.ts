@@ -5,6 +5,9 @@ export type SearchSource = 'title' | 'you' | 'agent' | 'tool' | 'ticket' | 'pr' 
 /** Conversation sources come from the server's transcript index. */
 export type ConversationSource = Extract<SearchSource, 'you' | 'agent' | 'tool'>;
 
+/** The text around a match, shown under the session in the list. */
+export interface MatchSnippet { source: SearchSource; text: string }
+
 export const SOURCE_ORDER: readonly SearchSource[] = ['title', 'you', 'agent', 'tool', 'ticket', 'pr', 'pin', 'notes', 'subagent'];
 
 export const SOURCE_LABEL: Record<SearchSource, string> = {

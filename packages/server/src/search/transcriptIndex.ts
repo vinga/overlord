@@ -1,9 +1,9 @@
 import { Worker } from 'worker_threads';
-import type { ConversationSource } from './transcriptIndexWorker.js';
+import type { ConversationHit, ConversationSource } from './transcriptIndexWorker.js';
 
-export type { ConversationSource };
+export type { ConversationHit, ConversationSource };
 
-type Result = Record<string, ConversationSource[]>;
+type Result = Record<string, ConversationHit>;
 interface Waiter { resolve: (r: Result | null) => void; reject: (e: Error) => void }
 
 /** The first search builds the whole index; later ones only read appended bytes. */
@@ -68,7 +68,8 @@ function pump(): void {
 }
 
 /**
- * Which of `paths` contain `q` in user, agent or tool-call text. Resolves
+ * Which of `paths` contain `q` in user, agent or tool-call text, with an
+ * excerpt around the latest match per source. Resolves
  * null when a newer query superseded this one before it ran.
  */
 export function searchTranscripts(q: string, paths: string[]): Promise<Result | null> {
