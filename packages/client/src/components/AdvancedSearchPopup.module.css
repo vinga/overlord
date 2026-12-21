@@ -332,3 +332,44 @@
   text-transform: none;
   font-style: italic;
 }
+
+/* Filter chips: where the match sits, plus the archive switch. */
+.chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 12px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.chip {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+}
+.chip:hover { border-color: rgba(212, 175, 55, 0.6); }
+.chip:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+.chip:disabled { opacity: 0.38; cursor: default; border-color: rgba(255, 255, 255, 0.12); }
+.chip_on { background: #d4af37; border-color: #d4af37; color: #14110a; font-weight: 600; }
+.chipCount { font-size: 11px; font-weight: 600; opacity: 0.8; }
+.chipArchive { margin-left: auto; }
+
+/* A match in the session's name: marked, and tagged so it is not missed. */
+.sessionName { font-size: 13px; }
+.sessionName strong { background: #facc15; color: #14110a; font-weight: 700; border-radius: 2px; padding: 0 1px; }
+.titleTag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(250, 204, 21, 0.18);
+  color: #facc15;
+}
+.fragment { font-size: 12.5px; color: #c4c4c4; }
+.fragmentRole_you { color: #9ca3af; background: rgba(255, 255, 255, 0.06); }
+.fragmentRole_agent { color: #a78bfa; background: rgba(167, 139, 250, 0.1); }
+.fragmentRole_ticket { color: #60a5fa; background: rgba(96, 165, 250, 0.12); }

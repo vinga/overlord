@@ -2366,7 +2366,8 @@ export function registerApiRoutes(
           });
         }
       }
-      if (matches.length > 0) {
+      // A session whose name matches is a hit by itself (the client marks it).
+      if (matches.length > 0 || (entry.name ?? '').toLowerCase().includes(qLower)) {
         entries.push({ entry, matches });
         total += matches.length;
       }
