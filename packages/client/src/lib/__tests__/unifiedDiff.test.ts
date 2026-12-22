@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSummary, parseUnifiedDiff } from '../unifiedDiff';
+import { diffSummary, parseUnifiedDiff, splitRows } from '../unifiedDiff';
 
 const GIT = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -49,5 +49,18 @@ describe('parseUnifiedDiff', () => {
     expect(files).toHaveLength(1);
     expect(files[0].path).toBe('');
     expect(files[0].hunks[0].rows.map(r => r.type)).toEqual(['note', 'add']);
+  });
+});
+
+describe('splitRows', () => {
+  it('pairs a run of deletions with the additions after it, context on both sides', () => {
+    const [file] = parseUnifiedDiff('--- a\n+++ b\n@@ -1,4 +1,4 @@\n keep\n-a\n-b\n+A\n tail\n');
+    const pairs = splitRows(file.hunks[0].rows);
+    expect(pairs.map(p => [p.left?.text, p.left?.type, p.right?.text, p.right?.type])).toEqual([
+      ['keep', 'ctx', 'keep', 'ctx'],
+      ['a', 'del', 'A', 'add'],
+      ['b', 'del', undefined, undefined],
+      ['tail', 'ctx', 'tail', 'ctx'],
+    ]);
   });
 });

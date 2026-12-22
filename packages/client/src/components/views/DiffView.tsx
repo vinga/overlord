@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { diffWordsWithSpace } from 'diff';
-import { diffSummary, parseUnifiedDiff, type UDiffFile, type UDiffHunk, type UDiffRow } from '../../lib/unifiedDiff';
+import { diffSummary, parseUnifiedDiff, splitRows, type UDiffFile, type UDiffHunk, type UDiffRow } from '../../lib/unifiedDiff';
 import styles from './DiffView.module.css';
 
 /** Rows shown before "Show all" — plain divs, a big diff costs on every open. */
@@ -12,13 +12,7 @@ function wordPair(hunk: UDiffHunk): Map<UDiffRow, React.ReactNode[]> | null {
   const dels = hunk.rows.filter(r => r.type === 'del');
   const adds = hunk.rows.filter(r => r.type === 'add');
   if (dels.length !== 1 || adds.length !== 1) return null;
-  const del: React.ReactNode[] = [];
-  const add: React.ReactNode[] = [];
-  diffWordsWithSpace(dels[0].text, adds[0].text).forEach((p, i) => {
-    if (p.added) add.push(<span key={i} className={styles.word}>{p.value}</span>);
-    else if (p.removed) del.push(<span key={i} className={styles.word}>{p.value}</span>);
-    else { del.push(p.value); add.push(p.value); }
-  });
+  const { del, add } = wordMarks(dels[0].text, adds[0].text);
   return new Map([[dels[0], del], [adds[0], add]]);
 }
 
@@ -42,11 +36,55 @@ function Row({ row, content, wide }: { row: UDiffRow; content?: React.ReactNode;
   );
 }
 
+function wordMarks(a: string, b: string): { del: React.ReactNode[]; add: React.ReactNode[] } {
+  const del: React.ReactNode[] = [];
+  const add: React.ReactNode[] = [];
+  diffWordsWithSpace(a, b).forEach((p, i) => {
+    if (p.added) add.push(<span key={i} className={styles.word}>{p.value}</span>);
+    else if (p.removed) del.push(<span key={i} className={styles.word}>{p.value}</span>);
+    else { del.push(p.value); add.push(p.value); }
+  });
+  return { del, add };
+}
+
+function Half({ row, side, content }: { row?: UDiffRow; side: 'old' | 'new'; content?: React.ReactNode }) {
+  if (!row) return <div className={`${styles.half} ${styles.empty}`} />;
+  const marker = row.type === 'add' ? '+' : row.type === 'del' ? '−' : ' ';
+  return (
+    <div className={`${styles.half} ${styles[row.type]}`}>
+      <span className={styles.num}>{(side === 'old' ? row.oldLine : row.newLine) ?? ''}</span>
+      <span className={styles.marker} aria-hidden="true">{marker}</span>
+      <span className={styles.text}>{content ?? (row.text || ' ')}</span>
+    </div>
+  );
+}
+
+/** Old on the left, new on the right; a changed line sits next to its replacement. */
+function SplitRows({ rows }: { rows: UDiffRow[] }) {
+  const pairs = useMemo(() => splitRows(rows), [rows]);
+  return (
+    <>
+      {pairs.map((p, i) => {
+        if (p.note) return <div key={i} className={`${styles.row} ${styles.note}`}><span className={styles.text}>{p.note.text}</span></div>;
+        // Word marks only next to a short counterpart; long lines read better whole.
+        const marks = p.left?.type === 'del' && p.right?.type === 'add' && p.left.text.length + p.right.text.length < 2000
+          ? wordMarks(p.left.text, p.right.text) : null;
+        return (
+          <div key={i} className={styles.pair}>
+            <Half row={p.left} side="old" content={marks?.del} />
+            <Half row={p.right} side="new" content={marks?.add} />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // A long path folds its folders, never the file name.
 const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '');
 const baseOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 
-function FileBlock({ file, budget, wide }: { file: UDiffFile; budget: number; wide?: boolean }) {
+function FileBlock({ file, budget, wide, split }: { file: UDiffFile; budget: number; wide?: boolean; split?: boolean }) {
   const [open, setOpen] = useState(true);
   let left = budget;
   const label = file.path || '(diff)';
@@ -69,7 +107,9 @@ function FileBlock({ file, budget, wide }: { file: UDiffFile; budget: number; wi
         return (
           <div key={i}>
             {h.header && <div className={styles.hunkHead}>{h.header}</div>}
-            {rows.map((r, j) => <Row key={j} row={r} content={pair?.get(r)} wide={wide} />)}
+            {split
+              ? <SplitRows rows={rows} />
+              : rows.map((r, j) => <Row key={j} row={r} content={pair?.get(r)} wide={wide} />)}
           </div>
         );
       })}
@@ -77,14 +117,14 @@ function FileBlock({ file, budget, wide }: { file: UDiffFile; budget: number; wi
   );
 }
 
-function DiffBody({ files, all, wide }: { files: UDiffFile[]; all: boolean; wide?: boolean }) {
+function DiffBody({ files, all, wide, split }: { files: UDiffFile[]; all: boolean; wide?: boolean; split?: boolean }) {
   let left = all ? Infinity : DIFF_ROW_LIMIT;
   return (
-    <div className={`${styles.diff} ${wide ? styles.wide : ''}`}>
+    <div className={`${styles.diff} ${wide ? styles.wide : ''} ${split ? styles.split : ''}`}>
       {files.map((f, i) => {
         const budget = left;
         left -= f.hunks.reduce((n, h) => n + h.rows.length, 0);
-        return budget > 0 ? <FileBlock key={`${f.path}:${i}`} file={f} budget={budget} wide={wide} /> : null;
+        return budget > 0 ? <FileBlock key={`${f.path}:${i}`} file={f} budget={budget} wide={wide} split={split} /> : null;
       })}
     </div>
   );
@@ -95,6 +135,16 @@ export const DiffView = React.memo(function DiffView({ diff, title, variant }: {
   const total = useMemo(() => files.reduce((n, f) => n + f.hunks.reduce((m, h) => m + h.rows.length, 0), 0), [files]);
   const [all, setAll] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  // Off by default: unified reads better in the narrow column.
+  // The column and the full-width view keep their own choice: side by side rarely fits the column.
+  const [split, setSplit] = useState(false);
+  const [splitWide, setSplitWide] = useState(false);
+  const splitToggle = (on: boolean, set: (f: (v: boolean) => boolean) => void) => (
+    <button type="button" className={`${styles.btn} ${on ? styles.btnOn : ''}`} aria-pressed={on} onClick={() => set(v => !v)}
+      title={on ? 'Back to one column' : 'Old and new side by side'}>
+      Side by side
+    </button>
+  );
 
   useEffect(() => {
     if (!expanded) return;
@@ -107,10 +157,11 @@ export const DiffView = React.memo(function DiffView({ diff, title, variant }: {
     <div className={styles.root}>
       {variant === 'desktop' && (
         <div className={styles.tools}>
+          {splitToggle(split, setSplit)}
           <button type="button" className={styles.btn} onClick={() => setExpanded(true)}>Expand</button>
         </div>
       )}
-      <DiffBody files={files} all={all} />
+      <DiffBody files={files} all={all} split={split} />
       {!all && total > DIFF_ROW_LIMIT && (
         <button type="button" className={styles.more} onClick={() => setAll(true)}>Show all {total} rows</button>
       )}
@@ -120,9 +171,10 @@ export const DiffView = React.memo(function DiffView({ diff, title, variant }: {
             <div className={styles.overlayHead}>
               <span className={styles.overlayTitle}>{title}</span>
               <span className={styles.overlaySummary}>{diffSummary(files)}</span>
+              {splitToggle(splitWide, setSplitWide)}
               <button type="button" className={styles.btn} onClick={() => setExpanded(false)} aria-label="Close diff">Close</button>
             </div>
-            <div className={styles.overlayBody}><DiffBody files={files} all wide /></div>
+            <div className={styles.overlayBody}><DiffBody files={files} all wide split={splitWide} /></div>
           </div>
         </div>,
         document.body,

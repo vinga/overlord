@@ -111,6 +111,27 @@ export function parseUnifiedDiff(text: string): UDiffFile[] {
   return files;
 }
 
+export interface SplitPair { left?: UDiffRow; right?: UDiffRow; note?: UDiffRow }
+
+/** Rows of one hunk as side-by-side pairs: context on both sides, a run of
+ *  deletions next to the run of additions that follows it, line by line. */
+export function splitRows(rows: readonly UDiffRow[]): SplitPair[] {
+  const out: SplitPair[] = [];
+  let dels: UDiffRow[] = [];
+  let adds: UDiffRow[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) out.push({ left: dels[i], right: adds[i] });
+    dels = []; adds = [];
+  };
+  for (const r of rows) {
+    if (r.type === 'del') { if (adds.length) flush(); dels.push(r); }
+    else if (r.type === 'add') adds.push(r);
+    else { flush(); out.push(r.type === 'note' ? { note: r } : { left: r, right: r }); }
+  }
+  flush();
+  return out;
+}
+
 /** "2 files · +25 −3" — the folded card's line. */
 export function diffSummary(files: readonly UDiffFile[]): string {
   const added = files.reduce((n, f) => n + f.added, 0);

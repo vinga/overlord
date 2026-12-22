@@ -12,6 +12,8 @@
   cursor: pointer;
 }
 .btn:hover { background: rgba(255, 255, 255, 0.12); }
+.btnOn { background: rgba(212, 175, 55, 0.2); border-color: rgba(212, 175, 55, 0.6); color: #fde68a; }
+.tools { gap: 6px; }
 
 .diff {
   display: flex;
@@ -157,3 +159,17 @@
 .wide .row { font-size: 13px; }
 .wide .num { width: 40px; }
 .wide .fileHead { font-size: 13px; }
+
+/* Side by side: old left, new right. */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.half {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  font: 12px/1.5 'Fira Mono', 'Consolas', monospace;
+}
+.half + .half { border-left: 1px solid rgba(255, 255, 255, 0.08); }
+.empty { background: rgba(255, 255, 255, 0.025); }
+.split .half .num { width: 30px; }
+.wide .half { font-size: 13px; }
+.wide .half .num { width: 40px; }
