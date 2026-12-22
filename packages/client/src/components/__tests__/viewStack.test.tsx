@@ -264,3 +264,26 @@ describe('decisions: layout, multiple choice, actions, refresh', () => {
     expect(card('delivery').querySelector('[data-stages-note]')!.textContent).toBe('Agent: watching PR 848');
   });
 });
+
+describe('Diff view', () => {
+  const diffView: SessionView = {
+    surfaceId: 'changes', component: 'Diff', title: 'Changes', updatedAt: Date.now(), source: 'push',
+    data: { diff: 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n keep\n-old line\n+new line\ndiff --git a/b.md b/b.md\n--- /dev/null\n+++ b/b.md\n@@ -0,0 +1 @@\n+hi\n' },
+  };
+
+  it('summarises files and counts, renders per-file rows, and expands full width', () => {
+    expect(viewSummary(diffView)).toBe('2 files · +2 −1');
+    render([diffView]);
+    open('changes');
+    const body = card('changes');
+    expect([...body.querySelectorAll('section section > button[aria-expanded]')].map(b => b.textContent)).toEqual([
+      expect.stringContaining('a.ts'), expect.stringContaining('b.md'),
+    ]);
+    expect(body.textContent).toContain('new line');
+    expect(body.textContent).toContain('added');
+    act(() => { [...body.querySelectorAll('button')].find(b => b.textContent === 'Expand')!.click(); });
+    expect(document.querySelector('[role="dialog"][aria-label="Diff: Changes"]')).not.toBeNull();
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(document.querySelector('[role="dialog"][aria-label="Diff: Changes"]')).toBeNull();
+  });
+});

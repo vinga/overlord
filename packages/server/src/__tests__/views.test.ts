@@ -25,6 +25,15 @@ describe('validateViewInput', () => {
     expect(validateViewInput({ surfaceId: 'm', component: 'Markdown', data: { markdown: '# hi' } })).toMatchObject({ data: { markdown: '# hi' } });
   });
 
+  it('Diff: raw text or data.diff, up to its own bigger cap', () => {
+    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b';
+    expect(validateViewInput({ surfaceId: 'd', component: 'Diff', data: diff })).toMatchObject({ component: 'Diff', data: { diff } });
+    expect(validateViewInput({ surfaceId: 'd', component: 'Diff', data: { diff } })).toMatchObject({ data: { diff } });
+    expect(validateViewInput({ surfaceId: 'd', component: 'Diff', data: '+x'.repeat(30_000) })).not.toHaveProperty('error');
+    expect(validateViewInput({ surfaceId: 'd', component: 'Diff', data: ' \n' })).toMatchObject({ error: expect.stringMatching(/Diff/) });
+    expect(validateViewInput({ surfaceId: 'd', component: 'Diff', data: 'x'.repeat(97_000) })).toMatchObject({ error: expect.stringMatching(/split the diff/) });
+  });
+
   it('takes a bare array as items', () => {
     expect(validateViewInput({ surfaceId: 's', component: 'Stages', data: [{ name: 'pr', state: 'done' }] })).toMatchObject({ data: { items: [{ name: 'pr', state: 'done' }] } });
   });

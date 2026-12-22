@@ -2,12 +2,14 @@ import type { DecisionItem, SessionView, StageItem, StageState, ViewComponent, V
 
 export const MAX_VIEWS = 8;
 export const MAX_VIEW_BYTES = 32_000;
+/** A diff is bigger than a status block; views ride in every snapshot, so not much bigger. */
+export const MAX_DIFF_VIEW_BYTES = 96_000;
 export const MAX_VIEW_ITEMS = 30;
 export const MAX_DECISION_OPTIONS = 6;
 export const MAX_REFRESH_PROMPT = 200;
 
 const SURFACE_ID_RE = /^[\w.-]{1,40}$/;
-const COMPONENTS: ViewComponent[] = ['Markdown', 'Decisions', 'Stages'];
+const COMPONENTS: ViewComponent[] = ['Markdown', 'Decisions', 'Stages', 'Diff'];
 const STAGE_STATES: StageState[] = ['done', 'running', 'paused', 'open', 'skipped'];
 
 export interface ViewInput {
@@ -130,11 +132,17 @@ export function validateViewInput(body: Record<string, unknown>): ViewInput | { 
   if (component === 'Markdown') {
     const md = typeof body.data === 'string' ? body.data : isObj(body.data) ? str(body.data.markdown) : undefined;
     data = md && md.trim() ? { markdown: md } : { error: 'Markdown: data.markdown (string) required' };
+  } else if (component === 'Diff') {
+    const diff = typeof body.data === 'string' ? body.data : isObj(body.data) ? str(body.data.diff) : undefined;
+    data = diff && diff.trim() ? { diff } : { error: 'Diff: data.diff (unified diff text) required' };
   } else {
     data = component === 'Decisions' ? validateDecisions(body.data) : validateStages(body.data);
   }
   if ('error' in data) return data;
-  if (Buffer.byteLength(JSON.stringify(data)) > MAX_VIEW_BYTES) return { error: `data over ${MAX_VIEW_BYTES} bytes` };
+  const maxBytes = component === 'Diff' ? MAX_DIFF_VIEW_BYTES : MAX_VIEW_BYTES;
+  if (Buffer.byteLength(JSON.stringify(data)) > maxBytes) {
+    return { error: `data over ${maxBytes} bytes${component === 'Diff' ? ' — split the diff (one view per file or commit) or trim it' : ''}` };
+  }
   const title = str(body.title)?.trim();
   const refresh = str(body.refresh)?.trim();
   if (refresh && refresh.length > MAX_REFRESH_PROMPT) return { error: `refresh: at most ${MAX_REFRESH_PROMPT} chars` };

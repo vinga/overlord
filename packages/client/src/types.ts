@@ -777,7 +777,7 @@ export interface PrDetail {
 
 /** A keyed panel pinned in the session's right column, replaced as a whole by
  *  its producer. Field names follow A2UI 1.0 (surface, component, action). */
-export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages';
+export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages' | 'Diff';
 export type StageState = 'done' | 'running' | 'paused' | 'open' | 'skipped';
 export interface DecisionItem {
   id: string;
@@ -798,7 +798,7 @@ export interface SessionView {
   component: ViewComponent;
   title: string;
   attention?: boolean;
-  data: { markdown?: string; items?: unknown[]; note?: string; link?: { label: string; url: string } };
+  data: { markdown?: string; diff?: string; items?: unknown[]; note?: string; link?: { label: string; url: string } };
   updatedAt: number;
   source: 'message' | 'push';
   /** Item id -> option key sent (`a,c` for several). */

@@ -1,4 +1,5 @@
 import type { DecisionItem, SessionView, StageItem, StageState } from '../../types';
+import { diffSummary, parseUnifiedDiff } from '../../lib/unifiedDiff';
 
 export const STAGE_ICON: Record<StageState, string> = { done: '✅', running: '▶️', paused: '⏸️', open: '⬜', skipped: '⏭️' };
 
@@ -28,6 +29,7 @@ export function viewSummary(v: SessionView): string {
     const current = items.find(s => s.state !== 'done' && s.state !== 'skipped');
     return current ? `${current.name} ${STAGE_ICON[current.state]} · ${closed} of ${items.length}` : `done · ${items.length} of ${items.length}`;
   }
+  if (v.component === 'Diff') return diffSummary(parseUnifiedDiff(v.data.diff ?? ''));
   // A table's header row says nothing on its own: the title carries such a view.
   const first = (v.data.markdown ?? '').split('\n').find(l => l.trim()) ?? '';
   if (first.trim().startsWith('|')) return '';

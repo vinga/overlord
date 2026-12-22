@@ -814,7 +814,7 @@ export interface PrDetail {
 
 /** A keyed panel pinned in the session's right column, replaced as a whole by
  *  its producer. Field names follow A2UI 1.0 (surface, component, action). */
-export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages';
+export type ViewComponent = 'Markdown' | 'Decisions' | 'Stages' | 'Diff';
 export type StageState = 'done' | 'running' | 'paused' | 'open' | 'skipped';
 export interface DecisionItem {
   id: string;
@@ -837,6 +837,8 @@ export interface DecisionItem {
 export interface StageItem { name: string; state: StageState }
 export type ViewData =
   | { markdown: string }
+  /** Unified diff text (`git diff` output). */
+  | { diff: string }
   | { items: DecisionItem[] }
   /** `note`: one line under the stages; `link`: what the stages are about. */
   | { items: StageItem[]; note?: string; link?: { label: string; url: string } };

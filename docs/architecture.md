@@ -332,7 +332,7 @@ so an A2UI adapter can feed the same store later.
 ```
 agent message   <!--ovr:view <id> title="T" attention--> … <!--/ovr:view-->
                  ─► stateManager.syncMessageViews (parseViewBlocks) ─► Markdown view
-script / agent  ovr view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] < data
+script / agent  ovr view set <id> --component Decisions|Stages|Markdown|Diff [--title T] [--attention] < data
                  ─► PUT /api/views { ptyId | overlordId | sessionId, surfaceId, component, title?, attention?, data }
 both            ─► replaceView ─► OverlordSession.views ─► Session.views in the snapshot
 click           ─► POST /api/views/action { surfaceId, name: answer|explain|refresh, context: { decision, option? | options? } }
@@ -341,11 +341,16 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
 
 - `SessionView` (`types.ts`): `surfaceId`, `component`, `title`, `attention?`, `data`,
   `updatedAt`, `source: message|push`, `answered?`. Rules in `session/views.ts`: max 8
-  views per session, data ≤ 32 kB, ≤ 30 items, ≤ 6 options per decision; full replace by
+  views per session, data ≤ 32 kB (Diff ≤ 96 kB), ≤ 30 items, ≤ 6 options per decision; full replace by
   `surfaceId`, position kept. `DELETE /api/views/:surfaceId` removes one.
 - Data: `Markdown { markdown }` · `Decisions { items: [{ id, question, context?, found?,
   options: [{ key, label, result? }], pick?, pickWhy?, multiple?, where? }] }` · `Stages { items:
-  [{ name, state: done|running|paused|open|skipped }], note?, link?: { label, url } }`.
+  [{ name, state: done|running|paused|open|skipped }], note?, link?: { label, url } }` · `Diff { diff }`
+  (unified diff text).
+- **Diff on screen** (`views/DiffView.tsx`, parser `lib/unifiedDiff.ts`): a block per file (path,
+  `+a −d`, folds on click), `@@` lines as separators, old/new line numbers, word marks on a 1:1 line
+  swap; first 400 rows, then "Show all"; Expand opens it full width (desktop). Folded summary:
+  `2 files · +25 −3`. Rendered only from the pushed text — no git, no file reads.
 - **Decisions on screen.** Answers whose labels are all ≤ 18 chars and carry no `result`
   sit on one line (`optionLayout`), others stack with the `result` under the label; the
   pick has a violet frame and ★, and a `★ Pick b — <pickWhy>` line under the options

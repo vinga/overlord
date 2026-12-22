@@ -8,6 +8,7 @@ import { ProgressList, dockSummary, useDockLists, type DockLists } from '../Prog
 import { StepList, groupSteps, stepsSummary, type StepPin } from '../TodoGroup';
 import { removeStepGroup } from '../TodoList';
 import { BACKGROUND_VIEW_ID, STAGE_ICON, decisionsOf, optionLayout, orderViews, removeView, requestViewAction, stagesOf, stepsViewId, viewSummary } from './viewModel';
+import { DiffView } from './DiffView';
 import styles from './ViewStack.module.css';
 
 type Variant = 'desktop' | 'mobile';
@@ -174,6 +175,7 @@ const ViewCard = React.memo(function ViewCard({ view, overlordId, open, onToggle
       {view.component === 'Decisions' && <DecisionsView view={view} overlordId={overlordId} onSend={onSend} />}
       {view.component === 'Stages' && <StagesView view={view} />}
       {view.component === 'Markdown' && <MarkdownView view={view} onSend={onSend} />}
+      {view.component === 'Diff' && <DiffView diff={view.data.diff ?? ''} title={view.title} variant={variant} />}
       <div className={styles.age} title={new Date(view.updatedAt).toLocaleString()}>updated {fetchedAgo(view.updatedAt, now)}</div>
     </CardShell>
   );

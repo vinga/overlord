@@ -38,7 +38,7 @@ Commands:
                                  Sends the whole list each time; same <group>
                                  replaces. Waits at most 2 s.
   todo steps <group> --clear     Remove the group
-  view set <id> --component Decisions|Stages|Markdown [--title T] [--attention]
+  view set <id> --component Decisions|Stages|Markdown|Diff [--title T] [--attention]
            [--refresh PROMPT] [--file F]
                                  Show a view in this session's right column (out
                                  of the conversation). Reads the component's
@@ -53,6 +53,8 @@ Commands:
                                               "done|running|paused|open|skipped"}],
                                               "note"?,"link"?:{"label","url"}}
                                    Markdown   plain markdown text
+                                   Diff       unified diff text (git diff output),
+                                              up to 96 KB — shows what you changed
                                  --attention: it waits on the user. --refresh: a ↻
                                  on the card sends PROMPT to this session.
                                  Waits at most 2 s.
@@ -443,14 +445,15 @@ cmd_view() {
   done
   case $sub in
     set)
-      { [ -n "$id" ] && [ -n "$component" ]; } || die "usage: $PROG view set <id> --component Decisions|Stages|Markdown [--title T] [--attention] [--refresh PROMPT] [--file F] < data"
+      { [ -n "$id" ] && [ -n "$component" ]; } || die "usage: $PROG view set <id> --component Decisions|Stages|Markdown|Diff [--title T] [--attention] [--refresh PROMPT] [--file F] < data"
       local raw; if [ -n "$file" ]; then raw=$(cat "$file") || exit 1; else raw=$(cat); fi
       local body; body=$(python3 -c 'import json,sys
 sid, component, title, attention, refresh, raw = sys.argv[1:7]
-if component == "Markdown":
+if component in ("Markdown", "Diff"):
+    key = component.lower()
     try:
         data = json.loads(raw)
-        if not (isinstance(data, dict) and isinstance(data.get("markdown"), str)): data = raw
+        if not (isinstance(data, dict) and isinstance(data.get(key), str)): data = raw
     except ValueError: data = raw
 else:
     data = json.loads(raw)
