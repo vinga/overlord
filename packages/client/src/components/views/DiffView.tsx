@@ -42,6 +42,10 @@ function Row({ row, content, wide }: { row: UDiffRow; content?: React.ReactNode;
   );
 }
 
+// A long path folds its folders, never the file name.
+const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '');
+const baseOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+
 function FileBlock({ file, budget, wide }: { file: UDiffFile; budget: number; wide?: boolean }) {
   const [open, setOpen] = useState(true);
   let left = budget;
@@ -51,7 +55,8 @@ function FileBlock({ file, budget, wide }: { file: UDiffFile; budget: number; wi
       <button type="button" className={styles.fileHead} onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <span className={styles.chevron} aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span className={styles.path} title={file.oldPath ? `${file.oldPath} → ${label}` : label}>
-          {file.oldPath ? <>{file.oldPath} <span className={styles.arrow}>→</span> {label}</> : label}
+          {file.oldPath && <><span className={styles.dir}>{file.oldPath}</span> <span className={styles.arrow}>→</span> </>}
+          <span className={styles.dir}>{dirOf(label)}</span><span className={styles.base}>{baseOf(label)}</span>
         </span>
         {file.status && file.status !== 'renamed' && <span className={styles.status}>{file.status}</span>}
         <span className={styles.counts}><span className={styles.plus}>+{file.added}</span> <span className={styles.minus}>−{file.removed}</span></span>

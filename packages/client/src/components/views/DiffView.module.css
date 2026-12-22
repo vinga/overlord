@@ -45,10 +45,16 @@
 .path {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
   white-space: nowrap;
 }
+.dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.55);
+}
+.base { flex: 0 0 auto; }
 .arrow { color: rgba(255, 255, 255, 0.45); }
 .status {
   font-size: 10px;
