@@ -412,6 +412,17 @@ a window event keeps open panels in step). The row carries `data-ctx-layout`, th
 `data-ctx-main`, the column `data-ctx-aside`; `global.css` hides with `display: none`, so the
 composer draft, scroll and terminal stay mounted (xterm refits on its own). Presenting hides the rail.
 
+### View chips in the conversation
+
+A Bash row that ran `ovr view set <id> [--title "…"]` gets a chip under it (`detail/ViewChips`,
+parser `lib/viewChips.ts`; in a folded tool group the chip stays visible under the group). A click
+(`showOrRestoreView`) brings the context column back if hidden, then: the view is shown → open and
+scroll to it; it was closed → `POST /api/views/restore` puts back the closed copy
+(`OverlordSession.closedViews`, newest first, max 8, kept by `DELETE /api/views/:id`, never in the
+snapshot), else the newest `<!--ovr:view id-->` block in the loaded feed (`fromMessage`); nothing
+left → the chip reads "no longer available" for 2.5 s. The marker stubs' "show" uses the same path.
+The chip shows the latest version of the view, not the one that row pushed.
+
 ## Branch sync & fetch
 
 The line beside a room's branch (`GitSyncStatus`: to commit · to push · to pull) reads

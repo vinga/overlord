@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import type { SessionView } from '../types.js';
-import { MAX_VIEWS, viewAttentionCount, actionMessage, recordAnswer, removeView, replaceView, validateViewInput, type ViewInput } from '../session/views.js';
+import { MAX_VIEWS, keepClosedView, restoreView, viewAttentionCount, actionMessage, recordAnswer, removeView, replaceView, validateViewInput, type ViewInput } from '../session/views.js';
 import { parseMarkerAttrs, parseViewBlocks } from '../session/viewMarker.js';
 import { registerViewRoutes } from '../api/viewRoutes.js';
 
@@ -146,11 +146,12 @@ describe('parseViewBlocks', () => {
 
 describe('view routes', () => {
   const store = new Map<string, SessionView[]>();
+  const closedStore = new Map<string, SessionView[]>();
   const removals: string[] = [];
   const app = express();
   registerViewRoutes(app, {
-    resolveSession: (src) => (src.overlordId === 'ovr-1' ? { ovrId: 'ovr-1', views: store.get('ovr-1') } : { status: 404, error: 'session not found' }),
-    saveViews: (ovrId, views, removed) => { store.set(ovrId, views); if (removed) removals.push(ovrId); },
+    resolveSession: (src) => (src.overlordId === 'ovr-1' ? { ovrId: 'ovr-1', views: store.get('ovr-1'), closedViews: closedStore.get('ovr-1') } : { status: 404, error: 'session not found' }),
+    saveViews: (ovrId, views, removed, closed) => { store.set(ovrId, views); if (closed) closedStore.set(ovrId, closed); if (removed) removals.push(ovrId); },
   });
   const server = http.createServer(app);
   const call = async (method: string, path: string, body?: unknown) => {
@@ -175,7 +176,14 @@ describe('view routes', () => {
     expect(store.get('ovr-1')![0].answered).toEqual({ 2: 'b' });
 
     expect(await call('DELETE', '/api/views/decisions?overlordId=ovr-1')).toEqual({ status: 200, body: { ok: true, count: 0 } });
-    expect(removals).toEqual(['ovr-1']);
+    expect(closedStore.get('ovr-1')?.map(v => v.surfaceId)).toEqual(['decisions']);
+    expect(await call('POST', '/api/views/restore', { overlordId: 'ovr-1', surfaceId: 'decisions' })).toEqual({ status: 200, body: { ok: true, state: 'restored' } });
+    expect(store.get('ovr-1')?.map(v => v.surfaceId)).toEqual(['decisions']);
+    expect(closedStore.get('ovr-1')).toEqual([]);
+    expect(await call('POST', '/api/views/restore', { overlordId: 'ovr-1', surfaceId: 'decisions' })).toEqual({ status: 200, body: { ok: true, state: 'shown' } });
+    expect((await call('POST', '/api/views/restore', { overlordId: 'ovr-1', surfaceId: 'nothing' })).status).toBe(404);
+    expect(await call('DELETE', '/api/views/decisions?overlordId=ovr-1')).toEqual({ status: 200, body: { ok: true, count: 0 } });
+    expect(removals).toEqual(['ovr-1', 'ovr-1']);
     server.close();
   });
 
@@ -261,5 +269,28 @@ describe('stage 3 data', () => {
     expect(actionMessage(view, { name: 'refresh' })).toEqual({ userMessage: '/hy-deliver status' });
     expect(actionMessage(stored({ surfaceId: 's', component: 'Markdown', data: 'x' }), { name: 'refresh' })).toHaveProperty('error');
     expect(validateViewInput({ surfaceId: 's', component: 'Markdown', data: 'x', refresh: 'r'.repeat(201) })).toHaveProperty('error');
+  });
+});
+
+describe('closed views', () => {
+  const view = (id: string, extra: Partial<SessionView> = {}): SessionView => ({ surfaceId: id, component: 'Markdown', title: id, data: { markdown: id }, updatedAt: 1, source: 'push', ...extra });
+
+  it('keeps the newest closed copy per id, at most 8', () => {
+    let closed: SessionView[] | undefined;
+    for (let i = 0; i < 10; i++) closed = keepClosedView(closed, view(`v${i}`));
+    closed = keepClosedView(closed, view('v9', { title: 'again' }));
+    expect(closed).toHaveLength(8);
+    expect(closed[0]).toMatchObject({ surfaceId: 'v9', title: 'again' });
+    expect(closed.filter(v => v.surfaceId === 'v9')).toHaveLength(1);
+  });
+
+  it('restores: shown, a closed copy with its answers, a marker text, or gone', () => {
+    expect(restoreView([view('a')], [], 'a')).toEqual({ state: 'shown' });
+    const kept = view('d', { component: 'Diff', data: { diff: '+x' }, answered: { 1: 'a' } });
+    const r = restoreView([], [kept], 'd', undefined, 50);
+    expect(r).toMatchObject({ state: 'restored', closed: [] });
+    expect('views' in r && r.views[0]).toMatchObject({ surfaceId: 'd', component: 'Diff', data: { diff: '+x' }, answered: { 1: 'a' }, updatedAt: 50 });
+    expect(restoreView([], [], 'm', { title: 'Notes', markdown: '# hi' })).toMatchObject({ state: 'restored', views: [{ surfaceId: 'm', title: 'Notes', data: { markdown: '# hi' } }] });
+    expect(restoreView([], [], 'x')).toEqual({ error: 'no longer available', status: 404 });
   });
 });

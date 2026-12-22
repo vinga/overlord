@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/renderMarkdown';
 import { withViewStubs, clickedViewGo } from '../lib/viewMarker';
+import { showOrRestoreView } from '../lib/viewChips';
 import { clickedAskPrompt, markUsedAskLinks } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
@@ -386,12 +387,19 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
   // `ask:` chips in agent messages send their prompt at once.
   const onAskClick = useCallback((e: React.MouseEvent) => {
     // A view stub's "show": the views live in the details sheet here.
-    if (clickedViewGo(e.target)) { e.preventDefault(); setDetailsOpen(true); return; }
+    const viewId = clickedViewGo(e.target);
+    if (viewId) {
+      e.preventDefault();
+      // Restore first if it was closed; the sheet then lists it.
+      void showOrRestoreView(viewId, { overlordId: session?.overlordId, views: session?.views }, e.target as Element, { focus: false })
+        .then(r => { if (r !== 'gone') setDetailsOpen(true); });
+      return;
+    }
     const prompt = clickedAskPrompt(e.target);
     if (!prompt) return;
     e.preventDefault();
     send(prompt);
-  }, [send]);
+  }, [send, session]);
 
   const stop = useCallback(() => {
     if (session) void inject(session.sessionId, '\x1b', true);

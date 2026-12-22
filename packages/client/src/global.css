@@ -405,3 +405,24 @@ a.inlinePrRef[data-pr-ref],
 [data-ctx-layout="context"] > [data-ctx-main] { display: none !important; }
 [data-ctx-layout="context"] > [data-ctx-aside] { flex: 1 1 auto !important; max-width: none !important; }
 [data-ctx-layout="main"] > [data-ctx-aside] { display: none !important; }
+
+/* Chips under tool rows that pushed a view (detail/ViewChips). */
+.viewChips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px 18px; }
+.viewChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: rgba(167, 139, 250, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font: 500 13px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.viewChip:hover { background: rgba(167, 139, 250, 0.18); border-color: rgba(167, 139, 250, 0.6); }
+.viewChipTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.viewChipGo { color: #c4b5fd; font-size: 12px; }
+.viewChip.viewChipGone { border-color: rgba(248, 113, 113, 0.5); background: rgba(248, 113, 113, 0.08); }
+.viewChip.viewChipGone .viewChipGo { color: #fca5a5; }

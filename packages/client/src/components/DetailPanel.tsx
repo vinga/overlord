@@ -34,6 +34,7 @@ import { GitSyncStatus } from './GitSyncStatus';
 import { ViewStack } from './views/ViewStack';
 import { BACKGROUND_VIEW_ID } from './views/viewModel';
 import { VIEW_FOCUS_EVENT, clickedViewGo } from '../lib/viewMarker';
+import { showOrRestoreView } from '../lib/viewChips';
 import { ConversationPinner, pinToSession } from './ConversationPinner';
 import { RoomFilesPanel } from './RoomFilesPanel';
 import { useResizableWidth } from '../hooks/useResizableWidth';
@@ -205,6 +206,9 @@ export function DetailPanel({
   const sendTextRef = useRef<(text: string) => boolean>(() => false);
   /** Prompts sent from chips in this panel, before the feed echoes them. */
   const clickedAskRef = useRef<Set<string>>(new Set());
+  /** Read at click time by a view chip's "show" (restores a closed view). */
+  const viewCtxRef = useRef<{ overlordId?: string; views?: ReadonlyArray<{ surfaceId: string }> }>({});
+  viewCtxRef.current = { overlordId: selectedSession?.overlordId, views: selectedSession?.views };
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ path: string; line?: number }>).detail;
@@ -215,7 +219,8 @@ export function DetailPanel({
       if (viewId) {
         e.preventDefault();
         e.stopPropagation();
-        window.dispatchEvent(new CustomEvent(VIEW_FOCUS_EVENT, { detail: { surfaceId: viewId } }));
+        const node = e.target as Node | null;
+        void showOrRestoreView(viewId, viewCtxRef.current, node?.nodeType === 3 ? node.parentElement : node as Element | null);
         return;
       }
       const askPrompt = clickedAskPrompt(e.target);

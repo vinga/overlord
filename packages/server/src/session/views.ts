@@ -7,6 +7,7 @@ export const MAX_DIFF_VIEW_BYTES = 96_000;
 export const MAX_VIEW_ITEMS = 30;
 export const MAX_DECISION_OPTIONS = 6;
 export const MAX_REFRESH_PROMPT = 200;
+export const MAX_CLOSED_VIEWS = 8;
 
 const SURFACE_ID_RE = /^[\w.-]{1,40}$/;
 const COMPONENTS: ViewComponent[] = ['Markdown', 'Decisions', 'Stages', 'Diff'];
@@ -196,6 +197,37 @@ export function replaceView(
 export function removeView(list: SessionView[] | undefined, surfaceId: string): SessionView[] | undefined {
   if (!list?.some(v => v.surfaceId === surfaceId)) return undefined;
   return list.filter(v => v.surfaceId !== surfaceId);
+}
+
+/** Keep a closed view so it can be brought back: newest first, one per id. */
+export function keepClosedView(closed: SessionView[] | undefined, view: SessionView): SessionView[] {
+  return [view, ...(closed ?? []).filter(v => v.surfaceId !== view.surfaceId)].slice(0, MAX_CLOSED_VIEWS);
+}
+
+export type RestoreResult =
+  | { state: 'shown' }
+  | { state: 'restored'; views: SessionView[]; closed: SessionView[] }
+  | { error: string; status: number };
+
+/** Bring a view back: already shown → nothing to do; a closed copy → back in
+ *  place of nothing (its data, fresh time); else the marker block's own text. */
+export function restoreView(
+  views: SessionView[] | undefined, closed: SessionView[] | undefined, surfaceId: string,
+  fallback?: { title?: string; markdown?: string }, now: number = Date.now(),
+): RestoreResult {
+  if (views?.some(v => v.surfaceId === surfaceId)) return { state: 'shown' };
+  const kept = closed?.find(v => v.surfaceId === surfaceId);
+  const input: ViewInput | null = kept
+    ? { surfaceId, component: kept.component, title: kept.title, attention: !!kept.attention, data: kept.data, ...(kept.refreshPrompt ? { refreshPrompt: kept.refreshPrompt } : {}) }
+    : fallback?.markdown?.trim()
+      ? { surfaceId, component: 'Markdown', title: cut(fallback.title?.trim() || surfaceId, 60), attention: false, data: { markdown: fallback.markdown } }
+      : null;
+  if (!input) return { error: 'no longer available', status: 404 };
+  const next = replaceView(views, input, kept?.source ?? 'message', now);
+  if ('error' in next) return { error: next.error, status: 409 };
+  // Answers recorded before the close come back with it.
+  const restored = kept?.answered ? next.views.map(v => (v.surfaceId === surfaceId ? { ...v, answered: kept.answered } : v)) : next.views;
+  return { state: 'restored', views: restored, closed: (closed ?? []).filter(v => v.surfaceId !== surfaceId) };
 }
 
 export type ViewAction =

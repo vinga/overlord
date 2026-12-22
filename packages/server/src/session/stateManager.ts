@@ -3460,13 +3460,31 @@ export class StateManager {
   }
 
   /** Replace a session's pinned views (record + snapshot). */
-  setSessionViews(ovrId: string, views: SessionView[], removed = false): boolean {
+  setSessionViews(ovrId: string, views: SessionView[], removed = false, closed?: SessionView[]): boolean {
     if (!sessionStore.getByOverlordId(ovrId)) return false;
     // A removal also sets the floor below which message markers are ignored, so
     // the next transcript re-read does not bring the removed view back.
-    sessionStore.patch(ovrId, { views: views.length ? views : undefined, ...(removed ? { viewsClearedAt: Date.now() } : {}) });
+    sessionStore.patch(ovrId, {
+      views: views.length ? views : undefined,
+      ...(removed ? { viewsClearedAt: Date.now() } : {}),
+      ...(closed ? { closedViews: closed.length ? closed : undefined } : {}),
+    });
     this.onChange();
     return true;
+  }
+
+  /** The newest `<!--ovr:view id-->` block with this id in the session's
+   *  loaded feed — a removed marker view's own text, to bring it back. */
+  findMessageViewBlock(ovrId: string, surfaceId: string): { title?: string; markdown: string } | undefined {
+    const sid = this.sessionsByOvrId.get(ovrId);
+    const feed = sid ? this.sessions.get(sid)?.activityFeed : undefined;
+    for (let i = (feed?.length ?? 0) - 1; i >= 0; i--) {
+      const item = feed![i];
+      if (item.kind !== 'message' || item.role !== 'assistant' || !item.content.includes('ovr:view')) continue;
+      const block = parseViewBlocks(item.content).reverse().find(b => b.surfaceId === surfaceId);
+      if (block) return { title: block.title, markdown: block.markdown };
+    }
+    return undefined;
   }
 
   /** Marker blocks (`<!--ovr:view id-->`) in the agent's messages become

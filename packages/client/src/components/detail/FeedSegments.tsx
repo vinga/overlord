@@ -6,6 +6,7 @@ import { QuestionPrompt } from '../QuestionPrompt';
 import { useSessionQuestions, setQuestionStar, isQuestionText } from '../../lib/questions';
 import { speechWasMuted } from '../../lib/sessionSpeechMute';
 import { ToolEntry } from './ToolEntry';
+import { ViewChips } from './ViewChips';
 import { buildSegments } from './feedModel';
 import { renderMarkdown } from './markdown';
 import { FoldedHarnessText, UserMessageContent } from './messageParts';
@@ -554,6 +555,7 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                 isInlineExpanded={matchedSubagent ? isInlineExpanded : undefined}
                 onToggleInline={toggleInline}
               />
+              <ViewChips tools={seg.items} />
               {matchedSubagent && isInlineExpanded && (
                 <div className={styles.inlineAgentFeed}>
                   {matchedSubagent.activityFeed?.length ? (
@@ -699,6 +701,8 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                 </div>
               );
             })}
+            {/* Outside the fold: a pushed view stays one click away. */}
+            <ViewChips tools={seg.items} />
           </div>
         );
       })}

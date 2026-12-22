@@ -656,9 +656,11 @@ export function registerApiRoutes(
       const t = resolvePinTarget({ ptyId: src.ptyId, overlordId: src.overlordId, sessionId: src.sessionId });
       if ('error' in t) return t;
       if (t.kind !== 'session') return { status: 400, error: 'ptyId, overlordId or sessionId required' };
-      return { ovrId: t.ovrId, views: sessionStore.getByOverlordId(t.ovrId)?.views };
+      const rec = sessionStore.getByOverlordId(t.ovrId);
+      return { ovrId: t.ovrId, views: rec?.views, closedViews: rec?.closedViews };
     },
-    saveViews: (ovrId, views, removed) => { stateManager.setSessionViews(ovrId, views, removed); },
+    saveViews: (ovrId, views, removed, closed) => { stateManager.setSessionViews(ovrId, views, removed, closed); },
+    findMessageBlock: (ovrId, surfaceId) => stateManager.findMessageViewBlock(ovrId, surfaceId),
   });
 
   app.get('/api/pins', (req, res) => {

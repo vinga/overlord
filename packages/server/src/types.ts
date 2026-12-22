@@ -529,6 +529,9 @@ export interface OverlordSession {
   pins?: Pin[];
   /** Views pinned in the right column (see SessionView). */
   views?: SessionView[];
+  /** Views the user closed, newest first (max 8): a chip in the conversation
+   *  brings one back. Record only, never in the snapshot. */
+  closedViews?: SessionView[];
   /** When a view was last removed: marker blocks in older messages are ignored. */
   viewsClearedAt?: number;
 
