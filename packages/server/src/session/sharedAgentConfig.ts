@@ -65,7 +65,8 @@ export function isSharedAgentConfigEnabled(setting: boolean | undefined, env: No
 /** Which managed provider an executable is, from its basename. */
 export function providerFromExecutable(executable: string | undefined): SharedAgentProvider | undefined {
   if (!executable) return undefined;
-  const base = path.basename(executable).toLowerCase().replace(/\.(exe|cmd|bat)$/, '');
+  // win32.basename splits on both `/` and `\`, so a Windows path reads right on any host.
+  const base = path.win32.basename(executable).toLowerCase().replace(/\.(exe|cmd|bat)$/, '');
   if (base === 'codex') return 'codex';
   if (base === 'agy') return 'antigravity';
   return undefined;
