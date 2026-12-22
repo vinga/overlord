@@ -401,6 +401,17 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
   outside a session, with the server down, or over a limit, nothing is lost. Always exit 0.
 - Agents learn it from the default rules (`agentInstructions.ts`, "Views").
 
+## Context column layout
+
+A thin rail (`ContextRail`) sits between the middle and the right context column of the session,
+raw-terminal, note and room panels. `‹` widens the column over the whole panel, `›` hides it so the
+middle fills the width; the opposite button goes back. In the hidden layout the rail stays at the
+right edge with `‹` and a violet dot when a view waits on the user (`Session.viewAttention`).
+One choice for all panels (`hooks/useContextLayout`, localStorage `overlord:contextLayout`,
+a window event keeps open panels in step). The row carries `data-ctx-layout`, the middle
+`data-ctx-main`, the column `data-ctx-aside`; `global.css` hides with `display: none`, so the
+composer draft, scroll and terminal stay mounted (xterm refits on its own). Presenting hides the rail.
+
 ## Branch sync & fetch
 
 The line beside a room's branch (`GitSyncStatus`: to commit · to push · to pull) reads

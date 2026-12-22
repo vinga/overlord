@@ -1,3 +1,5 @@
+import { useContextLayout } from '../hooks/useContextLayout';
+import { ContextRail } from './ContextRail';
 import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useTick } from '../hooks/useTick';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
@@ -1317,6 +1319,7 @@ const currentDisplayName =
     : styles.stateBarActive;
 
   const contextWidth = useResizableWidth('overlord:contextColumnWidth', 320, 260, 640);
+  const [ctxLayout, setCtxLayout] = useContextLayout();
 
   // Branch badge + session burger: right end of the header's name row, or the
   // top of the context column when that is shown.
@@ -1680,8 +1683,8 @@ const currentDisplayName =
             ) : (
               /* Session view */
               <>
-                <div className={styles.tabsWithContext}>
-                <div className={styles.tabsColumn}>
+                <div className={styles.tabsWithContext} data-ctx-layout={contextPanel ? ctxLayout : undefined}>
+                <div className={styles.tabsColumn} data-ctx-main>
                 {/* Sticky header */}
                 <div className={styles.panelHeader}>
                   <div className={styles.headerWithAvatar}>
@@ -2510,8 +2513,9 @@ const currentDisplayName =
                   <SubagentsTab session={selectedSession} selectedSubagentId={selectedSubagentId} onSelectSession={onSelectSession} />
                 )}
                 </div>{/* tabsColumn */}
+                {contextPanel && <ContextRail layout={ctxLayout} onChange={setCtxLayout} attention={(selectedSession?.viewAttention ?? 0) > 0} />}
                 {contextPanel && (
-                  <aside className={styles.contextColumn} style={{ flexBasis: contextWidth.width }}>
+                  <aside className={styles.contextColumn} style={{ flexBasis: contextWidth.width }} data-ctx-aside>
                     {/* Drag to resize; the width is remembered. */}
                     <div
                       className={styles.contextResize}

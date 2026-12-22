@@ -1,3 +1,5 @@
+import { useContextLayout } from '../hooks/useContextLayout';
+import { ContextRail } from './ContextRail';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Room, Session, WorkerState } from '../types';
 import { XtermTerminal } from './XtermTerminal';
@@ -190,6 +192,7 @@ export function PtyTerminalPanel({
   // No room grid: fill the office under its header, like the agent session panel.
   const fillsOffice = !ROOM_GRID_ENABLED && dock !== 'bottom';
   const contextWidth = useResizableWidth('overlord:contextColumnWidth', 320, 260, 640);
+  const [ctxLayout, setCtxLayout] = useContextLayout();
 
   return (
     <div
@@ -203,8 +206,8 @@ export function PtyTerminalPanel({
       />
       )}
       {/* Same frame as agent sessions: content left, session context right. */}
-      <div className={styles.ctxRow}>
-      <div className={styles.ctxMain}>
+      <div className={styles.ctxRow} data-ctx-layout={fillsOffice && contextPanel ? ctxLayout : undefined}>
+      <div className={styles.ctxMain} data-ctx-main>
 
       {/* Header */}
       <div className={styles.header}>
@@ -348,8 +351,9 @@ export function PtyTerminalPanel({
         />
       </div>
       </div>{/* ctxMain */}
+      {fillsOffice && contextPanel && <ContextRail layout={ctxLayout} onChange={setCtxLayout} />}
       {fillsOffice && contextPanel && (
-        <aside className={styles.ctxAside} style={{ flexBasis: contextWidth.width }}>
+        <aside className={styles.ctxAside} style={{ flexBasis: contextWidth.width }} data-ctx-aside>
           <div className={styles.ctxResize} onPointerDown={contextWidth.onPointerDown} role="separator" aria-orientation="vertical" aria-label="Resize session context" title="Drag to resize" />
           {contextPanel}
         </aside>

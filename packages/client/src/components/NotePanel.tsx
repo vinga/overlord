@@ -1,3 +1,5 @@
+import { useContextLayout } from '../hooks/useContextLayout';
+import { ContextRail } from './ContextRail';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Room, Session } from '../types';
 import { ColorPicker } from './ColorPicker';
@@ -220,6 +222,7 @@ export function NotePanel({
   // No room grid: fill the office under its header, like the agent session panel.
   const fillsOffice = !ROOM_GRID_ENABLED && dock !== 'bottom';
   const contextWidth = useResizableWidth('overlord:contextColumnWidth', 320, 260, 640);
+  const [ctxLayout, setCtxLayout] = useContextLayout();
 
   return (
     <div
@@ -233,8 +236,8 @@ export function NotePanel({
       />
       )}
       {/* Same frame as agent sessions: content left, session context right. */}
-      <div className={panelStyles.ctxRow}>
-      <div className={panelStyles.ctxMain}>
+      <div className={panelStyles.ctxRow} data-ctx-layout={fillsOffice && contextPanel ? ctxLayout : undefined}>
+      <div className={panelStyles.ctxMain} data-ctx-main>
 
       <div className={panelStyles.header}>
         {session && (
@@ -324,8 +327,9 @@ export function NotePanel({
         <MarkdownEditorContent editor={editor} hidden={!loaded} className={styles.editorScroll} />
       </div>
       </div>{/* ctxMain */}
+      {fillsOffice && contextPanel && <ContextRail layout={ctxLayout} onChange={setCtxLayout} />}
       {fillsOffice && contextPanel && (
-        <aside className={panelStyles.ctxAside} style={{ flexBasis: contextWidth.width }}>
+        <aside className={panelStyles.ctxAside} style={{ flexBasis: contextWidth.width }} data-ctx-aside>
           <div className={panelStyles.ctxResize} onPointerDown={contextWidth.onPointerDown} role="separator" aria-orientation="vertical" aria-label="Resize session context" title="Drag to resize" />
           {contextPanel}
         </aside>

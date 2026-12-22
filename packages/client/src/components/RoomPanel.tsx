@@ -1,3 +1,5 @@
+import { useContextLayout } from '../hooks/useContextLayout';
+import { ContextRail } from './ContextRail';
 import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Room } from '../types';
 import panelStyles from './PtyTerminalPanel.module.css';
@@ -60,6 +62,7 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
   const [activeTab, setActiveTab] = useState<Tab>(() => takeRoomTab(room.id) ?? 'room');
   const [contextView, setContextView] = useContextView('overlord.roomContextViews', room.cwd, ROOM_VIEWS);
   const notesFilled = useNotesFilled({ cwd: room.cwd });
+  const [ctxLayout, setCtxLayout] = useContextLayout();
   const notesScope = useNotesScope({ cwd: room.cwd });
   const [prSection, setPrSection] = useState<HTMLElement | null>(null);
   const horizontal = dock !== 'bottom';
@@ -162,8 +165,8 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
 
       {!fillsOffice && <PinBar pins={room.pins} cwd={room.cwd} hide={hiddenPinRefs(undefined, undefined, room.pullRequest?.url)} />}
 
-      <div className={fillsOffice ? styles.tabsWithContext : styles.tabsPlain}>
-      <div className={styles.tabsColumn}>
+      <div className={fillsOffice ? styles.tabsWithContext : styles.tabsPlain} data-ctx-layout={fillsOffice ? ctxLayout : undefined}>
+      <div className={styles.tabsColumn} data-ctx-main>
       {/* Tab bar */}
       <div className={styles.tabBar}>
         {TABS.map(t => (
@@ -202,9 +205,10 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
         )}
       </div>
       </div>{/* tabsColumn */}
+      {fillsOffice && <ContextRail layout={ctxLayout} onChange={setCtxLayout} />}
       {fillsOffice && (
         // Room context: branch and PR, then the room's pins.
-        <aside className={styles.contextColumn} aria-label="Room context">
+        <aside className={styles.contextColumn} aria-label="Room context" data-ctx-aside>
           <ContextViewSwitch tabs={ROOM_TABS} view={contextView} onChange={setContextView} filled={{ notes: notesFilled.room || notesFilled.global }}
             sub={contextView === 'notes' && <NotesScopeRow {...notesScope} filled={notesFilled} />} />
           {contextView === 'notes' && <NotesBody scope={notesScope.scope} cwd={room.cwd} />}

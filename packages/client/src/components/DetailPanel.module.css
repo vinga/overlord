@@ -4867,3 +4867,4 @@ select.langChip option { color: #111; }
 
 .stateBarReasonLink { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .stateBarReasonLink:hover { opacity: 1; }
+.presenting [data-ctx-rail] { display: none; }

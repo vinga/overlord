@@ -398,3 +398,10 @@ a.inlinePrRef[data-pr-ref],
 .viewStub .viewStubGo:hover { background: rgba(255, 255, 255, 0.14); }
 .viewStub[open] > summary { border-bottom: 1px dashed rgba(255, 255, 255, 0.14); }
 .viewStub .viewStubBody { padding: 6px 10px; }
+
+/* Context layout (hooks/useContextLayout): the panel row carries
+   data-ctx-layout; its middle data-ctx-main, its right column data-ctx-aside.
+   Hidden parts stay mounted, so drafts, scroll and terminals survive. */
+[data-ctx-layout="context"] > [data-ctx-main] { display: none !important; }
+[data-ctx-layout="context"] > [data-ctx-aside] { flex: 1 1 auto !important; max-width: none !important; }
+[data-ctx-layout="main"] > [data-ctx-aside] { display: none !important; }

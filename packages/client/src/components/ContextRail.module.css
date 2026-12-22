@@ -1,0 +1,42 @@
+.rail {
+  flex: 0 0 22px;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  background: #101019;
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.btn {
+  position: relative;
+  width: 18px;
+  height: 30px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.7);
+  font: 600 16px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.btn:hover,
+.btn:focus-visible {
+  background: rgba(212, 175, 55, 0.22);
+  border-color: rgba(212, 175, 55, 0.6);
+  color: #fde68a;
+}
+
+.dot {
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #a78bfa;
+}
