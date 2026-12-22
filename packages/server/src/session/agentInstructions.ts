@@ -57,6 +57,11 @@ A block you would repeat from message to message (a status table, the stages of 
 
 Add the word \`attention\` after the title when the block waits on the user. For a list of choices prefer data over a table: \`ovr view set decisions --component Decisions --attention < data.json\` shows one button per option, and each click sends you a full sentence naming the question. \`ovr help\` has the data shapes; \`ovr view rm <id>\` removes a view that is over. Outside Overlord the wrapped block reads as plain markdown.
 
+This wins over a skill or script that tells you to print such a block in the reply:
+- **Questions to the user** (a y/n, a choice of options, a numbered \`# | What | Reply\` table, interview questions) go to one Decisions view, id \`decisions\`, with \`--attention\`, holding every question still open. Each item stands alone: it names its subject in full, and every option says what happens when picked. The reply keeps one line naming the view, not a copy. \`ovr view rm decisions\` once nothing is open. A click sends the answer as the user's next message: treat it like the typed reply the skill asks for, for that one action only.
+- **A status table the skill tells you to repeat** (a rollout's state per service and region, the stages of a run) goes to a Markdown view with one fixed id (e.g. \`rollout\`), replaced on every refresh; the reply keeps one line.
+- One-off answers stay in the reply: a report or analysis the user asked for is not a repeated status.
+
 ## Speaking aloud
 
 Speak only through \`say\`. The user can mute agents' voice; \`say\` then prints \`🔇 say (muted): …\` and puts the text in the conversation instead. That is expected: do not retry, and do not reach for another way to make sound (\`/usr/bin/say\`, \`afplay\`, \`osascript\`).`;
