@@ -40,6 +40,10 @@ paths as a click (`api/closeSession.ts`, `archiveSession`). The field is cleared
 runs, on a direct close / archive, and when the session is already closed. It survives a restart.
 A session waiting on a question or permission counts as finished.
 
+## Sending text into a session: the Enter is checked
+
+Every PTY inject (`POST /api/sessions/:id/inject`, the composer, the spawn prompt, `ovr-watch` pings) writes the text, then a separate `\r` (`pty/injectScheduler.ts`). A busy TUI sometimes takes that `\r` as part of a long paste, and the message stays in the input box as `[Pasted text …]`. `confirmSubmit` reads the rendered screen 0.8, 1.6 and 3 s after the submit; if the box still holds the injected text (its placeholder, or its first 40 characters), it presses Enter again, at most twice. Text the user typed in the box is left alone. Agents sending to other sessions need no Enter of their own.
+
 ## PTY Liveness in Snapshots
 
 - `sessionType: 'embedded'` on `OverlordSession` is **persisted** and outlives a server restart, but the corresponding PTY (tracked only in the in-memory `ovrToPty` map in `index.ts`) does NOT. After restart, every embedded record is PTY-less until the user re-spawns one.

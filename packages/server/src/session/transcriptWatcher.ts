@@ -12,6 +12,7 @@ import { closeOrRemoveReplaced, linkPtyToOvr } from './sessionEventHandlers.js';
 import { log } from '../logger.js';
 import { flushProgressNotifications } from './progressNotify.js';
 import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
+import { readGridText } from '../pty/screenGrid.js';
 
 export interface TranscriptWatcherContext {
   stateManager: StateManager;
@@ -352,6 +353,9 @@ export function startTranscriptWatcher(ctx: TranscriptWatcherContext): void {
           () => { /* deferred failure — the card itself still shows the end */ },
           text,
           shouldUseExtraEnter(text),
+          undefined,
+          undefined,
+          () => readGridText(ptyId),
         );
         return true;
       },

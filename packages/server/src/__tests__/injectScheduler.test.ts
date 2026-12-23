@@ -3,6 +3,9 @@ import {
   shouldUseExtraEnter,
   scheduleInject,
   computeFirstEnterDelay,
+  inputBoxText,
+  needsResubmit,
+  confirmSubmit,
   bracketForPty,
 } from '../pty/injectScheduler.js';
 
@@ -202,5 +205,52 @@ describe('scheduleInject', () => {
     scheduleInject(write, () => true, vi.fn(), 'hello', false);
     vi.runAllTimers();
     expect(write).toHaveBeenCalledOnce();
+  });
+});
+
+describe('submit confirmation', () => {
+  const box = (content: string) => [
+    'some output',
+    '────────────────────────────────────── ___OVR:pty-1 ─',
+    `❯ ${content}`,
+    '────────────────────────────────────────────────────',
+    '  ⏵⏵ bypass permissions on',
+  ].join('\n');
+
+  it('reads the input box', () => {
+    expect(inputBoxText(box('hello'))).toBe('hello');
+    expect(inputBoxText(box(''))).toBe('');
+    expect(inputBoxText('no box here')).toBeNull();
+  });
+
+  it('flags a long message left as pasted text', () => {
+    const text = 'line one\nline two';
+    expect(needsResubmit(box('[Pasted text #1 +2 lines]'), text)).toBe(true);
+    expect(needsResubmit(box(''), text)).toBe(false);
+  });
+
+  it('flags its own text, but not what the user typed', () => {
+    expect(needsResubmit(box('please check the build'), 'please check the build')).toBe(true);
+    expect(needsResubmit(box('something else'), 'please check the build')).toBe(false);
+    expect(needsResubmit(box('[Pasted text #1 +40 lines]'), 'short')).toBe(false);
+  });
+
+  it('resends Enter while the text stays in the box, at most twice', () => {
+    vi.useFakeTimers();
+    const write = vi.fn(() => true);
+    confirmSubmit(() => box('[Pasted text #1 +3 lines]'), write, () => true, 'a\nb\nc', [10, 20, 30]);
+    vi.advanceTimersByTime(100);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledWith('\r');
+    vi.useRealTimers();
+  });
+
+  it('does nothing once the box is empty', () => {
+    vi.useFakeTimers();
+    const write = vi.fn(() => true);
+    confirmSubmit(() => box(''), write, () => true, 'a\nb', [10, 20, 30]);
+    vi.advanceTimersByTime(100);
+    expect(write).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

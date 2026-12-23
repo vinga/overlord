@@ -12,7 +12,7 @@ import { log } from '../logger.js';
 import { focusBridgeWindow } from '../pty/windowFocus.js';
 import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
-import { serializeGrid } from '../pty/screenGrid.js';
+import { serializeGrid, readGridText } from '../pty/screenGrid.js';
 import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
 import { AGY_BIN, antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
 import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog as hasShellHistory } from '../pty/shellHistoryLog.js';
@@ -995,6 +995,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
             },
             text,
             extraEnter,
+            undefined,
+            undefined,
+            () => readGridText(ptyId),
           );
           return;
         }

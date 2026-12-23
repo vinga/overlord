@@ -1028,6 +1028,9 @@ export function registerApiRoutes(
                 () => { /* deferred failure — nothing left to fall back to from here */ },
                 text,
                 shouldUseExtraEnter(text),
+                undefined,
+                undefined,
+                () => readGridText(ptyId),
               );
               injected = true;
             }

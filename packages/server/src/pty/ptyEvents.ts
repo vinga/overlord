@@ -62,6 +62,9 @@ function injectArmedPrompt(ctx: PtyEventsContext, ptySessionId: string, reason: 
     () => console.warn(`[spawn:inject] initial prompt write failed pty=${ptySessionId.slice(0, 12)}`),
     armed.text,
     armed.extraEnter,
+    undefined,
+    undefined,
+    () => readGridText(ptySessionId),
   );
 }
 

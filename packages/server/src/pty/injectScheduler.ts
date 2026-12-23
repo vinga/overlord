@@ -74,24 +74,98 @@ export function scheduleInject(
   extraEnter: boolean,
   autoSelectMs = 400,
   submitMs = 300,
+  readScreen?: () => string | null,
 ): void {
   if (!write(bracketForPty(text, extraEnter))) {
     onWriteFail(text, true);
     return;
   }
   const firstDelay = computeFirstEnterDelay(text, extraEnter, autoSelectMs);
+  const confirm = (): void => {
+    if (readScreen) confirmSubmit(readScreen, write, isAlive, text);
+  };
   setTimeout(() => {
     if (!isAlive()) return;
     if (!write('\r')) {
       onWriteFail('\r', false);
       return;
     }
-    if (!extraEnter) return;
+    if (!extraEnter) { confirm(); return; }
     setTimeout(() => {
       if (!isAlive()) return;
-      if (!write('\r')) onWriteFail('\r', false);
+      if (!write('\r')) { onWriteFail('\r', false); return; }
+      confirm();
     }, submitMs);
   }, firstDelay);
+}
+
+const RULE_RE = /^\s*─{8,}/;
+
+/**
+ * The text in Claude Code's input box on a rendered screen: the last `❯` line
+ * and its continuation lines, up to the rule under the box. Null when the
+ * screen has no such box (another provider, a menu on screen).
+ */
+export function inputBoxText(screen: string): string | null {
+  const lines = screen.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trimStart().startsWith('❯')) continue;
+    const box: string[] = [lines[i].trimStart().slice(1)];
+    let closed = false;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (RULE_RE.test(lines[j])) { closed = true; break; }
+      box.push(lines[j]);
+    }
+    if (!closed || i === 0 || !RULE_RE.test(lines[i - 1])) return null;
+    return box.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  return null;
+}
+
+/**
+ * True when the injected `text` still sits unsent in the input box: shown as
+ * the TUI's `[Pasted text …]` placeholder (long or multi-line text), or as its
+ * own first characters. Text the user typed there is left alone.
+ */
+export function needsResubmit(screen: string, text: string): boolean {
+  const box = inputBoxText(screen);
+  if (!box) return false;
+  if (box.includes('[Pasted text')) return text.includes('\n') || text.length > 200;
+  const head = text.replace(/\s+/g, ' ').trim().slice(0, 40);
+  return head.length > 0 && box.slice(0, head.length) === head;
+}
+
+/** When the screen is read after the submit, in ms; an Enter is resent at most twice. */
+export const CONFIRM_SUBMIT_DELAYS = [800, 1600, 3000];
+const MAX_RESUBMITS = 2;
+
+/**
+ * Checks after an inject's submit that the text really left the input box, and
+ * presses Enter again if it did not. A busy TUI sometimes takes the submit as
+ * part of the paste, so the message sits in the box until someone presses
+ * Enter by hand; the sender should not have to watch for that.
+ */
+export function confirmSubmit(
+  readScreen: () => string | null,
+  write: (data: string) => boolean,
+  isAlive: () => boolean,
+  text: string,
+  delays: number[] = CONFIRM_SUBMIT_DELAYS,
+): void {
+  let resent = 0;
+  const check = (k: number): void => {
+    if (k >= delays.length || resent >= MAX_RESUBMITS) return;
+    setTimeout(() => {
+      if (!isAlive()) return;
+      const screen = readScreen();
+      if (!screen || !needsResubmit(screen, text)) return;
+      resent++;
+      console.log(`[inject] text still in the input box after submit, Enter resent (${resent})`);
+      write('\r');
+      check(k + 1);
+    }, delays[k] - (k > 0 ? delays[k - 1] : 0));
+  };
+  check(0);
 }
 
 /**
