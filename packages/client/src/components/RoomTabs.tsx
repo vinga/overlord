@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PendingStopPill } from './PendingStopPill';
 import { createPortal } from 'react-dom';
 import type { Room, Session } from '../types';
 import { expandRoom } from '../hooks/useRoomCollapsed';
@@ -75,6 +76,7 @@ interface SessionDot {
   /** Group (tag) it is filed under in this list. */
   group?: string;
   starred?: boolean;
+  pendingStop?: { action: 'close' | 'archive' };
 }
 
 /** A row of the virtual "Starred" room: a dot plus the room it lives in. */
@@ -124,6 +126,7 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
       ...(matchSnippets?.[s.sessionId]?.length ? { snippets: matchSnippets[s.sessionId] } : {}),
       ...(s.group ? { group: s.group } : {}),
       ...(s.starred ? { starred: true } : {}),
+      ...(s.pendingStop ? { pendingStop: s.pendingStop } : {}),
     });
   }
   return out;
@@ -505,7 +508,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                   >
                     <span className={styles.statusDot} aria-hidden="true" />
                     <MarqueeText className={styles.sessionName} text={d.name} />
-                    {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                    {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
                     {starToggle(d)}
                   </button>
                 ))}
@@ -609,7 +612,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
                   <MarqueeText className={styles.sessionName} text={d.name} />
-                  {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}
+                  {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
                   {starToggle(d)}
                 </button>
                 {d.sources && (

@@ -246,6 +246,8 @@ interface Session {
   group?: string;
   /** Starred by the user: also listed in the virtual "Starred" room. Unset = not starred. */
   starred?: boolean;
+  /** Close / archive asked for while it was working: runs once it stops working. */
+  pendingStop?: { action: 'close' | 'archive'; at: number };
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;

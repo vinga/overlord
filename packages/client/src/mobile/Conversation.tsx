@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { renderMarkdown } from '../lib/renderMarkdown';
 import { withViewStubs, clickedViewGo } from '../lib/viewMarker';
 import { showOrRestoreView } from '../lib/viewChips';
+import { requestStop } from '../lib/stopRequest';
+import { PendingStopPill } from '../components/PendingStopPill';
 import { clickedAskPrompt, markUsedAskLinks } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
@@ -407,13 +409,19 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
 
   // Close ends the agent's process; the conversation stays, as a closed
   // session that can be resumed. Archive takes it out of the room.
+  // Still working → ask first: now, or when it finishes.
   const closeSession = useCallback(() => {
-    if (session) sendMessage({ type: 'session:close', sessionId: session.sessionId });
+    if (!session) return;
+    const sessionId = session.sessionId;
+    requestStop(session, { sessionId, name: session.proposedName, action: 'close', now: () => sendMessage({ type: 'session:close', sessionId }) });
   }, [session, sendMessage]);
   const archiveSession = useCallback(async () => {
     if (!session) return;
-    try { await fetch(`/api/archive/${session.sessionId}`, { method: 'POST' }); } catch { /* offline */ }
-    onBack();
+    const sessionId = session.sessionId;
+    requestStop(session, {
+      sessionId, name: session.proposedName, action: 'archive',
+      now: () => { void fetch(`/api/archive/${sessionId}`, { method: 'POST' }).catch(() => { /* offline */ }).then(() => onBack()); },
+    });
   }, [session, onBack]);
 
   // Resume: same message as the desktop's resume button. `resuming` holds the
@@ -455,6 +463,7 @@ export function Conversation({ row, loading, connected, sendMessage, onBack, onA
           </div>
         </div>
         <SessionStarButton key={session.sessionId} sessionId={session.sessionId} starred={!!session.starred} onConfirmed={onStarChanged} />
+        <PendingStopPill sessionId={session.sessionId} pending={session.pendingStop} />
       </header>
       <div className={styles.conversationViewport}>
 

@@ -330,6 +330,9 @@ export interface Session {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
+  /** Close or archive requested while it was working: runs once it stops
+   *  working (session/pendingStop.ts). Unset = none. */
+  pendingStop?: { action: 'close' | 'archive'; at: number };
   /** Pinned links, from the OverlordSession record. */
   pins?: Pin[];
   /** Pinned views, from the OverlordSession record. */
@@ -505,6 +508,9 @@ export interface OverlordSession {
   /** Starred by the user: also listed in the virtual "Starred" room above the
    *  room chips, on every device. Unset = not starred. */
   starred?: boolean;
+  /** Close or archive requested while it was working: runs once it stops
+   *  working (session/pendingStop.ts). Unset = none. */
+  pendingStop?: { action: 'close' | 'archive'; at: number };
   proposedName?: string;
 
   /** Atomic unit — currentSessionId and history must stay in sync. */

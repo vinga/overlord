@@ -35,6 +35,8 @@ import { ViewStack } from './views/ViewStack';
 import { BACKGROUND_VIEW_ID } from './views/viewModel';
 import { VIEW_FOCUS_EVENT, clickedViewGo } from '../lib/viewMarker';
 import { showOrRestoreView } from '../lib/viewChips';
+import { isBusy } from '../lib/stopRequest';
+import { PendingStopPill } from './PendingStopPill';
 import { ConversationPinner, pinToSession } from './ConversationPinner';
 import { RoomFilesPanel } from './RoomFilesPanel';
 import { useResizableWidth } from '../hooks/useResizableWidth';
@@ -1362,7 +1364,7 @@ const currentDisplayName =
                         } : undefined}
                         onResume={onResumeSession}
                         onClose={onCloseSession && selectedSession.state !== 'closed' ? () => onCloseSession(selectedSession.sessionId) : undefined}
-                        onArchive={onArchiveSession ? () => { onArchiveSession(selectedSession.sessionId); onClose(); } : undefined}
+                        onArchive={onArchiveSession ? () => { const busy = isBusy(selectedSession.state); onArchiveSession(selectedSession.sessionId); if (!busy) onClose(); } : undefined}
                         // "New session here" lives in the header toolbar (Fast session), not here.
                         onNewSession={!contextPanel && onFastSession && room ? () => onFastSession(room) : undefined}
                         getConversationText={() => conversationText(mergedFeed)}
@@ -1735,6 +1737,7 @@ const currentDisplayName =
                           </span>
                         )}
                         <h2 className={styles.sessionName} onClick={startEdit} title="Click to rename">{currentDisplayName}</h2>
+                        <PendingStopPill sessionId={selectedSession.sessionId} pending={selectedSession.pendingStop} />
                         {selectedSession.roomCwd && selectedSession.roomCwd !== selectedSession.cwd && (
                           <span
                             className={styles.movedHint}

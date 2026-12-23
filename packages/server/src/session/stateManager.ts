@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import type { PendingStopAction } from './pendingStop.js';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
@@ -3190,6 +3191,7 @@ export class StateManager {
       out.deskSpan = overlord.deskSpan;
       out.group = overlord.group;
       if (overlord.starred) out.starred = true;
+      if (overlord.pendingStop) out.pendingStop = overlord.pendingStop;
       out.pins = overlord.pins;
       out.views = overlord.views;
       const waiting = viewAttentionCount(overlord.views);
@@ -3432,6 +3434,17 @@ export class StateManager {
     if (!rec && live) rec = sessionStore.ensureFromLive(live);
     if (!rec) return false;
     sessionStore.patch(rec.overlordId, { starred: starred || undefined });
+    this.onChange();
+    return true;
+  }
+
+  /** Ask to close / archive a session once it stops working; null cancels. */
+  setPendingStop(sessionId: string, action: PendingStopAction | null): boolean {
+    let rec = sessionStore.getBySessionId(sessionId) ?? sessionStore.getByOverlordId(sessionId);
+    const live = this.sessions.get(sessionId);
+    if (!rec && live) rec = sessionStore.ensureFromLive(live);
+    if (!rec) return false;
+    sessionStore.patch(rec.overlordId, { pendingStop: action ? { action, at: Date.now() } : undefined });
     this.onChange();
     return true;
   }

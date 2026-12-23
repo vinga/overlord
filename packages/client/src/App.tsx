@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { requestStop } from './lib/stopRequest';
+import { StopWhileWorkingDialog } from './components/StopWhileWorkingDialog';
 import { useArchiveCounts } from './hooks/useArchiveCounts';
 import { useOfficeData } from './hooks/useOfficeData';
 import { useTerminal } from './hooks/useTerminal';
@@ -853,8 +855,18 @@ export function App() {
     sendMessage({ type: 'session:delete', sessionId });
   }
 
+  /** A session in the snapshot by sessionId or overlordId. */
+  function findSnapshotSession(id: string): Session | undefined {
+    for (const room of snapshot?.rooms ?? []) {
+      const s = room.sessions.find(x => x.sessionId === id || x.overlordId === id);
+      if (s) return s;
+    }
+    return undefined;
+  }
+
   function handleCloseSession(sessionId: string) {
-    sendMessage({ type: 'session:close', sessionId });
+    const s = findSnapshotSession(sessionId);
+    requestStop(s, { sessionId, name: s?.proposedName, action: 'close', now: () => sendMessage({ type: 'session:close', sessionId }) });
   }
 
   function handleCloneSession(sessionId: string) {
@@ -903,7 +915,8 @@ export function App() {
   }
 
   function handleArchiveSession(sessionId: string) {
-    fetch(`/api/archive/${sessionId}`, { method: 'POST' }).catch(console.error);
+    const s = findSnapshotSession(sessionId);
+    requestStop(s, { sessionId, name: s?.proposedName, action: 'archive', now: () => { fetch(`/api/archive/${sessionId}`, { method: 'POST' }).catch(console.error); } });
   }
 
   function buildArchivedSession(entry: ArchiveEntry, activityFeed: Session['activityFeed']): Session {
@@ -1034,6 +1047,7 @@ export function App() {
         }}
       />
       {showStats && <StatsModal onClose={() => setShowStats(false)} />}
+      <StopWhileWorkingDialog />
       {showSettings && snapshot?.settings && (
         <SettingsModal
           settings={snapshot.settings}

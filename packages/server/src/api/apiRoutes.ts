@@ -56,6 +56,8 @@ import { artifactStore } from '../artifacts/artifactStore.js';
 import type { Artifact, ArtifactChangedEvent, ArtifactKind, ArtifactStatus } from '../artifacts/types.js';
 import { WORKER_ICONS, isWorkerIcon, isDeskSpan } from '../types.js';
 import { killProcessTree } from '../pty/processTree.js';
+import { closeSessionNow } from './closeSession.js';
+import { isPendingStopAction, stepPendingStop, PENDING_STOP_CHECK_MS } from '../session/pendingStop.js';
 import { resolveAllowedPath } from './pathGuard.js';
 import { resolvePathCandidates } from './pathCandidates.js';
 import { getProgressCards, getProgressHistory, ingestPushed } from '../session/progressStore.js';
@@ -2501,8 +2503,40 @@ export function registerApiRoutes(
     })();
   });
   app.post('/api/archive/:sessionId', (req, res) => {
+    stateManager.setPendingStop(req.params.sessionId, null);
     void archiveSession(req.params.sessionId).then(r => res.status(r.status).json(r.body));
   });
+
+  // Close / archive when it finishes: PUT /api/sessions/:sessionId/pending-stop
+  // { action: 'close' | 'archive' | null }. A light check every 2 s, only over
+  // records that carry a request, runs it once the session stops working.
+  app.put('/api/sessions/:sessionId/pending-stop', express.json(), (req, res) => {
+    const action = req.body?.action;
+    if (action !== null && !isPendingStopAction(action)) { res.status(400).json({ error: 'action must be close, archive or null' }); return; }
+    if (!stateManager.setPendingStop(req.params.sessionId, action)) { res.status(404).json({ error: 'session not found' }); return; }
+    res.json({ ok: true });
+  });
+  const pendingIdle = new Map<string, number>();
+  const checkPendingStops = () => {
+    for (const rec of sessionStore.listActive()) {
+      const pending = rec.pendingStop;
+      if (!pending) { pendingIdle.delete(rec.overlordId); continue; }
+      const live = stateManager.getActiveClaudeByOvr(rec.overlordId);
+      const step = stepPendingStop(live?.state, pendingIdle.get(rec.overlordId) ?? 0);
+      if (step.kind === 'wait') { pendingIdle.set(rec.overlordId, step.idle); continue; }
+      pendingIdle.delete(rec.overlordId);
+      // Clear first: the stop runs once, whatever happens next.
+      stateManager.setPendingStop(rec.overlordId, null);
+      if (step.kind === 'drop' || !live) continue;
+      log('info', `Session ${pending.action} when finished`, { sessionId: live.sessionId, sessionName: live.proposedName });
+      if (pending.action === 'close') {
+        closeSessionNow({ stateManager, ptyManager, ovrToPty, ptyToOvr }, live.sessionId);
+      } else {
+        void archiveSession(live.sessionId);
+      }
+    }
+  };
+  setInterval(checkPendingStops, PENDING_STOP_CHECK_MS).unref();
 
   // Archive: unarchive — restore transcript into ~/.claude/projects and drop the entry
   const unarchiveSession = (sessionId: string): { status: number; body: Record<string, unknown> } => {

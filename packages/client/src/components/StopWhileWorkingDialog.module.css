@@ -1,0 +1,38 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.dialog {
+  width: min(480px, 100%);
+  background: #16161d;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 20px 22px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  font-family: 'Inter', system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.92);
+}
+.title { font-size: 17px; font-weight: 600; margin-bottom: 8px; }
+.text { font-size: 15px; line-height: 1.5; color: rgba(255, 255, 255, 0.75); margin: 0 0 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.actions button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font: 600 15px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.primary { background: #7c3aed; color: #fff; }
+.primary:hover { background: #8b5cf6; }
+.danger { background: transparent; color: #fca5a5; border-color: rgba(248, 113, 113, 0.5) !important; }
+.danger:hover { background: rgba(248, 113, 113, 0.12); }
+.ghost { background: transparent; color: rgba(255, 255, 255, 0.75); border-color: rgba(255, 255, 255, 0.18) !important; }
+.ghost:hover { background: rgba(255, 255, 255, 0.06); }
+.actions button:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 2px; }

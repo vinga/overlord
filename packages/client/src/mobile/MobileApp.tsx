@@ -13,6 +13,7 @@ import { useSessionSwipe, swipeDestination } from './useSessionSwipe';
 import { useMobileNetwork, mobileUpdateInterval, readNetworkMode, type NetworkMode } from './useMobileNetwork';
 import { UpdateSettings, readUpdateSeconds, readAutoUpdates } from './UpdateSettings';
 import styles from './mobile.module.css';
+import { StopWhileWorkingDialog } from '../components/StopWhileWorkingDialog';
 
 const NO_ROOMS: Room[] = [];
 const NO_ORDER: string[] = [];
@@ -180,6 +181,7 @@ export default function MobileApp() {
 
   return (
     <div className={styles.app} {...swipe}>
+      <StopWhileWorkingDialog />
       {!connected && (
         <div className={styles.banner} role="status">
           {connecting ? 'Connecting to the laptop…' : 'No connection to the laptop. Retrying…'}

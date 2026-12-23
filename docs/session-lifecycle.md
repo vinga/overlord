@@ -27,6 +27,19 @@
 - **Global cleanup** (Settings → General → Cleanup, `client/src/components/CleanupSettings.tsx`): the same two deletes across every room, plus "Archive old sessions". Its candidates come from `GET /api/cleanup/stale-sessions?days=N` (`selectStaleSessions` in `server/src/session/staleSessions.ts`): `closed`, no live PTY, not a note, transcript mtime older than N days; unknown age is never selected. Each action previews the list per room before a second click runs it, through the existing per-item endpoints (archive 2 at a time). Manual only.
 - Archiving a `closed` session never signals its recorded pid — the process is gone and the pid may have been reused.
 
+## Close / archive when it finishes
+
+Close or Archive on a session that is `working` / `thinking` asks first (`StopWhileWorkingDialog`,
+`lib/stopRequest.ts`; desktop and phone): **now**, **when it finishes**, or cancel. Idle and
+waiting sessions close or archive at once, as before. "When it finishes" stores
+`OverlordSession.pendingStop { action, at }` (`PUT /api/sessions/:id/pending-stop`, `null`
+cancels); the header shows "Closes / Archives when done ✕", the sidebar row a ⏻. A 2 s check in
+`apiRoutes` over records with a request (`session/pendingStop.ts`) runs it once the session is
+not working for 2 checks in a row — `waiting` flickers between tool calls — through the same
+paths as a click (`api/closeSession.ts`, `archiveSession`). The field is cleared before the stop
+runs, on a direct close / archive, and when the session is already closed. It survives a restart.
+A session waiting on a question or permission counts as finished.
+
 ## PTY Liveness in Snapshots
 
 - `sessionType: 'embedded'` on `OverlordSession` is **persisted** and outlives a server restart, but the corresponding PTY (tracked only in the in-memory `ovrToPty` map in `index.ts`) does NOT. After restart, every embedded record is PTY-less until the user re-spawns one.
