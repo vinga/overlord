@@ -17,7 +17,7 @@ vi.mock('../session/globalSettingsStore.js', () => ({
   globalSettingsStore: { get: () => ({ lazyMcp: stored }) },
 }));
 
-const { withLazyMcpConfig, buildMcpConfig, claudeJsonServerNames } = await import('../pty/lazyMcp.js');
+const { withLazyMcpConfig, buildMcpConfig, claudeJsonServerNames, resolveServerCommand } = await import('../pty/lazyMcp.js');
 
 let tmp: string;
 let binary: string;
@@ -88,7 +88,8 @@ describe('resolveLazyMcp', () => {
 describe('buildMcpConfig', () => {
   it('shared mode points the real server at the shared port and lets the shim launch Chrome', () => {
     const cfg = resolveLazyMcp({ enabled: true });
-    const entry = buildMcpConfig(cfg, '/bin/shim', '/d').mcpServers['chrome-devtools'];
+    const installed = (cmd: string) => (cmd === 'chrome-devtools-mcp' ? '/usr/bin/chrome-devtools-mcp' : null);
+    const entry = buildMcpConfig(cfg, '/bin/shim', '/d', installed).mcpServers['chrome-devtools'];
     expect(entry.command).toBe('/bin/shim');
     const sep = entry.args.indexOf('--');
     const shimArgs = entry.args.slice(0, sep);
@@ -96,6 +97,14 @@ describe('buildMcpConfig', () => {
     expect(shimArgs).toEqual(expect.arrayContaining(['--name', 'chrome-devtools', '--chrome-port', '9223', '--cache', '/d/chrome-devtools.cache.json']));
     expect(shimArgs[shimArgs.indexOf('--chrome-user-data-dir') + 1]).toBe(path.join(tmp, '.cache/overlord-chrome'));
     expect(realArgs).toEqual(['--no-usage-statistics', '--browserUrl', 'http://127.0.0.1:9223']);
+    expect(shimArgs[shimArgs.indexOf('--fix-hint') + 1]).toBe('npm i -g chrome-devtools-mcp');
+  });
+
+  it('runs the default server through npx when it is not installed', () => {
+    const cfg = resolveLazyMcp({ enabled: true });
+    const npxOnly = (cmd: string) => (cmd === 'npx' ? '/usr/bin/npx' : null);
+    const args = buildMcpConfig(cfg, '/bin/shim', '/d', npxOnly).mcpServers['chrome-devtools'].args;
+    expect(args.slice(args.indexOf('--') + 1, args.indexOf('--') + 5)).toEqual(['/usr/bin/npx', '-y', 'chrome-devtools-mcp@latest', '--no-usage-statistics']);
   });
 
   it('isolated mode adds --isolated and no Chrome launch', () => {
@@ -164,5 +173,20 @@ describe('command resolution', () => {
     const cfg = resolveLazyMcp({ enabled: true, servers: { 'chrome-devtools': { command: 'fake-mcp', browser: 'none' } } });
     const args = buildMcpConfig(cfg, '/bin/shim', '/d').mcpServers['chrome-devtools'].args;
     expect(args[args.indexOf('--') + 1]).toBe(path.join(fs.realpathSync(real), 'fake-mcp'));
+  });
+});
+
+describe('resolveServerCommand', () => {
+  const none = () => null;
+  it('not installed and no npx: the bare name, not found, with the install hint', () => {
+    expect(resolveServerCommand('chrome-devtools-mcp', none)).toEqual({ command: 'chrome-devtools-mcp', prefixArgs: [], found: false, fixHint: 'npm i -g chrome-devtools-mcp' });
+  });
+  it('a command Overlord does not know: never rewritten, no hint', () => {
+    const npx = (c: string) => (c === 'npx' ? '/usr/bin/npx' : null);
+    expect(resolveServerCommand('my-mcp', npx)).toEqual({ command: 'my-mcp', prefixArgs: [], found: false });
+  });
+  it('a path: found when the file exists', () => {
+    expect(resolveServerCommand(binary, none)).toMatchObject({ command: binary, found: true });
+    expect(resolveServerCommand(path.join(tmp, 'nope'), none).found).toBe(false);
   });
 });

@@ -17,6 +17,10 @@ import (
 // The test binary doubles as a fake MCP server when FAKE_MCP_SPAWNS is set:
 // it appends a line to that file on every start, so tests can count spawns.
 func TestMain(m *testing.M) {
+	if msg := os.Getenv("FAKE_MCP_CRASH"); msg != "" && os.Getenv("FAKE_MCP_SPAWNS") != "" {
+		fmt.Fprintln(os.Stderr, msg)
+		os.Exit(3)
+	}
 	if log := os.Getenv("FAKE_MCP_SPAWNS"); log != "" {
 		fakeServer(log)
 		return
@@ -81,6 +85,11 @@ type harness struct {
 
 func start(t *testing.T, dir string, chrome *chromeSpec) *harness {
 	t.Helper()
+	return startWith(t, dir, func(c *config) { c.Chrome = chrome })
+}
+
+func startWith(t *testing.T, dir string, tweak func(*config)) *harness {
+	t.Helper()
 	spawns := filepath.Join(dir, "spawns")
 	t.Setenv("FAKE_MCP_SPAWNS", spawns)
 	exe, _ := os.Executable()
@@ -90,10 +99,10 @@ func start(t *testing.T, dir string, chrome *chromeSpec) *harness {
 		Command:     exe,
 		Args:        []string{"-test.run=^$"},
 		CachePath:   filepath.Join(dir, "cache.json"),
-		Chrome:      chrome,
 		InitTimeout: 5 * time.Second,
 		Logf:        func(f string, a ...any) { t.Logf(f, a...) },
 	}
+	tweak(&cfg)
 	h := &harness{t: t, in: inW, out: bufio.NewReader(outR), spawns: spawns, done: make(chan struct{})}
 	go func() {
 		newShim(cfg, outW).run(inR)
@@ -253,5 +262,98 @@ func TestEnsureChromeRefusesTakenPort(t *testing.T) {
 	err := ensureChrome(chromeSpec{Port: port, UserDataDir: t.TempDir(), Path: "/nonexistent/chrome"}, t.Logf)
 	if err == nil || !strings.Contains(err.Error(), "not a debuggable Chrome") {
 		t.Fatalf("want taken-port error, got %v", err)
+	}
+}
+
+// ── Degraded mode ───────────────────────────────────────────────────────────
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	b, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func text(r map[string]any) string {
+	res, _ := r["result"].(map[string]any)
+	content, _ := res["content"].([]any)
+	if len(content) == 0 {
+		return ""
+	}
+	first, _ := content[0].(map[string]any)
+	s, _ := first["text"].(string)
+	return s
+}
+
+func TestMissingCommandExplainsAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "not-installed-yet.exe")
+	h := startWith(t, dir, func(c *config) {
+		c.Name = "chrome-devtools"
+		c.FixHint = "npm i -g chrome-devtools-mcp"
+		c.LogPath = filepath.Join(dir, "shim.log")
+		c.Command = missing
+	})
+	defer h.close()
+
+	// initialize still succeeds, with the diagnosis for the model.
+	h.send(initMsg)
+	r := h.recv()
+	res, _ := r["result"].(map[string]any)
+	instr, _ := res["instructions"].(string)
+	if res == nil || !strings.Contains(instr, "was not found on PATH") || !strings.Contains(instr, "npm i -g chrome-devtools-mcp") || !strings.Contains(instr, "shim.log") {
+		t.Fatalf("initialize: %v", r)
+	}
+	h.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+
+	// tools/list: the one setup_help tool, described by the diagnosis.
+	h.send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	tools := h.recv()["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != setupTool || !strings.Contains(tools[0].(map[string]any)["description"].(string), "not found") {
+		t.Fatalf("tools/list: %v", tools)
+	}
+
+	// A call: an isError result (not a protocol error) holding the fix.
+	h.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"setup_help","arguments":{}}}`)
+	r = h.recv()
+	if r["error"] != nil || r["result"].(map[string]any)["isError"] != true || !strings.Contains(text(r), "call any chrome-devtools tool again") {
+		t.Fatalf("tools/call while missing: %v", r)
+	}
+
+	// The command appears: the next call starts it, the client hears
+	// list_changed, and setup_help says so.
+	exe, _ := os.Executable()
+	copyFile(t, exe, missing)
+	h.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"setup_help","arguments":{}}}`)
+	if n := h.recv(); n["method"] != "notifications/tools/list_changed" {
+		t.Fatalf("want list_changed, got %v", n)
+	}
+	if r = h.recv(); !strings.Contains(text(r), "is running now") {
+		t.Fatalf("setup_help after recovery: %v", r)
+	}
+	// Real tools now, through the live server (and cached for later sessions).
+	h.send(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
+	if r = h.recv(); !strings.HasPrefix(text(r), "pid ") {
+		t.Fatalf("echo after recovery: %v", r)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cache.json")); err != nil {
+		t.Fatalf("cache not written after recovery: %v", err)
+	}
+}
+
+func TestServerCrashingAtStartIsExplained(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FAKE_MCP_CRASH", "boom: missing CHROME_PATH")
+	h := startWith(t, dir, func(c *config) { c.Name = "fake" })
+	defer h.close()
+	h.send(initMsg)
+	r := h.recv()
+	instr, _ := r["result"].(map[string]any)["instructions"].(string)
+	if !strings.Contains(instr, "failed to start") || !strings.Contains(instr, "boom: missing CHROME_PATH") || !strings.Contains(instr, "install it, or correct its command") {
+		t.Fatalf("initialize: %v", r)
 	}
 }

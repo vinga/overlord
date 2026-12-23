@@ -56,8 +56,47 @@ function resolveOnPath(cmd: string): string {
   return cmd;
 }
 
+/** Commands Overlord knows how to install: named in the shim's fix hint, and
+ *  run through `npx -y <pkg>@latest` when they are not installed. */
+const KNOWN_PACKAGES: Record<string, string> = { 'chrome-devtools-mcp': 'chrome-devtools-mcp' };
+
+/** A bare command → its absolute path on PATH, or null. */
+export type CommandLookup = (cmd: string) => string | null;
+const lookupOnPath: CommandLookup = (cmd) => {
+  const found = resolveOnPath(cmd);
+  return found === cmd ? null : found;
+};
+
+export interface ResolvedCommand {
+  /** What the shim runs. */
+  command: string;
+  /** Arguments that go before the server's own (the npx fallback's). */
+  prefixArgs: string[];
+  found: boolean;
+  via?: 'npx';
+  /** Install command for the shim's diagnosis, when Overlord knows one. */
+  fixHint?: string;
+}
+
+/** Where the real server's command lives: as given (a path), on PATH, or for
+ *  a known package through npx. A command the user typed is never rewritten
+ *  beyond that; not found, it goes to the shim as is and the shim explains. */
+export function resolveServerCommand(cmd: string, lookup: CommandLookup = lookupOnPath): ResolvedCommand {
+  const pkg = KNOWN_PACKAGES[cmd];
+  const fixHint = pkg ? `npm i -g ${pkg}` : undefined;
+  if (cmd.includes('/') || cmd.includes('\\')) {
+    const command = expandHome(cmd);
+    return { command, prefixArgs: [], found: fs.existsSync(command), fixHint };
+  }
+  const onPath = lookup(cmd);
+  if (onPath) return { command: onPath, prefixArgs: [], found: true, fixHint };
+  const npx = pkg ? lookup('npx') : null;
+  if (pkg && npx) return { command: npx, prefixArgs: ['-y', `${pkg}@latest`], found: true, via: 'npx', fixHint };
+  return { command: cmd, prefixArgs: [], found: false, fixHint };
+}
+
 /** The shim invocation for one server, as an mcp-config stdio entry. */
-export function shimEntry(name: string, srv: LazyMcpServer, binary: string, dir: string): { type: 'stdio'; command: string; args: string[] } {
+export function shimEntry(name: string, srv: LazyMcpServer, binary: string, dir: string, lookup: CommandLookup = lookupOnPath): { type: 'stdio'; command: string; args: string[] } {
   const realArgs = [...srv.args];
   const shimArgs = [
     '--name', name,
@@ -75,13 +114,15 @@ export function shimEntry(name: string, srv: LazyMcpServer, binary: string, dir:
   } else if (srv.browser === 'isolated') {
     realArgs.push('--isolated');
   }
-  return { type: 'stdio', command: binary, args: [...shimArgs, '--', resolveOnPath(srv.command), ...realArgs] };
+  const real = resolveServerCommand(srv.command, lookup);
+  if (real.fixHint) shimArgs.push('--fix-hint', real.fixHint);
+  return { type: 'stdio', command: binary, args: [...shimArgs, '--', real.command, ...real.prefixArgs, ...realArgs] };
 }
 
-export function buildMcpConfig(cfg: LazyMcpConfig, binary: string, dir: string): { mcpServers: Record<string, ReturnType<typeof shimEntry>> } {
+export function buildMcpConfig(cfg: LazyMcpConfig, binary: string, dir: string, lookup: CommandLookup = lookupOnPath): { mcpServers: Record<string, ReturnType<typeof shimEntry>> } {
   const mcpServers: Record<string, ReturnType<typeof shimEntry>> = {};
   for (const [name, srv] of Object.entries(cfg.servers)) {
-    if (srv.enabled) mcpServers[name] = shimEntry(name, srv, binary, dir);
+    if (srv.enabled) mcpServers[name] = shimEntry(name, srv, binary, dir, lookup);
   }
   return { mcpServers };
 }
@@ -144,6 +185,8 @@ export interface LazyMcpServerStatus {
    *  sessions `--mcp-config` replaces it (verified: only the shim starts);
    *  sessions started elsewhere keep using it. Informational. */
   conflicts: string[];
+  /** The real server's command: what runs, and whether it was found. */
+  command: { resolved: string; found: boolean; via?: 'npx'; fixHint?: string };
 }
 
 export interface LazyMcpStatus {
@@ -205,6 +248,10 @@ export async function getLazyMcpStatus(): Promise<LazyMcpStatus> {
       sessions: shims.length,
       active: shims.filter(p => (childrenOf.get(p.pid) ?? 0) > 0).length,
       conflicts: defined.get(name) ?? [],
+      command: (() => {
+        const r = resolveServerCommand(srv.command);
+        return { resolved: [r.command, ...r.prefixArgs].join(' '), found: r.found, ...(r.via ? { via: r.via } : {}), ...(r.fixHint ? { fixHint: r.fixHint } : {}) };
+      })(),
     };
   }
   return {

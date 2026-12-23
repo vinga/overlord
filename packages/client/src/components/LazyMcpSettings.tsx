@@ -9,6 +9,8 @@ interface ServerStatus {
   sessions: number;
   active: number;
   conflicts: string[];
+  /** Absent from servers older than this field. */
+  command?: { resolved: string; found: boolean; via?: 'npx'; fixHint?: string };
 }
 
 interface Status {
@@ -162,6 +164,21 @@ export function LazyMcpSettings({ settings, onUpdate }: Props) {
                   onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                 />
               </label>
+            )}
+
+            {enabled && s.enabled && s.command && !s.command.found && (
+              <div className={styles.note}>
+                <div className={styles.noteTitle}>Command not found: {s.command.resolved}</div>
+                <div className={styles.noteFoot}>
+                  {s.command.fixHint
+                    ? <>Install it with <code>{s.command.fixHint}</code>, then call any of its tools again in a session.</>
+                    : <>Install it, or point the server at the right command.</>}
+                  {' '}Until then agents get this explanation from the server instead of its tools.
+                </div>
+              </div>
+            )}
+            {enabled && s.enabled && s.command?.via === 'npx' && (
+              <div className={styles.fieldHint}>Not installed; runs through npx: <code>{s.command.resolved}</code></div>
             )}
 
             {enabled && s.enabled && s.conflicts.length > 0 && (

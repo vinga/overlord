@@ -553,9 +553,25 @@ claude ──stdio──▶ overlord-lazy-mcp ──(first tools/call)──▶ 
   Chrome with remote debugging on (chrome://inspect) holds 9222 and 404s
   `/json/version`; the shim reports such a port as taken instead of launching.
   `isolated` → `--isolated`. `none` → args as-is.
+- **When the real server will not start** (not installed, crash at startup),
+  the shim does not fail the connection, it tells the agent what is wrong. `initialize`
+  succeeds with the diagnosis in `instructions`. `tools/list` gives the cached
+  tools, or a single `setup_help` tool whose description is the diagnosis.
+  `tools/call` returns an `isError` result holding it. The diagnosis says what
+  failed (a command missing from PATH, or the exit plus the last stderr lines), the fix (`--fix-hint`,
+  e.g. `npm i -g chrome-devtools-mcp`) and the log path. Every call retries the
+  start. Once it works, the shim sends `notifications/tools/list_changed`, so no reconnect is needed.
+- **Command resolution** (`resolveServerCommand`): a path as given, else PATH.
+  For the default `chrome-devtools-mcp` (a known package), when it is not
+  installed, the shim runs `npx -y chrome-devtools-mcp@latest`. A user-set command is never
+  rewritten.
 - **Status.** `GET /api/lazy-mcp` — one `ps` per request, never on a timer:
   shim count, how many started the real server, cache presence, same-named
-  entries in `~/.claude.json`.
+  entries in `~/.claude.json`, and `command { resolved, found, via?, fixHint? }`.
+  Settings shows "Command not found" with the install hint.
+- **Rebuilding on Windows.** A running `overlord-lazy-mcp.exe` cannot be
+  overwritten, only renamed: build to `.new.exe`, move the old one to `.old.exe`
+  (gitignored), then rename the new one.
 - **Logs.** `~/.claude/overlord/lazy-mcp/<name>.log`, truncated past 1 MiB.
 
 ## Mute agents' voice

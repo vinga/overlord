@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,10 +28,24 @@ import (
 // Without a valid cache the first `initialize` spawns the server at once,
 // fetches the lists, writes the cache and stays a pipe for that session; the
 // next sessions are lazy.
+//
+// When the real server cannot start (not installed, crashes at startup) the
+// shim does not fail the connection: it answers `initialize` with the
+// diagnosis in `instructions`, lists a `setup_help` tool (no cache) or the
+// cached tools, and answers each `tools/call` with an isError result holding
+// the diagnosis and the fix. Every call retries the start; once it works the
+// client gets `notifications/tools/list_changed` and the shim is a pipe again.
 
 const internalPrefix = "__lazy_"
 
 type config struct {
+	// Name of the server, for log lines and the diagnosis.
+	Name string
+	// FixHint is the command that installs the server (from Overlord), e.g.
+	// "npm i -g chrome-devtools-mcp". Empty: a generic hint.
+	FixHint string
+	// LogPath is named in the diagnosis; the log itself goes through Logf.
+	LogPath   string
 	Command   string
 	Args      []string
 	CachePath string
@@ -70,7 +87,15 @@ type shim struct {
 
 	mu    sync.Mutex
 	child *child
+
+	// failure: why the last start failed (nil when running or never tried).
+	failure error
+	// stderrTail: the real server's last stderr lines, for the diagnosis.
+	tailMu     sync.Mutex
+	stderrTail []string
 }
+
+const setupTool = "setup_help"
 
 func newShim(cfg config, out io.Writer) *shim {
 	if cfg.Logf == nil {
@@ -152,7 +177,8 @@ func (s *shim) handle(line []byte) {
 		}
 		result, err := s.activate()
 		if err != nil {
-			s.replyError(m.ID, "lazy-mcp: "+err.Error())
+			s.setFailure(err)
+			s.reply(m.ID, s.degradedInit(line))
 			return
 		}
 		s.reply(m.ID, result)
@@ -174,14 +200,30 @@ func (s *shim) handle(line []byte) {
 		s.reply(m.ID, json.RawMessage(`{}`))
 	case isRequest && s.cachedList(m.Method) != nil:
 		s.reply(m.ID, s.cachedList(m.Method))
+	case isRequest && m.Method == "tools/list" && s.failed() != nil:
+		s.reply(m.ID, s.setupToolList())
 	case isRequest:
 		if s.initReq == nil {
 			s.replyError(m.ID, "lazy-mcp: request before initialize")
 			return
 		}
-		if _, err := s.activate(); err != nil {
-			s.replyError(m.ID, "lazy-mcp: "+err.Error())
+		wasFailed := s.failed() != nil
+		result, err := s.activate()
+		if err != nil {
+			s.setFailure(err)
+			if m.Method == "tools/call" {
+				s.reply(m.ID, toolError(s.diagnosis(err)))
+			} else {
+				s.replyError(m.ID, "lazy-mcp: "+s.diagnosis(err))
+			}
 			return
+		}
+		if wasFailed {
+			s.recovered(result)
+			if m.Method == "tools/call" && callsTool(line, setupTool) {
+				s.reply(m.ID, toolText(s.cfg.Name+" is running now. Its tools are listed again (tools/list_changed); call them directly."))
+				return
+			}
 		}
 		if c := s.live(); c != nil && c.track(m.ID) {
 			c.send(line)
@@ -218,7 +260,7 @@ func (s *shim) activate() (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = logWriter{s.cfg.Logf}
+	cmd.Stderr = stderrSink{s}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", s.cfg.Command, err)
 	}
@@ -432,9 +474,129 @@ func (s *shim) stop() {
 	}
 }
 
-type logWriter struct{ logf func(string, ...any) }
+// stderrSink logs the real server's stderr and keeps its last lines.
+type stderrSink struct{ s *shim }
 
-func (w logWriter) Write(p []byte) (int, error) {
-	w.logf("server: %s", bytes.TrimRight(p, "\n"))
+func (w stderrSink) Write(p []byte) (int, error) {
+	text := strings.TrimRight(string(p), "\n")
+	w.s.cfg.Logf("server: %s", text)
+	w.s.tailMu.Lock()
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			w.s.stderrTail = append(w.s.stderrTail, l)
+		}
+	}
+	if n := len(w.s.stderrTail); n > 5 {
+		w.s.stderrTail = w.s.stderrTail[n-5:]
+	}
+	w.s.tailMu.Unlock()
 	return len(p), nil
+}
+
+// ── Degraded mode: the real server would not start ──────────────────────────
+
+func (s *shim) setFailure(err error) {
+	s.cfg.Logf("start failed: %v", err)
+	s.mu.Lock()
+	s.failure = err
+	s.mu.Unlock()
+}
+
+func (s *shim) failed() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failure
+}
+
+// recovered: a start worked after a failure. Fill a missing cache and tell
+// the client to list the tools again.
+func (s *shim) recovered(initResult json.RawMessage) {
+	s.mu.Lock()
+	s.failure = nil
+	s.mu.Unlock()
+	s.cfg.Logf("recovered")
+	if s.cache == nil {
+		s.fillCache(initResult)
+	}
+	s.write([]byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`))
+}
+
+// diagnosis: what is wrong and how to fix it, in words an agent can act on.
+func (s *shim) diagnosis(err error) string {
+	name := s.cfg.Name
+	if name == "" {
+		name = "MCP"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s MCP server is not running: ", name)
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(&b, "`%s` was not found on PATH.", filepath.Base(s.cfg.Command))
+	} else {
+		fmt.Fprintf(&b, "it failed to start (%v).", err)
+		s.tailMu.Lock()
+		if len(s.stderrTail) > 0 {
+			fmt.Fprintf(&b, " Its last output: %s.", strings.Join(s.stderrTail, " | "))
+		}
+		s.tailMu.Unlock()
+	}
+	if s.cfg.FixHint != "" {
+		fmt.Fprintf(&b, " Fix: run `%s` (or change the command in Overlord → Settings → Integrations → MCP Servers)", s.cfg.FixHint)
+	} else {
+		b.WriteString(" Fix: install it, or correct its command in Overlord → Settings → Integrations → MCP Servers")
+	}
+	fmt.Fprintf(&b, ", then call any %s tool again — it retries the start, no reconnect needed.", name)
+	if s.cfg.LogPath != "" {
+		fmt.Fprintf(&b, " Log: %s", s.cfg.LogPath)
+	}
+	return b.String()
+}
+
+// degradedInit answers initialize when the real server is down: tools only,
+// the diagnosis in instructions (which clients show the model).
+func (s *shim) degradedInit(initReq []byte) json.RawMessage {
+	var req struct {
+		Params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		} `json:"params"`
+	}
+	json.Unmarshal(initReq, &req)
+	version := req.Params.ProtocolVersion
+	if version == "" {
+		version = "2025-06-18"
+	}
+	b, _ := json.Marshal(map[string]any{
+		"protocolVersion": version,
+		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+		"serverInfo":      map[string]any{"name": s.cfg.Name, "version": "unavailable"},
+		"instructions":    s.diagnosis(s.failed()),
+	})
+	return b
+}
+
+func (s *shim) setupToolList() json.RawMessage {
+	b, _ := json.Marshal(map[string]any{"tools": []any{map[string]any{
+		"name":        setupTool,
+		"description": s.diagnosis(s.failed()),
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	}}})
+	return b
+}
+
+func toolText(text string) json.RawMessage {
+	b, _ := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
+	return b
+}
+
+func toolError(text string) json.RawMessage {
+	b, _ := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": true})
+	return b
+}
+
+func callsTool(req []byte, name string) bool {
+	var r struct {
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(req, &r) == nil && r.Params.Name == name
 }

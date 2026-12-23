@@ -18,6 +18,7 @@ func main() {
 	chromePort := flag.Int("chrome-port", 0, "ensure a debuggable Chrome on this port before starting the server (0 = off)")
 	chromeDir := flag.String("chrome-user-data-dir", "", "profile dir for the Chrome started by --chrome-port")
 	chromePath := flag.String("chrome-path", "", "Chrome executable for --chrome-port")
+	fixHint := flag.String("fix-hint", "", "command that installs the server, named in the diagnosis when it will not start")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: overlord-lazy-mcp [flags] -- <command> [args...]\n")
 		flag.PrintDefaults()
@@ -30,7 +31,7 @@ func main() {
 	}
 
 	logf := openLog(*logPath, *name)
-	cfg := config{Command: rest[0], Args: rest[1:], CachePath: *cachePath, Logf: logf}
+	cfg := config{Name: *name, FixHint: *fixHint, LogPath: *logPath, Command: rest[0], Args: rest[1:], CachePath: *cachePath, Logf: logf}
 	if *chromePort > 0 {
 		if *chromeDir == "" || *chromePath == "" {
 			fmt.Fprintln(os.Stderr, "--chrome-port needs --chrome-user-data-dir and --chrome-path")
