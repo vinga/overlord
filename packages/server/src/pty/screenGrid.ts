@@ -34,10 +34,11 @@ const REPLAY_SCROLLBACK = 200; // lines of history included in a reopen repaint
 class ScreenGrid {
   readonly term: Terminal;
   private readonly serializer: InstanceType<typeof SerializeAddon>;
-  constructor() {
+  private disposed = false;
+  constructor(cols = COLS, rows = ROWS) {
     this.term = new Terminal({
-      cols: COLS,
-      rows: ROWS,
+      cols,
+      rows,
       scrollback: SCROLLBACK,
       allowProposedApi: true,
     });
@@ -47,6 +48,12 @@ class ScreenGrid {
 
   write(data: string): void {
     this.term.write(data);
+  }
+
+  /** Queued behind earlier writes: output already received was laid out for the
+   *  old size, so it must be parsed before the size changes. */
+  resize(cols: number, rows: number): void {
+    this.term.write('', () => { if (!this.disposed) this.term.resize(cols, rows); });
   }
 
   /** xterm parses writes on its own async queue, so data written moments ago may
@@ -81,6 +88,7 @@ class ScreenGrid {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.term.dispose();
   }
 }
@@ -92,6 +100,21 @@ export function feedGrid(ptyId: string, data: string): void {
   let g = grids.get(ptyId);
   if (!g) { g = new ScreenGrid(); grids.set(ptyId, g); }
   g.write(data);
+}
+
+/** Give the grid the PTY's size, creating it when no output has arrived yet.
+ *  A grid taller than the PTY keeps rows the TUI never repaints. Sizes that are
+ *  not positive whole numbers are ignored. */
+export function resizeGrid(key: string, cols: number, rows: number): void {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1) return;
+  const g = grids.get(key);
+  if (g) g.resize(cols, rows);
+  else grids.set(key, new ScreenGrid(cols, rows));
+}
+
+/** Resolves once everything fed to the grid so far has been parsed. */
+export async function flushGrid(key: string): Promise<void> {
+  await grids.get(key)?.flush();
 }
 
 /** Serialize a session's rendered screen for terminal replay. Returns null when
