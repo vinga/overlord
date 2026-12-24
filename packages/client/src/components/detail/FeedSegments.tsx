@@ -9,8 +9,9 @@ import { ToolEntry } from './ToolEntry';
 import { ViewChips } from './ViewChips';
 import { buildSegments } from './feedModel';
 import { renderMarkdown } from './markdown';
-import { FoldedHarnessText, UserMessageContent } from './messageParts';
-import { isHarnessText } from '../../lib/harnessText';
+import { FoldedHarnessText, FoldedLongText, UserMessageContent } from './messageParts';
+import { harnessHead, isHarnessText } from '../../lib/harnessText';
+import { isLongText } from '../../lib/longText';
 import { QuestionEntry, parseTaskNotification, questionInputToSet } from './questions';
 import { trimPath } from './statusParts';
 
@@ -115,7 +116,7 @@ export const SYNTHETIC_USER_PREFIXES = [
 ];
 
 export function isSyntheticUserContent(content: string): boolean {
-  const head = content.trimStart();
+  const head = harnessHead(content);
   return SYNTHETIC_USER_PREFIXES.some(p => head.startsWith(p));
 }
 
@@ -378,6 +379,8 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
           const isAfterTools = seg.item.role === 'user' && prevSeg?.type === 'toolGroup';
           // Skill preambles and compaction summaries: long harness text, folded to one line.
           const isSkillDef = seg.item.role === 'user' && isHarnessText(seg.item.content);
+          const isLong = seg.item.role === 'user' && !seg.item.teammateId && isLongText(seg.item.content);
+          const capped = isAfterTools && !isLong;
           return (
             <div
               key={segKey}
@@ -404,12 +407,12 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                   )}
                 </FoldedHarnessText>
               ) : (
-              <div className={`${styles.transcriptBubble} ${isAfterTools ? styles.transcriptBubbleCompact : ''} ${seg.item.teammateId ? styles.transcriptBubbleTeammate : ''}`}>
+              <div className={`${styles.transcriptBubble} ${capped ? styles.transcriptBubbleCompact : ''} ${seg.item.teammateId ? styles.transcriptBubbleTeammate : ''}`}>
                 {seg.item.role === 'assistant' || seg.item.role === 'user' ? (
                   <>
                     {/* The long-message scroll lives on this inner box, not the bubble:
                         a scrolling bubble would clip the tools on its top edge. */}
-                    <div className={isAfterTools ? styles.transcriptBubbleScroll : undefined}>
+                    <div className={capped ? styles.transcriptBubbleScroll : undefined}>
                     {/* A relayed prompt did not come from the user — say who sent it.
                         `content` is already the unwrapped body (see parseTeammateMessage). */}
                     {seg.item.teammateId && (
@@ -420,6 +423,15 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                     )}
                     {isRaw ? (
                       <pre className={styles.rawContent}>{seg.item.content}</pre>
+                    ) : isLong ? (
+                      <FoldedLongText content={seg.item.content}>
+                        <UserMessageContent
+                          content={seg.item.content}
+                          styles={styles}
+                          expandedImages={expandedImagesMap.get(seg.item.content ?? '') ?? new Set()}
+                          onToggleImage={(idx) => toggleImage(seg.item.content ?? '', idx)}
+                        />
+                      </FoldedLongText>
                     ) : seg.item.role === 'user' ? (
                       <UserMessageContent
                         content={seg.item.content}

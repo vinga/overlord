@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, ArtifactStatus, Session } from '../types';
 import { useArtifactsByCwd } from '../hooks/useArtifactsByCwd';
+import { useNotesRefresh } from '../hooks/useNotesRefresh';
 import { DEFAULT_PURGE_DAYS, selectOldPlans } from '../lib/olderThan';
 import { BulkPurge } from './BulkPurge';
 import styles from './RoomDetailsTab.module.css';
@@ -57,6 +58,16 @@ export function RoomDetailsTab({ cwd }: Props) {
       .catch(err => { if (!cancelled) { setError(String(err)); setLoaded(true); } });
     return () => { cancelled = true; };
   }, [cwd]);
+
+  useNotesRefresh({
+    id: cwd,
+    active: loaded,
+    idle: () => !inFlightRef.current && pendingRef.current === null && description === savedRef.current,
+    load: () => fetch(`/api/room-config?cwd=${encodeURIComponent(cwd)}`)
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<{ description?: string }>; })
+      .then(c => c.description ?? ''),
+    apply: v => { savedRef.current = v; setDescription(v); setDescriptionInitial(v); },
+  });
 
   const persist = async (value: string) => {
     if (inFlightRef.current) {

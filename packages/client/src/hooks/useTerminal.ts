@@ -1,5 +1,6 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import { SHELL_HISTORY_TRIMMED_EVENT } from '../lib/shellHistory';
+import { TERMINAL_ERROR_EVENT } from '../lib/providerAvailability';
 import type { SessionProvider, TerminalMessage, TerminalSpawnMode } from '../types';
 
 function decodeBase64(b64: string): Uint8Array {
@@ -11,8 +12,9 @@ function decodeBase64(b64: string): Uint8Array {
 
 export interface UseTerminalResult {
   handleTerminalMessage: (msg: TerminalMessage) => void;
-  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider, group?: string) => void;
+  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider, group?: string, autoTitleWords?: number) => void;
   spawnRawShell: (cwd: string, cols?: number, rows?: number, name?: string, group?: string) => void;
+  installProvider: (provider: SessionProvider, cwd: string, requestId: string) => void;
   restartShell: (sessionId: string, cols?: number, rows?: number) => void;
   resumeSession: (resumeSessionId: string, cwd: string, cols?: number, rows?: number) => void;
   sendInput: (ovrId: string, data: string) => void;
@@ -133,6 +135,14 @@ export function useTerminal(
       if (handler) handler();
     } else if (msg.type === 'terminal:error') {
       console.warn('[terminal:error]', msg.sessionId, msg.message);
+      // A missing provider CLI is refused before any terminal:spawned, so the
+      // spawn intent this client counted never lands — drop it, or the next
+      // spawn would redirect to the wrong session.
+      if (msg.code === 'provider-missing' && pendingLocalSpawnsRef.current > 0) {
+        pendingLocalSpawnsRef.current -= 1;
+      }
+      window.dispatchEvent(new CustomEvent(TERMINAL_ERROR_EVENT, { detail: msg }));
+      if (!msg.sessionId) return;
       setSessionErrors((prev) => {
         const next = new Map(prev);
         next.set(msg.sessionId, msg.message);
@@ -204,9 +214,9 @@ export function useTerminal(
   }, []);
 
   const spawnSession = useCallback(
-    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude', group?: string) => {
+    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude', group?: string, autoTitleWords?: number) => {
       pendingLocalSpawnsRef.current += 1;
-      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider, group });
+      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider, group, autoTitleWords });
     },
     [sendMessage]
   );
@@ -364,6 +374,16 @@ export function useTerminal(
     [sendMessage]
   );
 
+  /** Run a provider's npm install in a visible raw-shell session (opened as the
+   *  active session); `provider:installed` with `requestId` reports the result. */
+  const installProvider = useCallback(
+    (provider: SessionProvider, cwd: string, requestId: string) => {
+      pendingLocalSpawnsRef.current += 1;
+      sendMessage({ type: 'provider:install', provider, cwd, requestId, cols: 100, rows: 30 });
+    },
+    [sendMessage]
+  );
+
   const openNewTerminal = useCallback(
     (cwd: string, name?: string, mode: TerminalSpawnMode = 'bridge', provider: SessionProvider = 'claude') => {
       sendMessage({ type: 'terminal:open-new', cwd, name, mode, provider });
@@ -375,6 +395,7 @@ export function useTerminal(
     handleTerminalMessage,
     spawnSession,
     spawnRawShell,
+    installProvider,
     restartShell,
     resumeSession,
     sendInput,

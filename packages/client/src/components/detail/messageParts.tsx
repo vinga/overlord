@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import styles from '../DetailPanel.module.css';
 import { renderMarkdown } from './markdown';
 import { harnessLabel } from '../../lib/harnessText';
+import { longTextLabel, longTextSize } from '../../lib/longText';
 
 /** Renders user message content, replacing @<path> image references with clickable thumbnails */
 export function UserMessageContent({ content, styles, expandedImages, onToggleImage }: {
@@ -100,6 +101,22 @@ export function ScrollOnClick({ className, children }: { className: string; chil
     >
       {children}
     </div>
+  );
+}
+
+/** A long message of yours: its first line and size, click to unfold the full
+ *  text in the same small scroll box. Sits inside the normal message bubble. */
+export function FoldedLongText({ content, children }: { content: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={`${styles.harnessToggle} ${styles.longTextToggle}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className={styles.harnessChevron} aria-hidden>{open ? '▾' : '▸'}</span>
+        <span className={styles.longTextLabel}>{longTextLabel(content)}</span>
+        <span className={styles.longTextSize}>{longTextSize(content)}</span>
+      </button>
+      {open && <ScrollOnClick className={styles.transcriptBubbleSkillDef}>{children}</ScrollOnClick>}
+    </>
   );
 }
 

@@ -7,7 +7,7 @@ export interface FeedStep {
   isError: boolean;
 }
 
-import { isHarnessText } from '../lib/harnessText';
+import { harnessHead, isHarnessText } from '../lib/harnessText';
 
 export { isHarnessText };
 
@@ -35,7 +35,7 @@ const SYNTHETIC_USER_PREFIXES = [
 ];
 
 export function isSyntheticUser(content: string): boolean {
-  const head = content.trimStart();
+  const head = harnessHead(content);
   return SYNTHETIC_USER_PREFIXES.some(p => head.startsWith(p));
 }
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { OfficeSnapshot, TerminalMessage } from '../types';
+import { PROVIDER_INSTALLED_EVENT, setProviderAvailability, type ProviderAvailability } from '../lib/providerAvailability';
 import { shareSnapshot } from '../lib/shareSnapshot';
 import { settleStates } from '../lib/settleStates';
 import { wsUrl } from '../lib/wsUrl';
@@ -146,6 +147,11 @@ export function useOfficeData(onTerminalMessage?: (msg: TerminalMessage) => void
             if (onTerminalMessageRef.current) {
               onTerminalMessageRef.current(data as unknown as TerminalMessage);
             }
+          } else if (data.type === 'provider:availability') {
+            setProviderAvailability((data as unknown as { availability?: ProviderAvailability }).availability);
+          } else if (data.type === 'provider:installed') {
+            setProviderAvailability((data as unknown as { availability?: ProviderAvailability }).availability);
+            window.dispatchEvent(new CustomEvent(PROVIDER_INSTALLED_EVENT, { detail: data }));
           } else if (data.type === 'archive:added') {
             const detail = (data as unknown as { entry?: { roomId?: string } }).entry;
             window.dispatchEvent(new CustomEvent('archive:changed', { detail: { roomId: detail?.roomId } }));

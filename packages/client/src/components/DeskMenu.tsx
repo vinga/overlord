@@ -10,9 +10,11 @@ import { putStar } from '../lib/sessionStar';
 import { continueSession } from '../lib/sessionContinuation';
 import { MergeSessionPicker } from './MergeSessionPicker';
 
-/** Session burger menu — shared by the desk card (Room) and the detail panel header. */
-export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22 }: {
-  onDelete: () => void; onClone?: () => void; onClear?: () => void; onArchive?: () => void; onClose?: () => void;
+/** Session menu — shared by the desk card (Room), the panel headers and the
+ *  room list's rows. With `at` it has no button of its own: it is open from the
+ *  start at that point, and `onDismiss` tells the owner to unmount it. */
+export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22, at, onDismiss, confirmDelete = false }: {
+  onDelete?: () => void; onClone?: () => void; onClear?: () => void; onArchive?: () => void; onClose?: () => void;
   /** Starts the session again after "Clear older than…" stopped it. Without it
    *  the items show for closed sessions only. */
   onResume?: (sessionId: string, cwd: string) => void;
@@ -28,14 +30,27 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   /** Wrapper position; defaults to the desk card's top-right corner. */
   anchorStyle?: React.CSSProperties;
   buttonSize?: number;
+  /** Viewport point to open at (a right-click, or under a row's "⋯"). */
+  at?: { x: number; y: number };
+  onDismiss?: () => void;
+  /** Delete asks for a second click. */
+  confirmDelete?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!at);
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  React.useEffect(() => { if (!open) setDeleteArmed(false); }, [open]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const burgerRef = React.useRef<HTMLButtonElement>(null);
+  const pointRef = React.useRef<HTMLSpanElement>(null);
+  // The colour picker opens from this menu, so the owner must keep it mounted until both are shut.
+  const dismissed = !!at && !open && !appearanceOpen;
+  const onDismissRef = React.useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  React.useEffect(() => { if (dismissed) onDismissRef.current?.(); }, [dismissed]);
   const [copied, setCopied] = useState<'ref' | 'conv' | null>(null);
   const ref = React.useRef<HTMLDivElement>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
-  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
   const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const isRaw = session.sessionType === 'raw';
   const [continueView, setContinueView] = useState(false);
@@ -45,7 +60,7 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   const continuingRef = React.useRef(false);
   const [continueError, setContinueError] = useState<string | null>(null);
   React.useEffect(() => { if (!open) { setContinueView(false); setContinueError(null); } }, [open]);
-  const continueWith = async (provider: 'claude' | 'codex', claudeAuthMode?: 'subscription' | 'api') => {
+  const continueWith = async (provider: 'claude' | 'codex' | 'antigravity', claudeAuthMode?: 'subscription' | 'api') => {
     if (continuingRef.current) return;
     continuingRef.current = true;
     setContinuing(true);
@@ -140,13 +155,18 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
     // The menu is portaled with fixed coords — any scroll or resize would strand it.
     function dismiss(e: Event) {
       if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return;
+      // Opened from the room list: a reply streaming in the conversation beside it is no reason to close.
+      if (e.type === 'scroll' && at && !(e.target as Node).contains(ref.current)) return;
       setOpen(false);
     }
+    function onKey(e: KeyboardEvent) { if (at && e.key === 'Escape') setOpen(false); }
+    document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', handler);
     window.addEventListener('scroll', dismiss, true);
     window.addEventListener('resize', dismiss);
     return () => {
       document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
     };
@@ -155,6 +175,7 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   // Portaled to <body> so no panel/feed stacking context or overflow can cover it.
   // Opens downward; flips upward when the space below is too short.
   React.useLayoutEffect(() => {
+    if (at) return;
     if (!open || !burgerRef.current) { setMenuPos(null); return; }
     const r = burgerRef.current.getBoundingClientRect();
     const right = window.innerWidth - r.right;
@@ -163,6 +184,25 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
       ? { bottom: window.innerHeight - r.top + 4, right }
       : { top: r.bottom + 4, right });
   }, [open]);
+
+  // Opened at a point: kept inside the window by its real size, which changes
+  // as the menu swaps to a picker or its rooms load.
+  React.useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!at || !open || !el) return;
+    const place = () => {
+      const r = el.getBoundingClientRect();
+      const left = Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8));
+      const top = Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8));
+      setMenuPos(prev => (prev?.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, at?.x, at?.y]);
+  const shownPos = at ? (menuPos ?? { left: at.x, top: at.y }) : menuPos;
 
   React.useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
 
@@ -176,8 +216,11 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   const act = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); setOpen(false); fn(); };
 
   return (
-    <div ref={ref} style={anchorStyle ?? { position: 'absolute', top: 4, right: 4, zIndex: 10 }}>
-      <button
+    <div ref={ref} style={at ? { position: 'fixed' } : anchorStyle ?? { position: 'absolute', top: 4, right: 4, zIndex: 10 }}>
+      {at ? ReactDOM.createPortal(
+        <span ref={pointRef} aria-hidden="true" style={{ position: 'fixed', left: at.x, top: at.y, width: 0, height: 0 }} />,
+        document.body,
+      ) : <button
         ref={burgerRef}
         onClick={(e) => { e.stopPropagation(); setOpen(o => !o); }}
         style={{
@@ -196,10 +239,10 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
           <circle cx="6" cy="2" r="1.3"/>
           <circle cx="10" cy="2" r="1.3"/>
         </svg>
-      </button>
-      {open && menuPos && ReactDOM.createPortal(
-        <div ref={menuRef} onMouseDown={(e) => e.stopPropagation()} style={{
-          position: 'fixed', ...menuPos, background: '#1e1e2e',
+      </button>}
+      {open && shownPos && ReactDOM.createPortal(
+        <div ref={menuRef} role="menu" onMouseDown={(e) => e.stopPropagation()} style={{
+          position: 'fixed', ...shownPos, ...(at ? { maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', boxSizing: 'border-box' } : {}), background: '#1e1e2e',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, padding: 4,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)', zIndex: 10000, minWidth: 140,
         }}>
@@ -215,6 +258,8 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
               onClick={(e) => { e.stopPropagation(); void continueWith('claude', 'api'); }} />
             <MenuItem icon={ICONS.conversation} label="Codex" disabled={continuing}
               onClick={(e) => { e.stopPropagation(); void continueWith('codex'); }} />
+            <MenuItem icon={ICONS.conversation} label="Antigravity" disabled={continuing}
+              onClick={(e) => { e.stopPropagation(); void continueWith('antigravity'); }} />
             {continuing && <div role="status" style={{ padding: '6px 12px', fontSize: 12 }}>Starting agent…</div>}
             {continueError && <div role="alert" style={{ padding: '6px 12px', maxWidth: 250, fontSize: 12, color: '#ff6b6b' }}>{continueError}</div>}
           </> : roomView ? (
@@ -280,7 +325,7 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
           {onNewSession && <MenuItem icon={ICONS.newSession} label="New session here" title="Quick spawn in this room and switch to it" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onNewSession)} />}
           {onClone && <MenuItem icon={ICONS.clone} label="Clone" hover="#d4af37" hoverBg="rgba(212,175,55,0.1)" onClick={act(onClone)} />}
           {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
-            <MenuItem icon={ICONS.conversation} label="Continue with…" title="Continue this conversation with a new Claude or Codex agent"
+            <MenuItem icon={ICONS.conversation} label="Continue with…" title="Continue this conversation with a new Claude, Codex or Antigravity agent"
               onClick={(e) => { e.stopPropagation(); setContinueView(true); }} />
           )}
           {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
@@ -328,8 +373,12 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
               onClick={act(() => {})}
             />
           ))}
-          <MenuDivider />
-          <MenuItem icon={ICONS.trash} label="Delete" color="#ff6b6b" hover="#ff6b6b" hoverBg="rgba(255,107,107,0.1)" onClick={act(onDelete)} />
+          {/* Notes have nothing between the move items and Delete: one divider, not two. */}
+          {onDelete && (session.sessionType !== 'note' || !!onNewSession || !!onClone || !!onClear) && <MenuDivider />}
+          {onDelete && <MenuItem icon={ICONS.trash} label={deleteArmed ? 'Delete for good?' : 'Delete'}
+            title={deleteArmed ? 'Click again to delete this session' : undefined}
+            color="#ff6b6b" hover="#ff6b6b" hoverBg="rgba(255,107,107,0.1)"
+            onClick={confirmDelete && !deleteArmed ? (e) => { e.stopPropagation(); setDeleteArmed(true); } : act(onDelete)} />}
           </>}
         </div>,
         document.body,
@@ -339,7 +388,7 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
         color={session.color}
         icon={session.icon}
         isRaw={isRaw}
-        anchorRef={burgerRef}
+        anchorRef={at ? pointRef : burgerRef}
         open={appearanceOpen}
         onOpenChange={setAppearanceOpen}
         onChange={(c) => putSessionColor(session.sessionId, c)}
@@ -487,6 +536,8 @@ function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = M
   const base = done ? '#22c55e' : color;
   return (
     <button
+      type="button"
+      role="menuitem"
       onClick={onClick}
       disabled={disabled}
       title={title}

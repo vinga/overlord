@@ -29,9 +29,13 @@ For anything that takes minutes (deploy, CI, rollout, waiting for a slot):
 
 ## Pin the links that matter
 
-When you start on a Jira ticket, open a PR, or push a branch, pin its URL: \`ovr pin add <url>\` (add \`--room\` for links every session in the folder needs). A local file pins too: \`ovr pin add /abs/path.md\`. Overlord shows pins as chips above the session tabs. \`ovr help\` has the details.
+When you start on a Jira ticket, open a PR, or push a branch, pin its URL: \`ovr pin add <url>\` (a local file pins too: \`ovr pin add /abs/path.md\`). Tickets, PRs and branches go to this session; other links and files go to the room, where every session sees them. Add \`--level session\` or \`--level room\` only when the user wants it otherwise; a pin the user moved stays where they put it. Overlord shows pins as chips above the session tabs. \`ovr help\` has the details.
 
 The user may give a session a TODO list (\`ovr todo ls\` shows it with ids). When you finish an item on it, check it off: \`ovr todo done <id>\`. Items owned by the agent are yours to do (\`ovr todo ls --agent\`); add one for yourself with \`ovr todo add --agent <text>\` — without \`--agent\` an item is the user's.
+
+## Notes
+
+The room and each session have notes (markdown) that the user reads and edits in Overlord. When the user asks you to note something down or change the notes, use the room's notes, the default: \`ovr note add <text>\` appends, \`ovr note show\` prints them. Add \`--level session\` only when the user means this session's notes. To change or remove existing text, run \`show\` first, then \`ovr note edit --old <exact text> --new <text>\`: like a code edit, the old text must match exactly and occur once. Change only what the user asked for; there is no way to replace the notes as a whole, so do not look for one. Do not write notes on your own initiative.
 
 ## Rooms
 

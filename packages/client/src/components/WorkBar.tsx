@@ -5,6 +5,7 @@ import { buildWorkRows, ownPrRefs, type WorkRow } from '../lib/workRows';
 import { useJiraMeta } from '../hooks/useJiraMeta';
 import type { Pin } from '../types';
 import { PinAdder, PinChip, deletePin, jiraKeyOf, pinRef, hiddenPinRefs } from './PinBar';
+import { PinLevel } from './PinLevel';
 
 interface Props {
   /** The session's tickets; the first is shown by ActiveTicket, the rest here. */
@@ -16,6 +17,9 @@ interface Props {
   /** Hand-added links. Ticket / PR pins already feed jiraKeys / prRefs on the
    *  server, so they render as those; the rest render as link chips. */
   pins?: Pin[];
+  /** The room's pins, shown after the session's; `roomCwd` is where they live. */
+  roomPins?: Pin[];
+  roomCwd?: string;
   /** The room's PR — shown in the header badge, so a pin of it is left out. */
   roomPrUrl?: string;
   sessionId: string;
@@ -55,7 +59,7 @@ function tooltipOf(row: WorkRow): string {
 
 /** The session's own PRs and pushed branches across repos, one chip each.
  *  PRs it only mentioned collapse into "+N mentioned". */
-export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branches, pins, roomPrUrl, sessionId, overlordId }: Props) {
+export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branches, pins, roomPins, roomCwd, roomPrUrl, sessionId, overlordId }: Props) {
   const meta = usePrMeta();
   const jiraMeta = useJiraMeta();
   const [showMentioned, setShowMentioned] = useState(false);
@@ -72,11 +76,16 @@ export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branche
     return (jiraKeys ?? []).slice(1).map(k => ({ key: k, title: titles.get(k) }));
   }, [jiraKeys, pins]);
   // Pins not already on screen as a ticket, a PR row or the room's PR badge.
+  const roomSet = useMemo(() => new Set((roomPins ?? []).filter(p => p.kind !== 'todo')), [roomPins]);
+  const levelOf = (match: (p: Pin) => boolean) => {
+    const pin = pins?.find(match) ?? [...roomSet].find(match);
+    return pin && overlordId ? <PinLevel pinId={pin.id} level={roomSet.has(pin) ? 'room' : 'session'} overlordId={overlordId} /> : undefined;
+  };
   const linkPins = useMemo(() => {
     const shown = new Set(hiddenPinRefs(jiraKeys, prRefs, roomPrUrl).split('\n'));
     for (const r of ownRefs ?? []) shown.add(`pr:${r.toLowerCase()}`);
-    return (pins ?? []).filter(p => { const r = pinRef(p); return r === undefined || !shown.has(r); });
-  }, [pins, jiraKeys, prRefs, ownRefs, roomPrUrl]);
+    return [...(pins ?? []).filter(p => p.kind !== 'todo'), ...roomSet].filter(p => { const r = pinRef(p); return r === undefined || !shown.has(r); });
+  }, [pins, roomSet, jiraKeys, prRefs, ownRefs, roomPrUrl]);
 
   const visibleOwn = own.filter(r => !r.ref || !dismissing.has(r.ref));
   const visibleMentioned = mentioned.filter(r => !r.ref || !dismissing.has(r.ref));
@@ -123,6 +132,7 @@ export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branche
           <span className={styles.branch}><BranchGlyph />{row.branch}</span>
         )}
         {row.number && <span className={styles.number}>#{row.number}</span>}
+        {row.ref && levelOf(p => pinRef(p) === `pr:${row.ref!.toLowerCase()}`)}
         {row.ref && (
           <button
             type="button"
@@ -146,6 +156,7 @@ export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branche
           jiraKey={t.key}
           jiraMeta={jiraMeta[t.key]}
           label={t.title}
+          badge={levelOf(p => jiraKeyOf(p) === t.key)}
           onRemove={() => dismissTicket(t.key)}
           removeLabel={`Dismiss ${t.key}`}
         />
@@ -159,7 +170,9 @@ export function WorkBar({ jiraKeys, jiraBaseUrl, prRefs, prRefsAuthored, branche
           jiraMeta={(() => { const k = jiraKeyOf(p); return k ? jiraMeta[k] : undefined; })()}
           kind={p.kind}
           label={p.title}
-          onRemove={() => deletePin(p.id, { overlordId })}
+          text={p.text}
+          badge={levelOf(x => x === p)}
+          onRemove={() => deletePin(p.id, roomSet.has(p) ? { cwd: roomCwd } : { overlordId })}
           removeLabel={`Unpin ${p.title || p.url}`}
         />
       ))}

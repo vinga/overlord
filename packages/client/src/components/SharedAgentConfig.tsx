@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 /** Server shape: GET /api/shared-agent-config (session/sharedAgentConfig.ts). */
 interface FolderStatus { root: string; linked: string[]; skipped: { path: string; reason: string }[] }
 interface GlobalStatus { codexFallback: string; codexSkills: string; agySkills: string }
-interface Status { enabled: boolean; global: GlobalStatus | null; folders: FolderStatus[] }
+interface Status { enabled: boolean; global: GlobalStatus | null; folders: FolderStatus[]; skillIssues?: { path: string; reason: string }[] }
 
 function useSharedAgentStatus(cwd?: string, refreshKey?: unknown): Status | null {
   const [st, setSt] = useState<Status | null>(null);
@@ -33,28 +33,41 @@ export function SharedAgentRow({ cwd, fieldClass, labelClass, mutedClass }: {
   ].join('\n');
   return (
     <div className={fieldClass} title={`CLAUDE.md and .claude/skills, read by Codex and Antigravity too.\n${detail}`}>
-      <span className={labelClass}>Agent rules</span>
+      <span className={labelClass}>Agents</span>
       {ok
-        ? <span>Shared with Codex &amp; Antigravity</span>
-        : <span className={mutedClass}>Partly shared — {f.skipped[0].reason}</span>}
+        ? <span>Rules &amp; skills shared</span>
+        : <span className={mutedClass}>Partly shared</span>}
     </div>
   );
 }
 
-/** Settings → Integrations → Agent rules: what the boot step did. */
+/** One boot-step result, in words: "written"/"unchanged"/"linked …" all mean done. */
+function stepText(v: string, agent: string): string {
+  if (v.startsWith('no-')) return `${agent} not installed`;
+  if (v.startsWith('skipped') || v.startsWith('error')) return v.replace(/^skipped: /, 'Skipped — ');
+  const taken = v.match(/(\d+) skipped/);
+  return taken ? `Yes (${taken[1]} name(s) already taken)` : 'Yes';
+}
+
+/** Settings → Integrations → Agent Rules: what the boot step did, and skills others drop. */
 export function SharedAgentGlobalStatus({ enabled }: { enabled: boolean }) {
   const st = useSharedAgentStatus(undefined, enabled);
   if (!enabled) return null;
   const g = st?.global;
-  const style = { margin: '6px 0 0', fontSize: 13, color: 'var(--text-secondary, rgba(235,235,245,0.7))' } as const;
+  const style = { margin: '10px 0 0', fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary, rgba(235,235,245,0.7))' } as const;
   if (!g) return <p style={style}>Applies at the next server start.</p>;
-  const say = (v: string, none: string) => (v.startsWith('no-') ? none : v);
+  const issues = st?.skillIssues ?? [];
   return (
     <div style={style}>
-      <div>Codex reads CLAUDE.md: {say(g.codexFallback, 'Codex not installed')}</div>
-      <div>Codex user skills: {say(g.codexSkills, 'Codex not installed')}</div>
-      <div>Antigravity user skills: {say(g.agySkills, 'Antigravity not installed')}</div>
-      <div style={{ marginTop: 4 }}>{st.folders.length} folder(s) linked since the server started.</div>
+      <div>Codex reads CLAUDE.md: {stepText(g.codexFallback, 'Codex')}</div>
+      <div>Codex sees ~/.claude/skills: {stepText(g.codexSkills, 'Codex')}</div>
+      <div>Antigravity sees ~/.claude/skills: {stepText(g.agySkills, 'Antigravity')}</div>
+      {issues.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <div>Skills Codex and Antigravity will not load (Claude does):</div>
+          {issues.map(i => <div key={i.path} title={i.path}>· {i.path.split(/[\\/]/).slice(-2, -1)[0]} — {i.reason}</div>)}
+        </div>
+      )}
     </div>
   );
 }

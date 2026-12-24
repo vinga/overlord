@@ -24,7 +24,7 @@ export function PinUrl({ url, overlordId }: { url: string | undefined; overlordI
     fetch('/api/pins', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overlordId, url }),
+      body: JSON.stringify({ overlordId, url, level: 'session' }),
     }).then(r => flash(r.ok ? 'done' : 'error')).catch(() => flash('error'));
   };
   const label = state === 'done' ? 'Pinned' : state === 'error' ? 'Pin failed' : 'Pin to this session';

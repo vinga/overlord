@@ -49,7 +49,7 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **PTY host (optional):** `persistentPtys` → terminals live in `ptyd` (`server/src/ptyd/`), so a server restart keeps sessions running. See `docs/session-lifecycle.md` ("PTY host").
 
-**Pins:** `bin/ovr pin add <url> [--room]` → `/api/pins`. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
+**Pins:** `bin/ovr pin add <url> [--level room|session]` → `/api/pins` (`api/pinRoutes.ts`); each pin shows a Room / Session tag, click moves it; links, files, notes default to the room, the rest to the session. Ticket/PR pins lead the session's `jiraKeys`/`prRefs` (one header bar); room pins in room view. See `docs/architecture.md#pins`.
 
 **Step groups:** `bin/ovr todo steps <group> --title T < items.json` → `PUT /api/todos/group` → a script's checklist as a read-only, collapsible card in the session's Views (room panel: a `TodoGroup` row in TODO). See `docs/architecture.md#step-groups`.
 
@@ -58,6 +58,8 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 **Session admin:** `bin/ovr session ls|archive|unarchive|delete <id|name|self>` → `/api/sessions/find`, `/api/sessions/admin/*` (`api/sessionAdminRoutes.ts`); delete is a dry run without `--yes`, which agents pass only with the user's consent in that conversation. See `docs/architecture.md#session-admin-from-ovr`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
+
+**Notes from agents:** `bin/ovr note show|add|edit [--level room|session]` → `/api/note` (`api/agentNoteRoutes.ts`); default the room's notes (room config `description`). No whole-text replace; each write is backed up. See `docs/architecture.md#notes-from-agents`.
 
 **Remote access (phone):** `tailscale serve --bg "http://[::1]:5173"` + hostname in `~/.claude/overlord/remote-hosts`; never `funnel`. See `docs/architecture.md#remote-access`.
 
@@ -73,7 +75,11 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Shared agent config:** `CLAUDE.md` + `.claude/skills` are read by Codex and Antigravity too: boot sets Codex's `CLAUDE.md` fallback and global skill links; a codex/agy spawn links `.agents/skills` and an always-on rule including `CLAUDE.md`, git-excluded. `ovr agents status|unlink`. See `docs/architecture.md#shared-agent-config`.
 
+**Provider CLIs:** `GET /api/providers` (`pty/providerAvailability.ts`) finds claude/codex/opencode/agy; a missing one → `terminal:error` `provider-missing`, spawn dialog card, one-click `npm i -g` in an "Install <Provider>" shell (`provider:install`). Windows Codex transcript: Restart Manager + `OVERLORD_PTY_ID` marker. See `docs/architecture.md#provider-availability--install`.
+
 **Title & summary aside:** composer menu "Generate a title" / "Summarize" → `POST /api/sessions/:id/side-task` → hidden `claude -p` on a transcript excerpt; result renames the session or adds a `summary` feed card. Agent never prompted. See `docs/architecture.md#title--summary-aside`.
+
+**Automatic title:** New Session checkbox "Title from the first N words" → `GlobalSettings.autoTitle` / `autoTitleWords` → `OverlordSession.autoTitleWords` until the first message names the session (`stateManager.applyAutoTitle`). See `docs/architecture.md#automatic-title-from-the-first-words`.
 
 ## Bridge Binary
 

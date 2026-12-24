@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { requestStop } from './lib/stopRequest';
+import { isBusy, requestStop } from './lib/stopRequest';
 import { StopWhileWorkingDialog } from './components/StopWhileWorkingDialog';
 import { useArchiveCounts } from './hooks/useArchiveCounts';
 import { useOfficeData } from './hooks/useOfficeData';
@@ -37,9 +37,11 @@ import { SpawnDialog } from './components/SpawnDialog';
 import { AdvancedSearchPopup } from './components/AdvancedSearchPopup';
 import { SettingsModal, type PageId } from './components/SettingsModal';
 import type { GlobalSettings } from './types';
-import { SESSION_NAMES, pickSessionName, resolveQuickSpawn, setSpawnDefault } from './components/quickSpawn';
+import { SESSION_NAMES, pickSessionName, resolveQuickSpawn, setSpawnDefault, getAutoTitle, setAutoTitle } from './components/quickSpawn';
 import type { Room } from './types';
 import { useWaitingSessions, nextWaiting } from './hooks/useWaitingSessions';
+import { ProviderNotices } from './components/ProviderNotices';
+import { isProviderMissing, showProviderMissing, type PendingSpawn } from './lib/providerAvailability';
 
 function StatsModal({ onClose }: { onClose: () => void }) {
   const [json, setJson] = useState<string>('Loading…');
@@ -165,6 +167,9 @@ export function App() {
   useEffect(() => {
     if (snapshot?.settings) setSpawnDefault(snapshot.settings.defaultProvider, snapshot.settings.defaultMode);
   }, [snapshot?.settings?.defaultProvider, snapshot?.settings?.defaultMode]);
+  useEffect(() => {
+    if (snapshot?.settings) setAutoTitle(snapshot.settings.autoTitle, snapshot.settings.autoTitleWords);
+  }, [snapshot?.settings?.autoTitle, snapshot?.settings?.autoTitleWords]);
 
   const snapshotBridgeIds = useMemo(() => {
     const ids = new Set<string>();
@@ -813,8 +818,15 @@ export function App() {
 
   function handleNewFolderSpawn(cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider = 'claude', group?: string) {
     setShowDirectoryPicker(false);
+    // A provider whose CLI is missing would spawn nothing: say so, offer the
+    // install, and keep this spawn to start once it succeeds.
+    if (mode !== 'raw' && mode !== 'note' && provider !== 'claude' && isProviderMissing(provider)) {
+      showProviderMissing({ provider, pending: { cwd, name, mode, provider, group } });
+      return;
+    }
     if (mode === 'embedded') {
-      terminal.spawnSession(cwd, 80, 24, name || undefined, provider, group);
+      const autoTitle = getAutoTitle();
+      terminal.spawnSession(cwd, 80, 24, name || undefined, provider, group, autoTitle.enabled ? autoTitle.words : undefined);
       if (name) addPendingSpawn(cwd, name);
     } else if (mode === 'raw') {
       terminal.spawnRawShell(cwd, 80, 24, name || undefined, group);
@@ -919,6 +931,22 @@ export function App() {
     requestStop(s, { sessionId, name: s?.proposedName, action: 'archive', now: () => { fetch(`/api/archive/${sessionId}`, { method: 'POST' }).catch(console.error); } });
   }
 
+  // Row menu of the room list. Like the panel's own menu, archiving or deleting
+  // the open session closes its panel; any other session leaves the panel alone.
+  function closePanelIfOpen(sessionId: string) {
+    const s = findSnapshotSession(sessionId);
+    if (selectedSessionId && (selectedSessionId === sessionId || selectedSessionId === s?.overlordId)) handleClose();
+  }
+  function handleListArchive(sessionId: string) {
+    const busy = isBusy(findSnapshotSession(sessionId)?.state);
+    handleArchiveSession(sessionId);
+    if (!busy) closePanelIfOpen(sessionId); // busy: the dialog decides when it stops
+  }
+  function handleListDelete(sessionId: string) {
+    handleDeleteSession(sessionId);
+    closePanelIfOpen(sessionId);
+  }
+
   function buildArchivedSession(entry: ArchiveEntry, activityFeed: Session['activityFeed']): Session {
     return {
       sessionId: entry.sessionId,
@@ -989,6 +1017,11 @@ export function App() {
 
   return (
     <>
+      <ProviderNotices
+        onInstall={terminal.installProvider}
+        onSpawn={(p: PendingSpawn) => handleNewFolderSpawn(p.cwd, p.name, p.mode, p.provider, p.group)}
+        fallbackCwd={selectedSession?.cwd}
+      />
       {voiceCfg.enabled && (voice.state === 'listening' || voiceNotice) && (
         <VoicePill voice={voice} notice={voiceNotice} />
       )}
@@ -1028,6 +1061,13 @@ export function App() {
         onOpenArchive={handleOpenArchive}
         onDeleteArchive={handleDeleteArchived}
         onRenameSession={rename}
+        sessionActions={{
+          onClose: handleCloseSession,
+          onArchive: handleListArchive,
+          onDelete: handleListDelete,
+          onClone: handleCloneSession,
+          onResume: terminal.resumeSession,
+        }}
         isPtySession={terminal.isPtySession}
         pendingSpawns={pendingSpawns}
         platform={snapshot?.platform ?? 'darwin'}

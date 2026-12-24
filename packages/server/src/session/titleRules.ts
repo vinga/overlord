@@ -17,6 +17,25 @@ export function nextNameForTitle(proposedName: string | undefined, title: string
   return prefixMatch ? `${prefixMatch[1]} ${title}` : title;
 }
 
+export const DEFAULT_AUTO_TITLE_WORDS = 6;
+
+/** A valid word count for the automatic title (whole number, 1–20), else undefined. */
+export function parseAutoTitleWords(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 20 ? raw : undefined;
+}
+
+/** Title from the first `words` words of a message, `...` when something was
+ *  left out, 80 chars at most. Undefined for a slash command or empty text. */
+export function titleFromFirstWords(text: string, words: number): string | undefined {
+  // Claude Code wraps a pasted prompt in these tags; they are not the user's words.
+  const all = text.replace(/<\/?pasted_content\b[^>]*>/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (all.length === 0 || /^\/[\w:-]+$/.test(all[0])) return undefined;
+  const title = all.slice(0, words).join(' ');
+  if (title.length > 80) return `${title.slice(0, 77).trimEnd()}...`;
+  if (all.length <= words) return title;
+  return title.length > 77 ? `${title.slice(0, 77).trimEnd()}...` : `${title}...`;
+}
+
 /** Whether the insert path (addOrUpdate) should run the sentinel rename.
  *
  *  refreshTranscript only applies the sentinel inside its `changed` branch, so a

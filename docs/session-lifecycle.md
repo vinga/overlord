@@ -116,7 +116,7 @@ Session menu → **Clear older than 7 days** / **Clear older than 30 days** (Cla
 
 ## Continue with another agent
 
-The session's `⋯` menu on its desk card and conversation header offers **Continue with…** → **Claude · Subscription**, **Claude · API**, or **Codex**. This creates and selects a new session in the source working directory. The source agent is left in its current state. `POST /api/sessions/:sessionId/continue` accepts `provider: "claude" | "codex"` and, for Claude, `claudeAuthMode: "subscription" | "api"` (subscription by default).
+The session's `⋯` menu on its desk card and conversation header offers **Continue with…** → **Claude · Subscription**, **Claude · API**, **Codex**, or **Antigravity**. This creates and selects a new session in the source working directory. The source agent is left in its current state. `POST /api/sessions/:sessionId/continue` accepts `provider: "claude" | "codex" | "antigravity"` and, for Claude, `claudeAuthMode: "subscription" | "api"` (subscription by default).
 
 The target gets a short startup prompt pointing to a private handoff directory under `~/.claude/overlord/handoffs/`. It contains context (recent activity, intent, session notes, pins) and a full transcript copy, so clearing or deleting the original conversation cannot destroy the handoff. The recent feed is an excerpt; the agent can read the transcript for older context and complete tool results. `continuedFrom` records the source Overlord id without merging provider lineages.
 

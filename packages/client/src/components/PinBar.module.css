@@ -228,7 +228,7 @@
 /* Key line fits a narrow column: the hover tools (peek, copy, set title) take
    no room at rest, and on hover take the status's place — so the status never
    wraps under the key. The status is in the hover card too. */
-.multiline .chipJira:not(:hover):not(:focus-within) .link > :not(:first-child):not(.key):not(.summary):not([data-cat]) {
+.multiline .chipJira:not(:hover):not(:focus-within) .link > :not(:first-child):not(.key):not(.summary):not([data-cat]):not([data-pin-level]) {
   display: none;
 }
 .multiline .chipJira:is(:hover, :focus-within) .link > [data-cat] {
@@ -323,43 +323,12 @@
   text-decoration-color: currentColor;
 }
 
-/* "Copy to room" — a house icon left of ×, revealed with it. */
-.toRoom {
-  position: absolute;
-  top: 50%;
-  right: 19px;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.45);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s, color 0.12s, background 0.12s;
-}
-.chip:hover .toRoom,
-.chip:focus-within .toRoom {
-  opacity: 1;
-  pointer-events: auto;
-}
-.toRoom:hover { color: rgba(96, 165, 250, 0.95); background: rgba(96, 165, 250, 0.14); }
-.toRoom[data-in-room] { color: rgba(96, 165, 250, 0.95); cursor: default; background: transparent; }
-.toRoom[data-state='done'] { color: rgba(74, 222, 128, 0.95); }
-.toRoom[data-state='error'] { color: rgba(248, 113, 113, 0.95); }
-
-.chip.hasRoom:hover .link,
-.chip.hasRoom:focus-within .link,
-.multiline .chipJira.hasRoom .link { padding-right: 36px; }
-.multiline .chipJira .toRoom { top: 4px; transform: none; }
-.chipTextCard .toRoom { top: 4px; right: 37px; transform: none; }
-.chipTextCard.hasRoom .quote { padding-right: 56px; }
+/* Room / Session tag: leads a link chip, follows a ticket's key, tops a note. */
+.chip.hasBadge > [data-pin-level] { margin-left: 5px; }
+.chip.hasBadge > [data-pin-level] + .link { padding-left: 6px; }
+.chipTextCard.hasBadge { flex-wrap: wrap; }
+.chipTextCard.hasBadge > [data-pin-level] { margin: 5px 0 0 8px; }
+.chipTextCard.hasBadge .quote { flex: 1 1 100%; padding: 4px 8px 6px; }
 
 /* Text pin edit: a pencil left of copy, revealed on hover like copy. */
 .edit {
@@ -383,9 +352,7 @@
 .chipTextCard:hover .edit,
 .chipTextCard:focus-within .edit { opacity: 1; }
 .edit:hover { color: rgba(255, 255, 255, 0.92); background: rgba(255, 255, 255, 0.08); }
-.chipTextCard.hasEdit .quote { padding-right: 56px; }
-.chipTextCard.hasEdit .toRoom { right: 54px; }
-.chipTextCard.hasEdit.hasRoom .quote { padding-right: 72px; }
+.chipTextCard.hasEdit:not(.hasBadge) .quote { padding-right: 56px; }
 
 /* Note editor: textarea + Cancel / Save. Used to add and to edit a note. */
 .chipEditing { padding: 6px; }
@@ -454,9 +421,12 @@
 .noteSave:hover:not(:disabled) { background: #1d4ed8; }
 .noteSave:disabled { opacity: 0.45; cursor: default; }
 
-/* + in "Other": choose Link or Note. */
+/* + in "Other": choose Link or Note, and the level. */
+.noteLevel { margin-right: auto; }
 .choose {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
 }
 .chooseBtn {

@@ -151,6 +151,57 @@ export async function saveSpawnDefault(provider: SpawnProvider, mode: TerminalSp
   return false;
 }
 
+export interface AutoTitle {
+  enabled: boolean;
+  /** 1–20 */
+  words: number;
+}
+
+/** A whole number from 1 to 20, else undefined. */
+export function parseAutoTitleWords(raw: unknown): number | undefined {
+  const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 20 ? n : undefined;
+}
+
+// "Title from the first N words" (settings.autoTitle / autoTitleWords): fed by
+// App from the snapshot like the spawn default, used by every embedded spawn.
+let autoTitle: AutoTitle = { enabled: false, words: 6 };
+const autoTitleListeners = new Set<() => void>();
+
+export function getAutoTitle(): AutoTitle {
+  return autoTitle;
+}
+
+export function setAutoTitle(enabled: unknown, words: unknown): void {
+  const next: AutoTitle = { enabled: enabled === true, words: parseAutoTitleWords(words) ?? 6 };
+  if (next.enabled === autoTitle.enabled && next.words === autoTitle.words) return;
+  autoTitle = next;
+  for (const l of autoTitleListeners) l();
+}
+
+export function useAutoTitle(): AutoTitle {
+  return useSyncExternalStore(
+    (cb) => { autoTitleListeners.add(cb); return () => { autoTitleListeners.delete(cb); }; },
+    getAutoTitle,
+  );
+}
+
+/** Saves the setting. Applied locally at once; the next snapshot confirms. */
+export async function saveAutoTitle(next: AutoTitle): Promise<boolean> {
+  const prev = autoTitle;
+  setAutoTitle(next.enabled, next.words);
+  try {
+    const r = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoTitle: next.enabled, autoTitleWords: next.words }),
+    });
+    if (r.ok) return true;
+  } catch { /* revert below */ }
+  setAutoTitle(prev.enabled, prev.words);
+  return false;
+}
+
 /** What quick spawn uses in a room: the room's name prefix (room-config) and
  *  the global default provider / mode. `fallbackPrefix` stands in when
  *  room-config can't be read. */

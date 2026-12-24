@@ -153,6 +153,54 @@ function newPinId(now: number): string {
   return `pin-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export type PinLevel = 'room' | 'session';
+
+/** Where a new pin goes when nobody named a level: links, files and notes are
+ *  for every session in the room; tickets, PRs, branches and TODOs are one
+ *  session's work. */
+export function defaultPinLevel(kind: PinKind): PinLevel {
+  return kind === 'link' || kind === 'file' || kind === 'text' ? 'room' : 'session';
+}
+
+/** The pin equal to `input`: same kind and text for notes and TODOs, same URL
+ *  for links. A step-group item never counts — its script owns it. */
+export function findSamePin(
+  list: readonly Pin[] | undefined,
+  input: { url: string; kind: PinKind; text?: string },
+): Pin | undefined {
+  return input.kind === 'text' || input.kind === 'todo'
+    ? list?.find(p => p.kind === input.kind && p.text === input.text && p.group === undefined)
+    : list?.find(p => p.kind !== 'text' && p.kind !== 'todo' && p.url === input.url);
+}
+
+/** Why one more pin of `kind` does not fit, or undefined. */
+function capError(pins: readonly Pin[], kind: PinKind): string | undefined {
+  if (kind === 'todo') return pins.filter(p => p.kind === 'todo' && p.group === undefined).length >= MAX_TODOS ? `at most ${MAX_TODOS} TODOs` : undefined;
+  return pins.filter(p => p.kind !== 'todo').length >= MAX_PINS ? `at most ${MAX_PINS} pins` : undefined;
+}
+
+/** Move a pin from one list to another with everything it carries (title, text,
+ *  done, owner). An equal pin already there is replaced in place, keeping its id. */
+export function movePin(
+  source: readonly Pin[] | undefined,
+  target: readonly Pin[] | undefined,
+  pinId: string,
+): { source: Pin[]; target: Pin[]; pin: Pin } | { status: 400 | 404 | 409; error: string } {
+  const found = source?.find(p => p.id === pinId);
+  if (!found) return { status: 404, error: 'pin not found' };
+  if (found.group !== undefined) return { status: 409, error: `managed by group ${found.group} — a step group stays in its session` };
+  const next = [...(target ?? [])];
+  const same = findSamePin(next, found);
+  const pin: Pin = same ? { ...found, id: same.id, createdAt: Math.min(same.createdAt, found.createdAt) } : found;
+  if (same) next[next.indexOf(same)] = pin;
+  else {
+    const full = capError(next, found.kind);
+    if (full) return { status: 409, error: `no space there: ${full}` };
+    next.push(pin);
+  }
+  return { source: source!.filter(p => p.id !== pinId), target: next, pin };
+}
+
 /** Add or update (same url) a pin. Returns the new list and the pin, or an error at the cap. */
 export function upsertPin(
   list: readonly Pin[] | undefined,
@@ -160,20 +208,15 @@ export function upsertPin(
   now = Date.now(),
 ): { pins: Pin[]; pin: Pin } | { error: string } {
   const pins = [...(list ?? [])];
-  // Text and TODO pins are the same pin when kind and text match; link pins when the url does.
   const byText = input.kind === 'text' || input.kind === 'todo';
-  const i = byText
-    ? pins.findIndex(p => p.kind === input.kind && p.text === input.text && p.group === undefined)
-    : pins.findIndex(p => p.kind !== 'text' && p.kind !== 'todo' && p.url === input.url);
-  if (i >= 0) {
-    const pin = { ...pins[i], title: input.title, kind: input.kind };
-    pins[i] = pin;
+  const same = findSamePin(pins, input);
+  if (same) {
+    const pin = { ...same, title: input.title, kind: input.kind };
+    pins[pins.indexOf(same)] = pin;
     return { pins, pin };
   }
-  const isTodo = (p: { kind: PinKind }) => p.kind === 'todo';
-  if (isTodo(input)) {
-    if (pins.filter(p => isTodo(p) && p.group === undefined).length >= MAX_TODOS) return { error: `at most ${MAX_TODOS} TODOs` };
-  } else if (pins.filter(p => !isTodo(p)).length >= MAX_PINS) return { error: `at most ${MAX_PINS} pins` };
+  const full = capError(pins, input.kind);
+  if (full) return { error: full };
   const pin: Pin = { id: newPinId(now), url: input.url, title: input.title, kind: input.kind, createdAt: now };
   if (byText) pin.text = input.text;
   if (input.kind === 'todo' && input.owner === 'agent') pin.owner = 'agent';

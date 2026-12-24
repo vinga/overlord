@@ -196,6 +196,18 @@ delete:
 - **/clear detection** uses only PID-based mechanisms (live file changes,
   stale transcript poll, startup PID compare, UI-injected clears).
 
+## Notes from agents
+
+`bin/ovr note show|add|edit [--level room|session]` → `GET|POST /api/note` (`api/agentNoteRoutes.ts`),
+default level **room**. It is the same text the Notes view edits: the room config's `description`,
+or `OverlordSession.notes`. `add` appends on the server, so two sessions of a room do not overwrite
+each other. `edit --old --new` is an exact find-and-replace that must match once. There is no
+whole-text replace on purpose: an edit that would empty the notes, or remove more than half of notes
+of 400+ characters, is refused. Every write first copies the old text to
+`~/.claude/overlord/note-backups/<room-…|session-…>/<time>.md` (never pruned; no backup, no write).
+Max 90 KB. Open editors reload every 4 s while they hold
+no unsaved text (`client/src/hooks/useNotesRefresh.ts`).
+
 ## Background progress
 
 Zero-token progress for `Bash(run_in_background)` commands, rendered as cards
@@ -264,13 +276,21 @@ removing a pin drops its key until the transcript names it again. Pins survive
 written (except `jiraKeysPinned` when no Jira base URL is set).
 
 ```
-bin/ovr pin add|ls|rm ─► GET|POST /api/pins, DELETE /api/pins/:id
-   target: {overlordId | ptyId | sessionId} (+ room: true) | {cwd}
+bin/ovr pin add|ls|mv|rm ─► GET|POST /api/pins, POST /api/pins/:id/move {to}, DELETE /api/pins/:id
+   target: {overlordId | ptyId | sessionId} (+ level: room|session) | {cwd}
    session pins → OverlordSession.pins (sessionStore record) ─► Session.pins in snapshot
    room pins    → room-config file `pins`                     ─► Room.pins in snapshot
 ```
 
-- Pure logic in `server/src/session/pins.ts`: `classifyPinUrl` derives kind + title
+- **Levels.** Every pin shows a `Room` / `Session` tag (`client/src/components/PinLevel.tsx`);
+  click moves it to the other level (room view: pick the session). A move carries title, text,
+  done and owner, merges with an equal pin there, and writes the target before the source.
+  Step groups do not move.
+- **Default level** (`defaultPinLevel`, no `level` in the POST): link, file, note → room;
+  ticket, PR, branch, TODO → session. An equal pin on either level is updated in place, so
+  re-pinning does not undo the user's move. `PATCH` / `DELETE` without a level find the pin
+  on either; `GET ?level=all` adds `roomPins`.
+- Routes in `server/src/api/pinRoutes.ts`; pure logic in `server/src/session/pins.ts`: `classifyPinUrl` derives kind + title
   from the URL (no network), same URL = update, max 30 per target, `http(s)` only.
 - `ovr` targets `$OVERLORD_PTY_ID`, else the nearest ancestor pid `/api/resolve` knows.
   `/api/resolve?ptyId=` exists for this — it does not need `~/.claude/sessions/{pid}.json`.
@@ -694,9 +714,17 @@ The full snapshot is 250–600 KB re-sent several times a second — about 190 k
 A session can be starred; starred sessions are listed in a virtual "Starred" room above the room chips and stay in their own room as well.
 
 - **Data:** `OverlordSession.starred` (same path as `group`: `stateManager.setSessionStarred` → `sessionStore.patch`), so it follows the lineage across /clear, resume and restart and is shared by every device. `PUT /api/sessions/:sessionId/star` with `{starred: boolean}`. Sent in the full and the lite snapshot.
-- **Desktop** (`RoomTabs.tsx`): the virtual tab `STARRED_ROOM_ID` is drawn before the real ones, only when something is starred. Not draggable or hideable; folds like a room. Rows come from `roomsForStarred(rooms, allRooms)` — listed rooms in order, then the rest — so a starred session in a hidden room is reachable. A starred session stays listed after it closes (like a grouped one). Toggle: session menu (`DeskMenu`) or right-click on a row. Needs `showRoomTabSessions` on, like every session row.
+- **Desktop** (`RoomTabs.tsx`): the virtual tab `STARRED_ROOM_ID` is drawn before the real ones, only when something is starred. Not draggable or hideable; folds like a room. Rows come from `roomsForStarred(rooms, allRooms)` — listed rooms in order, then the rest — so a starred session in a hidden room is reachable. A starred session stays listed after it closes (like a grouped one). Toggle: the star on a row, or the session menu (`DeskMenu`). Needs `showRoomTabSessions` on, like every session row.
 - **Phone:** a "Starred" section at the top of the list (`groupSessions().starred`), and a star button in the conversation header. Live sessions only.
 
+
+## Session menu in the room list
+
+Every session row in `RoomTabs` has the conversation's menu (`DeskMenu`): "⋯" on hover, or right-click. Close and Archive lead it; the session need not be open.
+
+- **One menu per list**, not per row: `RoomTabs` keeps `{x, y, roomId, id}` and mounts `DeskMenu` with `at` (no button of its own, clamped to the window) until `onDismiss`.
+- **Actions** come from `App` as `sessionActions` through `Office` (stable identities). Archiving or deleting the open session closes its panel; a working one goes through `requestStop` first.
+- **Differences from the conversation:** Delete needs a second click (`confirmDelete`); "Copy conversation" and "Presentation mode" are absent, they need the open conversation.
 
 ## Title & summary aside
 
@@ -706,6 +734,15 @@ The composer menu's "Generate a title" and "Summarize this conversation" do not 
 - Summary → a `kind: 'summary'` feed item (`Session.sideItems`, merged by time like muted speech), persisted in `OverlordSession.sideSummaries` (full history, oldest first). Q&A → Summary shows all saved summaries newest first with dates; generating a new one preserves earlier entries. The focused snapshot carries `summaryHistory`, while other sessions carry only `lastSummary`. `/clear` drops them.
 - `Session.sideTask` drives the "Generating title aside…" / "failed — Retry" line above the composer; a failure clears itself after 60 s.
 - Models: `haiku` (title), `sonnet` (summary); `OVERLORD_SIDE_MODEL` overrides both.
+
+## Automatic title from the first words
+
+"Title from the first N words of the first message" in the New Session dialog. Saved at once in `GlobalSettings.autoTitle` / `autoTitleWords` (1–20, default 6), so every device shares it; quick spawn, Fast session and the phone follow it too.
+
+- `terminal:spawn` carries `autoTitleWords` (phone: `autoTitle: true`, the server reads the saved count, because the lite snapshot has no such setting). It lands on `OverlordSession.autoTitleWords`, which means "waiting for the first message"; until then the session keeps its temporary name.
+- `stateManager.applyAutoTitle` reads the first typed message through `readConversation`, skipping synthetic texts and slash commands, renames with `titleFromFirstWords` (`...` only when cut, 80 chars max) and drops the field. Any other rename (manual, sentinel, side title) drops it too.
+- OpenCode has no transcript: the title comes from the text sent through Overlord's composer (`terminal:inject`); a message typed in its terminal is not seen.
+- Embedded sessions only: Bridge and Direct start outside Overlord.
 
 ## Q&A answers
 
@@ -734,3 +771,17 @@ An agent may write `[label](ask:<url-encoded prompt>)`. The feed (`detail/markdo
   - A `schedule` (`CronExpression`, `MaxIterations`, `Prompt`) fills `scheduledWakeupAt/SetAt/Reason`, the same badge as Claude's ScheduleWakeup. Each run is a `SYSTEM_MESSAGE` from the schedule's task. Runs keep the cron interval but are not lined up with the clock, so the next run is the last run plus the interval (`cronIntervalMs` for `*/N` minutes or hours, else the gap between the last two runs). The schedule ends on `manage_task kill`, at `MaxIterations`, on the restart notice, or after two intervals with no run.
   - Every `SYSTEM_MESSAGE` becomes a one-line `<task-notification>` chip in the feed: `task-44 finished · 9s · exit 0`, `⏱ Schedule check-in 3/12`, `task-298 still running (120s)`, `Subagent result · …` (`sender=<uuid>`). A `SYSTEM_MESSAGE` as the last step opens the turn, because the agent answers it.
 
+
+## Provider availability & install
+
+Which agent CLIs are installed, and a one-click install of a missing one. Code: `server/src/pty/providerAvailability.ts`, `client/src/lib/providerAvailability.ts`, `client/src/components/ProviderNotices.tsx`.
+
+- **Lookup:** `claude`, `codex`, `opencode`, `agy` on the server's PATH, then npm's global bin (`npm prefix -g`, once; `%APPDATA%\npm` fallback), then known folders (`~/.local/bin`, `%LOCALAPPDATA%\agy\bin`, `~/.opencode/bin`). `.exe` before `.cmd` on Windows. Cached; `GET /api/providers?refresh=1` and a finished install look again. No timer.
+- **Spawn:** callers pass bare names (`codex`, `agy`); `PtyManager.spawn` resolves them (`resolveExecutable`). On Windows an npm `.cmd` shim cannot be a ConPTY image, so `ptyLaunchSpec` runs it as `node <script>` (the script read from the shim), else `cmd.exe /d /s /c`.
+- **Missing CLI:** `terminal:spawn` / `terminal:resume` of a managed provider whose CLI is missing sends `terminal:error` with `code: 'provider-missing'` before any session exists (no ghost row). The Codex handoff answers 409 with the same code. The spawn dialog marks the provider (red dot), disables Spawn and shows the install card; quick spawn and Fast session check before sending.
+- **Install:** only where one npm command is reliable — `codex` → `npm i -g @openai/codex`, `opencode` → `npm i -g opencode-ai`. Antigravity and Claude get a hint / docs link. `provider:install` runs the command in a visible raw-shell session "Install <Provider>"; on exit the cache is refreshed, `provider:availability` and `provider:installed { requestId, ok, exitCode }` are broadcast, and the client starts the spawn that waited on it.
+- **Errors:** every `terminal:error` shows as a toast (`ProviderNotices`), not only in the console.
+
+### Codex transcript on Windows
+
+`findCodexRolloutForPid` reads a process's open files with `/proc` or `lsof`; Windows has neither. There `findCodexRolloutForPtyMarkerWin` (`session/codexSession.ts`, `codexRolloutWin.ts`) takes the 12 newest unclaimed rollouts, asks the Restart Manager (PowerShell, ~1–2 s) which processes hold each open, and picks the one whose holder's command line carries this PTY's `OVERLORD_PTY_ID="<ptyId>"` marker (the native `codex.exe` TUI). It runs only when a rollout was written since the spawn, at most every 5 s. A resume of an older thread links by session id.

@@ -147,7 +147,8 @@ import type { ArtifactStatus } from '../artifacts/types.js';
 import { isManagedProvider, type ManagedProvider } from '../types.js';
 import { antigravityTranscriptPath } from './antigravitySession.js';
 import { COMPACT_STICKY_TTL_MS, isIdleCompaction } from '../pty/compactDetect.js';
-import { nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
+import { isSyntheticUserText, readConversation } from './questionIndex.js';
+import { nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleFromFirstWords, titleStampForRename } from './titleRules.js';
 // Re-exported: these lived here before; callers import them from stateManager.
 export { ADOPT_COOLDOWN_MS, nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
 import { JIRA_DISMISSED_MAX, JIRA_KEYS_MAX, MUTED_SPEECH_MAX, PR_DISMISSED_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs, overlayFeed, sideItemsFromRecord, trimActivityFeed, trimSubagentFeeds } from './feedMerge.js';
@@ -1249,6 +1250,7 @@ export class StateManager {
     // apply and the worker keeps its spawn-pool name. Guarded on titleSentinel
     // so this is one-shot per record; runs after the proposedName reconciliation
     // above for the same reason as the ordering note in refreshTranscript.
+    this.applyAutoTitle(sessionId);
     if (shouldApplyTitleOnInsert(sessionStore.getByOverlordId(overlordId), transcript?.lastMessage)) {
       this.applyTitleSentinelIfPresent(sessionId, transcript?.lastMessage);
     }
@@ -2127,6 +2129,7 @@ export class StateManager {
       // Apply title sentinel AFTER proposedName reconciliation — otherwise the
       // reconcile step above would clobber the sentinel rename using the stale
       // `proposedName` local captured before the sentinel ran.
+      this.applyAutoTitle(sessionId);
       this.applyTitleSentinelIfPresent(sessionId, result.lastMessage);
       session.subagents = subagents;
       session.transcriptPath = transcriptPath;
@@ -2528,7 +2531,7 @@ export class StateManager {
     const rec = sessionStore.getBySessionId(sessionId);
     if (!rec) return false;
     const nextName = nextNameForTitle(rec.proposedName, title);
-    sessionStore.patch(rec.overlordId, { proposedName: nextName });
+    sessionStore.patch(rec.overlordId, { proposedName: nextName, autoTitleWords: undefined });
     const live = this.sessions.get(sessionId);
     if (live) live.proposedName = nextName;
     this.onChange();
@@ -3626,12 +3629,39 @@ export class StateManager {
     // A manual rename overrides any sentinel still sitting in the transcript.
     // Stamp it as already-applied so the dedupe in applyTitleSentinelIfPresent
     // suppresses it — otherwise the insert path would revive it on next boot.
-    sessionStore.patch(rec.overlordId, { proposedName: next, ...titleStampForRename(rec) });
+    sessionStore.patch(rec.overlordId, { proposedName: next, autoTitleWords: undefined, ...titleStampForRename(rec) });
     if (live) {
       live.proposedName = next;
       this.onChange();
     }
     return true;
+  }
+
+  /** Title from the first words of the first typed message, for a session
+   *  spawned with `autoTitleWords`. One-shot: the field is dropped once applied.
+   *  `text` stands in for the transcript where there is none (OpenCode). */
+  applyAutoTitle(sessionId: string, text?: string): void {
+    const rec = sessionStore.getBySessionId(sessionId);
+    const words = rec?.autoTitleWords;
+    if (!rec || !words) return;
+    const live = this.sessions.get(sessionId);
+    const transcriptPath = text === undefined && live ? resolveTranscriptPath(live) : undefined;
+    const messages = text !== undefined ? [text]
+      : transcriptPath ? readConversation(transcriptPath).filter(e => e.role === 'user' && !e.interrupt).map(e => e.text)
+      : [];
+    for (const message of messages) {
+      if (isSyntheticUserText(message)) continue;
+      const title = titleFromFirstWords(message, words);
+      if (!title) continue;
+      const nextName = nextNameForTitle(rec.proposedName, title);
+      sessionStore.patch(rec.overlordId, { proposedName: nextName, autoTitleWords: undefined });
+      if (live) {
+        live.proposedName = nextName;
+        this.onChange();
+      }
+      log('info', 'Title set from the first words', { sessionId, sessionName: nextName });
+      return;
+    }
   }
 
   /** Detect `<<overlord:title>>...<</overlord:title>>` in the latest assistant text
@@ -3646,7 +3676,7 @@ export class StateManager {
     if (!rec) return;
     if (rec.titleSentinel === title) return;
     const nextName = nextNameForTitle(rec.proposedName, title);
-    sessionStore.patch(rec.overlordId, { titleSentinel: title, proposedName: nextName });
+    sessionStore.patch(rec.overlordId, { titleSentinel: title, proposedName: nextName, autoTitleWords: undefined });
     const live = this.sessions.get(sessionId);
     if (live) {
       live.proposedName = nextName;

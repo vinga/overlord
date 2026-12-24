@@ -5,22 +5,27 @@
 Overlord CLI for agents inside an Overlord session. Today: pins.
 
 ```bash
-ovr pin add https://hypatos.atlassian.net/browse/BACKEND-1234   # pin to this session
+ovr pin add https://hypatos.atlassian.net/browse/BACKEND-1234   # ticket, PR, branch → this session
 ovr pin add https://github.com/o/r/pull/30 --title "Fix retries"
-ovr pin add https://github.com/o/r/tree/feat/x --room            # pin to the session's room
-ovr pin ls [--room]
-ovr pin rm <pinId> [--room]
+ovr pin add https://example.com/design                          # other links, files → the room
+ovr pin add https://example.com/design --level session          # name the level yourself
+ovr pin ls                                                      # both levels, with a level column
+ovr pin mv <pinId> room|session
+ovr pin rm <pinId>
 ovr view set decisions --component Decisions --attention < decisions.json   # a view in the right column
 ovr view set status --component Markdown --title Status < status.md
 ovr view ls
 ovr view rm <id>
 ovr view set status --component Markdown --refresh "show the status again" < status.md   # ↻ on the card sends the prompt
+ovr note show                                                   # the room's notes
+ovr note add "- Staging DB resets every night"                  # append; --level session for the session's
+ovr note edit --old "every night" --new "at 3 am"               # exact, unique match, like a code edit
 ovr whoami
 ```
 
 Session: `$OVERLORD_PTY_ID`, else the nearest ancestor pid `GET /api/resolve` knows, else
 `--session <overlordId>`. Server: `$OVERLORD_HOST`. Exit codes: `0` ok, `1` usage/HTTP error,
-`2` server unreachable or session unknown. Backed by `GET|POST /api/pins`, `DELETE /api/pins/:id`.
+`2` server unreachable or session unknown. Backed by `GET|POST /api/pins`, `POST /api/pins/:id/move`, `DELETE /api/pins/:id`.
 `install-agent-defaults --apply` links it to `~/.local/bin/ovr`.
 
 ## ovr-restart

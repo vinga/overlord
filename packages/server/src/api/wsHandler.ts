@@ -14,7 +14,7 @@ import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js'
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { serializeGrid, readGridText } from '../pty/screenGrid.js';
 import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
-import { AGY_BIN, antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
+import { antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
 import { writeMeta as writeShellHistoryMeta, readAll as readShellHistory, hasLog as hasShellHistory } from '../pty/shellHistoryLog.js';
 import { renderShellHistory } from '../pty/shellHistoryRender.js';
 import { archiveManager } from '../archive/archiveManager.js';
@@ -34,7 +34,9 @@ import {
 import { sessionStore } from '../session/sessionStore.js';
 import { restoreCanonicalFromShadow, SHADOW_ROOT_DIR } from '../session/transcriptShadow.js';
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
+import { DEFAULT_AUTO_TITLE_WORDS, parseAutoTitleWords } from '../session/titleRules.js';
 import { closeSessionNow } from './closeSession.js';
+import { getProviderAvailability, invalidateProviderAvailability, providerInstallCmd, providerLabel, resolveProviderBinary, type CliProvider } from '../pty/providerAvailability.js';
 
 export interface WsHandlerContext {
   stateManager: StateManager;
@@ -90,6 +92,16 @@ function resolveCliProvider(provider?: string): 'claude' | ManagedProvider {
 }
 
 /** Group to file a new session under (the room list's group "+"); same limits as PUT /group. */
+/** Words for the automatic title: an explicit count from the desktop, or
+ *  `autoTitle: true` (phone, whose snapshot has no such setting) for the saved one. */
+function spawnAutoTitleWords(msg: { autoTitleWords?: unknown; autoTitle?: unknown }): number | undefined {
+  if (msg.autoTitle === true) {
+    const s = globalSettingsStore.get();
+    return s.autoTitle ? s.autoTitleWords ?? DEFAULT_AUTO_TITLE_WORDS : undefined;
+  }
+  return parseAutoTitleWords(msg.autoTitleWords);
+}
+
 function spawnGroup(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const g = raw.trim();
@@ -100,9 +112,27 @@ function managedProviderLabel(p: ManagedProvider): string {
   return p === 'opencode' ? 'OpenCode' : p === 'antigravity' ? 'Antigravity' : 'Codex';
 }
 
-/** The executable a managed provider's PTY runs. */
+/** The executable a managed provider's PTY runs — a bare name; PtyManager
+ *  resolves it to the installed path (providerAvailability). */
 function managedProviderBinary(p: ManagedProvider): string {
-  return p === 'antigravity' ? AGY_BIN : p;
+  return p === 'antigravity' ? 'agy' : p;
+}
+
+/** The `terminal:error` sent when a provider's CLI is missing. No session is
+ *  created first, so the client shows the notice instead of a flashing ghost. */
+function providerMissingError(provider: CliProvider, extra: { sessionId?: string; cwd?: string; name?: string } = {}): object {
+  const info = getProviderAvailability().providers[provider];
+  return {
+    type: 'terminal:error',
+    code: 'provider-missing',
+    provider,
+    ...extra,
+    message: `${providerLabel(provider)} CLI is not installed`,
+    installCmd: info.installCmd,
+    docsUrl: info.docsUrl,
+    installHint: info.installHint,
+    npmAvailable: getProviderAvailability().npmAvailable,
+  };
 }
 
 function managedSpawnArgs(p: ManagedProvider, ptyId: string): string[] {
@@ -197,6 +227,26 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
   } = ctx;
 
   let autoResumeTriggered = false;
+
+  /** Install PTYs started by `provider:install`, by raw session id. */
+  const providerInstalls = new Map<string, { provider: ManagedProvider; requestId?: string }>();
+  ptyManager.on('exit', (ptySessionId: string, code: number) => {
+    const install = providerInstalls.get(ptySessionId);
+    if (!install) return;
+    providerInstalls.delete(ptySessionId);
+    invalidateProviderAvailability();
+    const availability = getProviderAvailability();
+    const installed = availability.providers[install.provider].installed;
+    const ok = code === 0 && installed;
+    const message = ok
+      ? `${providerLabel(install.provider)} installed`
+      : code !== 0
+        ? `Install failed (exit ${code}) — see the ${providerLabel(install.provider)} install terminal`
+        : `Installed, but ${providerLabel(install.provider)} was not found on PATH — restart Overlord`;
+    console.log(`[providers] install ${install.provider} exited ${code}: ${message}`);
+    broadcastRaw({ type: 'provider:availability', availability });
+    broadcastRaw({ type: 'provider:installed', requestId: install.requestId, provider: install.provider, ok, exitCode: code, message, availability });
+  });
 
   // Codex sessions hydrated at boot without a transcript: re-link by codex
   // session id where we know it. Deliberately NOT a "newest rollout in this
@@ -416,6 +466,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const name = msg.name ? String(msg.name) : undefined;
         const provider = resolveCliProvider(typeof msg.provider === 'string' ? msg.provider : undefined);
         const group = spawnGroup(msg.group);
+        const autoTitleWords = spawnAutoTitleWords(msg);
 
         // Auto-create directory if it doesn't exist
         if (!fs.existsSync(cwd)) {
@@ -423,11 +474,17 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           console.log(`[spawn] created directory: ${cwd}`);
         }
 
+        if (isManagedProvider(provider) && !resolveProviderBinary(provider)) {
+          sendToClient(ws, providerMissingError(provider, { cwd, name }));
+          return;
+        }
+
         if (isManagedProvider(provider)) {
           const sessionId = `${provider}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const startedAfterMs = Date.now() - 2_000;
           stateManager.addManagedProviderSession(sessionId, cwd, 0, provider, name);
           if (group) stateManager.setSessionGroup(sessionId, group);
+          if (autoTitleWords) sessionStore.patchBySessionId(sessionId, { autoTitleWords });
           ovrToPty.set(sessionId, sessionId);
           ptyToOvr.set(sessionId, sessionId);
 
@@ -477,7 +534,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           // initial prompt + icon, broadcasts terminal:spawned, spawns the PTY).
           spawnClaudeSession(
             { ptyManager, stateManager, ovrToPty, ptyToOvr, broadcastRaw },
-            { cwd, name, cols, rows, prompt: initialPrompt, icon, sessions: wsSessionMap.get(ws), ...(group ? { metadata: { group } } : {}) },
+            { cwd, name, cols, rows, prompt: initialPrompt, icon, sessions: wsSessionMap.get(ws), ...(group || autoTitleWords
+              ? { metadata: { ...(group ? { group } : {}), ...(autoTitleWords ? { autoTitleWords } : {}) } }
+              : {}) },
           );
           // pid-ready event handler populates pendingPtyByPid asynchronously
         } catch (err) {
@@ -497,6 +556,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const rows = Number(msg.rows ?? 24);
         const targetSession = stateManager.getSession(resumeSessionId);
         const provider = resolveCliProvider(targetSession?.provider);
+
+        if (isManagedProvider(provider) && targetSession && !ptyManager.has(resumeSessionId) && !resolveProviderBinary(provider)) {
+          sendToClient(ws, providerMissingError(provider, { sessionId: resumeSessionId, cwd }));
+          return;
+        }
 
         if (isManagedProvider(provider) && targetSession) {
           const startedAfterMs = Date.now() - 2_000;
@@ -785,6 +849,57 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         return;
       }
 
+      // One-click install of a missing provider CLI: a visible raw-shell PTY
+      // runs the npm command; on exit the availability cache is refreshed and
+      // `provider:installed` tells the client whether to start its pending spawn.
+      if (type === 'provider:install') {
+        const provider = typeof msg.provider === 'string' && isManagedProvider(msg.provider) ? msg.provider : undefined;
+        const installCmd = provider ? providerInstallCmd(provider) : undefined;
+        const requestId = typeof msg.requestId === 'string' ? msg.requestId.slice(0, 80) : undefined;
+        if (!provider || !installCmd) {
+          sendToClient(ws, { type: 'provider:installed', requestId, provider, ok: false, message: 'No one-click install for this provider' });
+          return;
+        }
+        if (!getProviderAvailability().npmAvailable) {
+          sendToClient(ws, { type: 'provider:installed', requestId, provider, ok: false, message: 'npm not found — install Node.js first' });
+          return;
+        }
+        const cwd = String(msg.cwd ?? process.cwd());
+        const cols = Number(msg.cols ?? 100);
+        const rows = Number(msg.rows ?? 30);
+        const installDir = fs.existsSync(cwd) ? cwd : process.cwd();
+        const rawId = `raw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const name = `Install ${providerLabel(provider)}`;
+        const isWin = process.platform === 'win32';
+        const shell = isWin ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/bash');
+        const shellArgs = isWin ? ['/d', '/s', '/c', installCmd] : ['-lc', installCmd];
+
+        stateManager.addRawSession(rawId, installDir, 0, name);
+        writeShellHistoryMeta(rawId, { cwd: installDir, name });
+        ovrToPty.set(rawId, rawId);
+        ptyToOvr.set(rawId, rawId);
+        wsSessionMap.get(ws)?.add(rawId);
+        providerInstalls.set(rawId, { provider, requestId });
+        broadcastRaw({ type: 'terminal:spawned', sessionId: rawId, pid: 0 });
+        try {
+          ptyManager.spawn(rawId, installDir, cols, rows, shellArgs, shell);
+          const pid = ptyManager.getPid(rawId) ?? 0;
+          if (pid) stateManager.setPid(rawId, pid);
+          log('pty:started', `${name} started`, { sessionId: rawId, sessionName: name, extra: installCmd });
+          broadcastRaw({ type: 'terminal:linked', ovrId: rawId, ptySessionId: rawId, claudeSessionId: rawId });
+          // The banner shows which command runs before npm prints anything.
+          const banner = `\x1b[2m$ ${installCmd}\x1b[0m\r\n`;
+          broadcastTerminalOutput(rawId, { type: 'terminal:output', sessionId: rawId, data: Buffer.from(banner).toString('base64') });
+        } catch (err) {
+          providerInstalls.delete(rawId);
+          stateManager.remove(rawId);
+          ovrToPty.delete(rawId);
+          ptyToOvr.delete(rawId);
+          sendToClient(ws, { type: 'provider:installed', requestId, provider, ok: false, message: `Install failed to start: ${(err as Error).message}` });
+        }
+        return;
+      }
+
       if (type === 'terminal:spawn-raw') {
         const cwd = String(msg.cwd ?? process.cwd());
         const cols = Number(msg.cols ?? 80);
@@ -958,6 +1073,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           });
           return;
         }
+
+        // OpenCode has no transcript to read the first message from.
+        if (claudeSession?.provider === 'opencode') stateManager.applyAutoTitle(claudeSessionId, text);
 
         // Mark pending clear so the replacement transcript gets linked to this session
         if (text.trimStart().startsWith('/clear')) {

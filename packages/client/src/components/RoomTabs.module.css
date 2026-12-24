@@ -495,54 +495,6 @@
   border-left: 1px solid rgba(255, 255, 255, 0.07);
 }
 .groupRename,
-.groupMenuInput {
-  height: 20px;
-  padding: 0 6px;
-  border: 1px solid rgba(212, 175, 55, 0.45);
-  border-radius: 4px;
-  background: #15151b;
-  color: #ececf2;
-  font: 400 12px/1 'Inter', system-ui, sans-serif;
-  outline: none;
-}
-.groupMenu {
-  position: fixed;
-  z-index: 2000;
-  display: flex;
-  flex-direction: column;
-  min-width: 170px;
-  max-width: 240px;
-  padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  background: #1c1c23;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-.groupMenuTitle {
-  padding: 4px 8px 5px;
-  color: #6c6c78;
-  font: 600 10.5px/1 'Inter', system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.groupMenuItem {
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: #d8d8e0;
-  font: 400 12.5px/1 'Inter', system-ui, sans-serif;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.groupMenuItem:hover, .groupMenuItem:focus-visible { background: rgba(255, 255, 255, 0.08); color: #fff; outline: none; }
-.groupMenuMuted { color: #9a9aa8; }
-.groupMenuInput { margin: 2px 2px 4px; height: 26px; }
-
 /* ── Starred: the virtual room above the real ones ───────────────────── */
 .starredTab {
   cursor: default;
@@ -588,28 +540,26 @@
   color: #f2c94c;
 }
 
-/* Copy-session-ID icon before the star, shown on the hovered row. */
-.copyId {
+/* "⋯" session menu: first of the row's tools, so it leads the right edge. */
+.moreBtn {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  width: 20px;
   height: 18px;
   border-radius: 4px;
   flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
   transition: color 0.12s, background 0.12s;
 }
-/* Takes no room until the row is hovered, so names keep their full width. */
-.session:not(:hover):not(:focus-visible) .copyId:not([data-copied]) { display: none; }
-.session:hover .copyId + .starToggle,
-.session:focus-visible .copyId + .starToggle,
-.copyId[data-copied] + .starToggle { margin-left: 0; }
-.copyId:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
-.copyId[data-copied] { color: rgba(74, 222, 128, 0.95); }
-
+.session:not(:hover):not(:focus-visible):not(.menuOpen) .moreBtn { display: none; }
+.moreBtn:hover, .menuOpen .moreBtn { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.session.menuOpen { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.session:hover .moreBtn + .starToggle,
+.session.menuOpen .moreBtn + .starToggle,
+.session:focus-visible .moreBtn + .starToggle { margin-left: 0; }
 
 /* Quick filter above the list: violet = working, green = waiting for you. */
 .quickFilters {

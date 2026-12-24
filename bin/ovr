@@ -16,9 +16,13 @@ Commands:
   pin add <url|path> [options]   Pin a link or a local file to this session (or its room)
       --title TEXT               Chip title (default: derived from the URL)
       --kind ticket|pr|branch|link|file   (default: derived from the URL)
-      --room                     Pin to this session's room instead
-  pin ls [--room]                List pins (id, kind, title, url)
-  pin rm <pinId> [--room]        Remove a pin
+      --level room|session       Where to pin (--room = --level room). Default:
+                                 links, files, notes → room; tickets, PRs,
+                                 branches → session; a link already pinned
+                                 stays where it is
+  pin ls [--level L]             List pins (id, level, kind, title, url)
+  pin mv <pinId> room|session    Move a pin (or TODO) to the other level
+  pin rm <pinId>                 Remove a pin from either level
   todo add <text> [--agent] [--room]
                                  Add a TODO item to this session (or its room);
                                  the user's unless --agent (then it is yours)
@@ -60,6 +64,13 @@ Commands:
                                  Waits at most 2 s.
   view ls                        List this session's views (id, component, title)
   view rm <id>                   Remove a view
+  note show [--level L]          Print the notes of this session's room
+  note add <text> [--level L]    Append to them (markdown; no <text> = stdin)
+  note edit --old TEXT --new TEXT [--level L]
+                                 Change one passage: TEXT must match exactly and
+                                 occur once (--new "" removes it). The previous
+                                 text is backed up first
+                                 --level room (default) | session
   room ls                        List rooms (id, name, sessions, folder); * = this
                                  session's room
   room move <room>               Show this session in another room. <room> is a
@@ -103,6 +114,7 @@ Examples:
   $PROG todo add --agent "Re-run the flaky test"
   $PROG todo ls --agent
   $PROG todo done pin-mabc12-x7k2qd
+  $PROG note add "- Staging DB resets every night"
   $PROG room ls
   $PROG room move knowledge-service
 EOF
@@ -170,26 +182,29 @@ print("overlordId  %s\nsessionId   %s\ncwd         %s" % (d["overlordId"], d["se
 
 cmd_pin() {
   local sub=$1; shift || true
-  local room="" title="" kind="" pos=""
+  local level="" title="" kind="" pos="" to=""
   while [ $# -gt 0 ]; do
     case $1 in
-      --room) room=1 ;;
+      --room) level=room ;;
+      --level) [ $# -ge 2 ] || die "--level needs a value"; level=$2; shift ;;
       --title) [ $# -ge 2 ] || die "--title needs a value"; title=$2; shift ;;
       --kind) [ $# -ge 2 ] || die "--kind needs a value"; kind=$2; shift ;;
       --session) [ $# -ge 2 ] || die "--session needs a value"; SESSION_OVERRIDE=$2; shift ;;
       -h|--help) usage; exit 0 ;;
       -*) die "unknown option: $1" ;;
-      *) [ -z "$pos" ] || die "unexpected argument: $1"; pos=$1 ;;
+      *) if [ -z "$pos" ]; then pos=$1
+         elif [ "$sub" = mv ] || [ "$sub" = move ] && [ -z "$to" ]; then to=$1
+         else die "unexpected argument: $1"; fi ;;
     esac
     shift
   done
+  case $level in ""|room|session) ;; *) die "--level must be room or session" ;; esac
   local t; t=$(target_json) || exit $?
-  # "1", not JSON true: urlencode turns True into "True" in query strings.
-  [ -n "$room" ] && t=$(merge "$t" '{"room": "1"}')
+  [ -n "$level" ] && t=$(merge "$t" "{\"level\": \"$level\"}")
 
   case $sub in
     add)
-      [ -n "$pos" ] || die "usage: $PROG pin add <url> [--title T] [--kind K] [--room]"
+      [ -n "$pos" ] || die "usage: $PROG pin add <url> [--title T] [--kind K] [--level room|session]"
       local body; body=$(python3 -c '
 import json,sys
 import os
@@ -210,17 +225,23 @@ import json,sys; d=json.load(sys.stdin); p=d["pin"]; t=d["target"]
 where = "room " + t["room"] if "room" in t else t["overlordId"]
 print("pinned %s  [%s] %s  -> %s" % (p["id"], p["kind"], p["title"], where))' ;;
     ls|list)
+      [ -n "$level" ] || t=$(merge "$t" '{"level": "all"}')
       local r; r=$(call GET "/api/pins?$(to_query "$t")") || exit $?
       printf '%s' "$r" | python3 -c '
 import json,sys; d=json.load(sys.stdin)
-if not d["pins"]: print("no pins")
-for p in d["pins"]: print("\t".join([p["id"], p["kind"], p["title"], p["url"]]))' ;;
+rows=[(sys.argv[1] or "session", p) for p in d["pins"]]+[("room", p) for p in d.get("roomPins", [])]
+if not rows: print("no pins")
+for l,p in rows: print("\t".join([p["id"], l, p["kind"], p["title"], p["url"]]))' "$level" ;;
+    mv|move)
+      { [ -n "$pos" ] && { [ "$to" = room ] || [ "$to" = session ]; }; } || die "usage: $PROG pin mv <pinId> room|session"
+      call POST "/api/pins/$pos/move" "$(merge "$t" "{\"to\": \"$to\"}")" >/dev/null || exit $?
+      echo "moved $pos to the $to" ;;
     rm|remove)
-      [ -n "$pos" ] || die "usage: $PROG pin rm <pinId> [--room]"
+      [ -n "$pos" ] || die "usage: $PROG pin rm <pinId>"
       call DELETE "/api/pins/$pos?$(to_query "$t")" >/dev/null || exit $?
       echo "removed $pos" ;;
     ""|-h|--help|help) usage ;;
-    *) die "unknown pin command: $sub (add|ls|rm)" ;;
+    *) die "unknown pin command: $sub (add|ls|mv|rm)" ;;
   esac
 }
 
@@ -252,16 +273,21 @@ cmd_todo() {
       local r; r=$(call POST /api/pins "$(merge "$t" "$body")") || exit $?
       printf '%s' "$r" | python3 -c 'import json,sys; p=json.load(sys.stdin)["pin"]; print("added %s  @%s  %s" % (p["id"], p.get("owner") or "user", p["text"]))' ;;
     ls|list)
+      # Both levels: a TODO the user moved to the room still shows up.
+      [ -n "$room" ] || t=$(merge "$t" '{"level": "all"}')
       local r; r=$(call GET "/api/pins?$(to_query "$t")") || exit $?
       printf '%s' "$r" | python3 -c '
 import json,sys
+d=json.load(sys.stdin)
+in_room={p["id"] for p in d.get("roomPins", [])}
 want=sys.argv[1]
-todos=[p for p in json.load(sys.stdin)["pins"] if p["kind"]=="todo" and (not want or (p.get("owner") or "user")==want)]
+todos=[p for p in d["pins"]+d.get("roomPins", []) if p["kind"]=="todo" and (not want or (p.get("owner") or "user")==want)]
 if not todos: print("no TODOs")
 for p in todos:
     mark = "x" if p.get("done") else "-" if p.get("skipped") else " "
     group = "%s: " % (p.get("groupTitle") or p["group"]) if p.get("group") else ""
-    print("%s\t[%s] @%-5s %s%s" % (p["id"], mark, p.get("owner") or "user", group, p["text"]))' "$owner" ;;
+    where = "(room) " if p["id"] in in_room else ""
+    print("%s\t[%s] @%-5s %s%s%s" % (p["id"], mark, p.get("owner") or "user", where, group, p["text"]))' "$owner" ;;
     assign)
       local id=${text%% *} who=${text#* }
       { [ -n "$id" ] && [ "$id" != "$text" ]; } || who=$owner
@@ -354,6 +380,63 @@ for c in d.get("candidates") or []: print("  %s\t%s\t%s" % (c["id"], c["name"], 
 sys.exit(1)' "$code" || exit 1 ;;
     ""|-h|--help|help) usage ;;
     *) die "unknown room command: $sub (ls|move)" ;;
+  esac
+}
+
+cmd_note() {
+  local sub=${1:-show}; shift || true
+  local level=room text="" old="" new="" has_new=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --room) level=room ;;
+      --level) [ $# -ge 2 ] || die "--level needs a value"; level=$2; shift ;;
+      --old) [ $# -ge 2 ] || die "--old needs a value"; old=$2; shift ;;
+      --new) [ $# -ge 2 ] || die "--new needs a value"; new=$2; has_new=1; shift ;;
+      --session) [ $# -ge 2 ] || die "--session needs a value"; SESSION_OVERRIDE=$2; shift ;;
+      -h|--help) usage; exit 0 ;;
+      --*) die "unknown option: $1" ;;
+      *) text="${text:+$text }$1" ;;
+    esac
+    shift
+  done
+  case $level in room|session) ;; *) die "--level must be room or session" ;; esac
+  case $sub in show|get|ls|add|edit) ;; -h|--help|help) usage; return ;; *) die "unknown note command: $sub (show|add|edit)" ;; esac
+  local t; t=$(target_json) || exit $?
+  t=$(merge "$t" "{\"level\": \"$level\"}")
+
+  case $sub in
+    show|get|ls)
+      local r; r=$(call GET "/api/note?$(to_query "$t")") || exit $?
+      # Bytes, not print(): a Windows console code page cannot hold every character.
+      printf '%s' "$r" | python3 -c '
+import json,sys
+n=json.loads(sys.stdin.buffer.read().decode("utf-8"))["notes"]
+sys.stdout.buffer.write(((n if n.strip() else "(no notes)")+"\n").encode("utf-8"))' ;;
+    add|edit)
+      local body r
+      if [ "$sub" = edit ]; then
+        { [ -n "$old" ] && [ -n "$has_new" ] && [ -z "$text" ]; } || die "usage: $PROG note edit --old <exact text> --new <text>"
+        # NUL-separated over stdin, so any text and size gets through.
+        body=$(printf '%s\0%s' "$old" "$new" | python3 -c '
+import json,sys
+d=json.loads(sys.argv[1]); d["mode"]="edit"
+d["old"],d["new"]=sys.stdin.buffer.read().decode("utf-8").split("\0")
+print(json.dumps(d))' "$t") || die "text must be UTF-8"
+      else
+        [ -z "$old$has_new" ] || die "--old/--new go with: $PROG note edit"
+        [ -n "$text" ] || [ ! -t 0 ] || die "usage: $PROG note add <text> (or text on stdin)"
+        body=$(if [ -n "$text" ]; then printf '%s' "$text"; else cat; fi | python3 -c '
+import json,sys
+d=json.loads(sys.argv[1]); d["mode"]="append"
+d["text"]=sys.stdin.buffer.read().decode("utf-8").replace("\r\n","\n")
+print(json.dumps(d))' "$t") || die "text must be UTF-8"
+      fi
+      # Body over stdin: Windows caps a command line at 32 KB.
+      r=$(call POST /api/note @- <<< "$body") || exit $?
+      printf '%s' "$r" | python3 -c '
+import json,sys
+b=json.load(sys.stdin).get("backup")
+print("%s the %s notes%s" % (sys.argv[1], sys.argv[2], "  (previous text: %s)" % b if b else ""))' "$([ "$sub" = add ] && echo "added to" || echo edited)" "$level" ;;
   esac
 }
 
@@ -556,6 +639,7 @@ case ${1:-help} in
   todo) shift; cmd_todo "$@" ;;
   view) shift; cmd_view "$@" ;;
   room) shift; cmd_room "$@" ;;
+  note|notes) shift; cmd_note "$@" ;;
   mute) shift; cmd_mute "$@" ;;
   ptyd) shift; cmd_ptyd "$@" ;;
   agents) shift; cmd_agents "$@" ;;

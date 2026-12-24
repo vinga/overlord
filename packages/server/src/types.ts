@@ -548,6 +548,9 @@ export interface OverlordSession {
    *  Used to dedupe sentinel-driven renames across transcript rereads and restarts:
    *  the apply path is a no-op when the extracted title matches this. */
   titleSentinel?: string;
+  /** Waiting for its first message, whose first N words become the title.
+   *  Cleared once that happens, or by any other rename. */
+  autoTitleWords?: number;
   /** Summaries generated aside (newest last). Full history survives a restart. */
   sideSummaries?: { content: string; timestamp: string }[];
 

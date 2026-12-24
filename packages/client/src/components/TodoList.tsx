@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { Pin } from '../types';
-import { deletePin, copyPinToRoom, pinInRoom, ToRoomButton } from './PinBar';
+import type { Pin, Session } from '../types';
+import { deletePin } from './PinBar';
+import { PinLevel } from './PinLevel';
 import { TodoGroup, groupSteps } from './TodoGroup';
 import styles from './TodoList.module.css';
 
@@ -11,10 +12,11 @@ interface Props {
   cwd?: string;
   /** Section heading class from the host panel, so the list sits in its rhythm. */
   headClassName?: string;
-  /** Session lists: the session's room, so each item can be copied there. */
+  /** Session lists: the session's room and its pins — its TODOs are listed too. */
   roomCwd?: string;
-  /** That room's pins, to light items it already holds. */
   roomPins?: Pin[];
+  /** Room list: the sessions an item can move down to. */
+  sessions?: Session[];
   /** Step groups are shown elsewhere (the session's Views): list manual items only. */
   hideStepGroups?: boolean;
 }
@@ -73,14 +75,15 @@ export function removeStepGroup(group: string, overlordId: string): Promise<Resp
  *  owner, and a new item belongs to the active tab's owner (All → user).
  *  The agent works its side with `ovr todo ls --agent` / `ovr todo done`.
  *  Step groups (`ovr todo steps`) sit on top, one collapsed row each. */
-export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPins, hideStepGroups }: Props) {
+export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPins, sessions, hideStepGroups }: Props) {
   // Manual items only: a step group (pushed by a script) is listed apart, read-only.
-  const todos = useMemo(() => (pins ?? []).filter(p => p.kind === 'todo' && p.group === undefined), [pins]);
+  const roomTodos = useMemo(() => new Set(roomCwd === undefined ? [] : (roomPins ?? []).filter(p => p.kind === 'todo' && p.group === undefined)), [roomPins, roomCwd]);
+  const todos = useMemo(() => [...(pins ?? []).filter(p => p.kind === 'todo' && p.group === undefined), ...roomTodos], [pins, roomTodos]);
   const groups = useMemo(() => (hideStepGroups ? [] : groupSteps((pins ?? []).filter(p => p.kind === 'todo'))), [pins, hideStepGroups]);
   // Optimistic ticks until the snapshot carries the change.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [pendingOwner, setPendingOwner] = useState<Record<string, Owner>>({});
-  useEffect(() => { setPending({}); setPendingOwner({}); }, [pins]);
+  useEffect(() => { setPending({}); setPendingOwner({}); }, [pins, roomPins]);
   const [tab, setTab] = useState<Tab>('all');
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +104,8 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
   ];
   const doneCount = todos.filter(isDone).length + stepsClosed;
   const t = target(overlordId, cwd);
+  // An item is changed where it lives: a session list also holds the room's.
+  const targetOf = (p: Pin) => (roomTodos.has(p) ? target(undefined, roomCwd) : t);
 
   const add = async () => {
     const text = draft.trim();
@@ -122,13 +127,13 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
   const toggle = (p: Pin) => {
     const next = !isDone(p);
     setPending(prev => ({ ...prev, [p.id]: next }));
-    void setTodoDone(p.id, next, t).catch(() => setPending(prev => { const { [p.id]: _, ...rest } = prev; return rest; }));
+    void setTodoDone(p.id, next, targetOf(p)).catch(() => setPending(prev => { const { [p.id]: _, ...rest } = prev; return rest; }));
   };
 
   const flipOwner = (p: Pin) => {
     const next: Owner = owner(p) === 'agent' ? 'user' : 'agent';
     setPendingOwner(prev => ({ ...prev, [p.id]: next }));
-    void setTodoOwner(p.id, next, t).catch(() => setPendingOwner(prev => { const { [p.id]: _, ...rest } = prev; return rest; }));
+    void setTodoOwner(p.id, next, targetOf(p)).catch(() => setPendingOwner(prev => { const { [p.id]: _, ...rest } = prev; return rest; }));
   };
 
   return (
@@ -170,11 +175,11 @@ export function TodoList({ pins, overlordId, cwd, headClassName, roomCwd, roomPi
             {done && !mine && p.doneBy === 'agent' && pending[p.id] === undefined && (
               <span className={styles.by} title="Checked off by the agent">agent</span>
             )}
-            {roomCwd !== undefined && overlordId !== undefined && (
-              <ToRoomButton className={styles.toRoom} onCopy={() => copyPinToRoom(p, roomCwd)} inRoom={pinInRoom(p, roomPins)} />
-            )}
+            <span className={styles.level}>
+              <PinLevel pinId={p.id} level={overlordId === undefined || roomTodos.has(p) ? 'room' : 'session'} overlordId={overlordId} sessions={sessions} />
+            </span>
             <button type="button" className={styles.remove} aria-label={`Remove TODO ${p.text}`} title="Remove"
-              onClick={() => deletePin(p.id, t)}>×</button>
+              onClick={() => deletePin(p.id, targetOf(p))}>×</button>
           </div>
         );
       })}

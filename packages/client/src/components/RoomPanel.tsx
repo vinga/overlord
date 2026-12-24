@@ -8,6 +8,7 @@ import { BrainTab } from './BrainTab';
 import { RoomDetailsTab } from './RoomDetailsTab';
 import { RoomPlansTab } from './RoomDetailsTab';
 import { PinBar, deletePin, hiddenPinRefs } from './PinBar';
+import { PinLevel } from './PinLevel';
 import { TodoList } from './TodoList';
 import { RoomGitInfo } from './RoomGitInfo';
 import { GitSyncStatus } from './GitSyncStatus';
@@ -163,7 +164,7 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
         gitWarning={room.gitWarning}
       />}
 
-      {!fillsOffice && <PinBar pins={room.pins} cwd={room.cwd} hide={hiddenPinRefs(undefined, undefined, room.pullRequest?.url)} />}
+      {!fillsOffice && <PinBar pins={room.pins} cwd={room.cwd} sessions={room.sessions} hide={hiddenPinRefs(undefined, undefined, room.pullRequest?.url)} />}
 
       <div className={fillsOffice ? styles.tabsWithContext : styles.tabsPlain} data-ctx-layout={fillsOffice ? ctxLayout : undefined}>
       <div className={styles.tabsColumn} data-ctx-main>
@@ -233,7 +234,10 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
               <PrHoverCard container={prSection} />
               <h3 className={styles.contextLabel}>PR</h3>
               {room.pullRequest
-                ? <RoomPrCard pr={room.pullRequest} hoverCard />
+                ? <RoomPrCard pr={room.pullRequest} hoverCard badge={(() => {
+                    const pin = room.pins?.find(p => p.kind === 'pr' && prRefFromUrl(p.url)?.toLowerCase() === prRefFromUrl(room.pullRequest?.url)?.toLowerCase());
+                    return pin && <PinLevel pinId={pin.id} level="room" sessions={room.sessions} />;
+                  })()} />
                 : <span className={styles.contextMuted} title={room.gitWarning}>{room.gitWarning ? 'PR lookup failed' : 'No PR for this branch'}</span>}
             </section>
           )}
@@ -241,22 +245,24 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
             // GitHub PR pins are drawn as PR cards (× unpins); the branch PR is already shown above.
             const prPinned = new Map<string, () => void>();
             const prRefs: string[] = [];
+            const prLevels = new Map<string, React.ReactNode>();
             const branchPr = room.pullRequest?.url && prRefFromUrl(room.pullRequest.url)?.toLowerCase();
             for (const p of room.pins) {
               const ref = p.kind === 'pr' ? prRefFromUrl(p.url) : undefined;
               if (!ref || prPinned.has(ref.toLowerCase())) continue;
               prPinned.set(ref.toLowerCase(), () => deletePin(p.id, { cwd: room.cwd }));
+              prLevels.set(ref.toLowerCase(), <PinLevel pinId={p.id} level="room" sessions={room.sessions} />);
               if (ref.toLowerCase() !== branchPr) prRefs.push(ref);
             }
             const rest = room.pins.filter(p => p.kind !== 'todo' && !(p.kind === 'pr' && prRefFromUrl(p.url)));
             if (!prRefs.length && !rest.length) return null;
             return <>
               <h3 className={styles.contextLabel}>Pins</h3>
-              <PrChips refs={prRefs} card pinned={prPinned} />
-              <PinBar pins={rest} cwd={room.cwd} multiline />
+              <PrChips refs={prRefs} card pinned={prPinned} badge={ref => prLevels.get(ref.toLowerCase())} />
+              <PinBar pins={rest} cwd={room.cwd} sessions={room.sessions} multiline />
             </>;
           })()}
-          <TodoList pins={room.pins} cwd={room.cwd} headClassName={styles.contextLabel} />
+          <TodoList pins={room.pins} cwd={room.cwd} sessions={room.sessions} headClassName={styles.contextLabel} />
           </div>}
         </aside>
       )}

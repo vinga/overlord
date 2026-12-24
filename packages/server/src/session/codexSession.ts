@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { execFile } from 'child_process';
 import type { StateManager } from './stateManager.js';
+import { matchRolloutByMarker, rolloutHoldersWin, type RolloutHolders } from './codexRolloutWin.js';
 
 /**
  * Every Codex session Overlord launches runs with full access: no sandbox, no
@@ -153,6 +154,41 @@ export async function findCodexRolloutForPid(
 }
 
 /**
+ * Windows stand-in for findCodexRolloutForPid: the newest rollouts not claimed
+ * by another live session, asked which process holds them open, matched on
+ * this PTY's `OVERLORD_PTY_ID` marker in that process's command line. With
+ * `freshSinceMs` it probes only when a candidate was written since then (a
+ * fresh spawn's rollout appears at TUI start). A resume passes undefined:
+ * `codex resume` reopens the old file and writes to it only after a turn.
+ */
+export async function findCodexRolloutForPtyMarkerWin(
+  ptyId: string,
+  freshSinceMs: number | undefined,
+  claimed: Set<string>,
+  readHolders: (files: string[]) => Promise<RolloutHolders[]> = rolloutHoldersWin,
+): Promise<CodexRollout | null> {
+  const candidates: { file: string; mtime: number }[] = [];
+  for (const dir of recentDayDirs(sessionsRoot(), 2)) {
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      if (!/^rollout-.+\.jsonl$/.test(name)) continue;
+      const file = path.join(dir, name);
+      if (claimed.has(normalize(file))) continue;
+      try { candidates.push({ file, mtime: fs.statSync(file).mtimeMs }); } catch { /* vanished */ }
+    }
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime);
+  const recent = candidates.slice(0, 12);
+  if (recent.length === 0) return null;
+  if (freshSinceMs !== undefined && !recent.some(c => c.mtime >= freshSinceMs - 5_000)) return null;
+  const file = matchRolloutByMarker(await readHolders(recent.map(c => c.file)), ptyId);
+  if (!file) return null;
+  const meta = readMeta(file);
+  return meta ? { sessionId: meta.sessionId, transcriptPath: file } : null;
+}
+
+/**
  * Newest codex rollout for `cwd` written after `startedAfterMs`. Returns null
  * while codex is still booting — the rollout appears once the session starts,
  * so callers poll.
@@ -224,12 +260,28 @@ export function scheduleCodexTranscriptCapture(
   // spawn (or never, if the user just looks at the TUI). Poll fast at first,
   // then back off to 10s and keep going until the session is linked or closed.
   let attempts = 0;
+  let lastWinProbe = 0;
+  const captureStartedAt = Date.now();
   const tick = async () => {
     attempts += 1;
     const session = stateManager.getSession(sessionId);
     if (!session || session.state === 'closed') return;
     if (session.transcriptPath && !opts.replaceExisting) return;
-    const found = await findCodexRolloutForPid(session.pid)
+    // Windows: no per-process open-file listing — ask which process holds each
+    // rollout (PowerShell, ~1 s): every 5 s for 2 min, then every 60 s.
+    let winFound: CodexRollout | null = null;
+    const winEvery = Date.now() - captureStartedAt < 120_000 ? 5_000 : 60_000;
+    if (process.platform === 'win32' && Date.now() - lastWinProbe >= winEvery) {
+      lastWinProbe = Date.now();
+      const claimed = new Set(stateManager.getAllSessionIds().flatMap(id => {
+        if (id === sessionId) return [];
+        const other = stateManager.getSession(id);
+        return other?.transcriptPath && other.state !== 'closed' ? [normalize(other.transcriptPath)] : [];
+      }));
+      winFound = await findCodexRolloutForPtyMarkerWin(sessionId, opts.replaceExisting ? undefined : startedAfterMs, claimed);
+    }
+    const found = winFound
+      ?? await findCodexRolloutForPid(session.pid)
       ?? (session.providerSessionId ? findCodexRolloutBySessionId(session.providerSessionId) : null);
     // Recheck after the process lookup: a closed/replaced PTY must not attach.
     const current = stateManager.getSession(sessionId);

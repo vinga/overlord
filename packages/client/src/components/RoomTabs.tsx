@@ -9,12 +9,22 @@ import { sortRoomSessions } from '../lib/roomSessionOrder';
 import { hasBackground, isAgent, isBusy, turnEnded, viewAttention } from '../lib/sessionAttention';
 import { SOURCE_LABEL, type MatchSnippet, type SearchSource } from '../lib/searchSources';
 import { BoldExcerpt, occurrences } from '../lib/search';
-import { GROUPS_COLLAPSED_EVENT, groupKey, putGroup, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
+import { GROUPS_COLLAPSED_EVENT, groupKey, readCollapsedGroups, renameGroup, writeCollapsedGroups } from '../lib/sessionGroups';
 import { useShowClosedSessions } from '../lib/showClosedSessions';
 import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './RoomTabs.module.css';
 import { MarqueeText } from './MarqueeText';
-import { CopyUrl } from './CopyUrl';
+import { DeskMenu } from './DeskMenu';
+import { formatSessionRef, sessionDisplayName } from '../lib/sessionRef';
+
+/** What a row's session menu can do beyond what the menu does by itself. */
+export interface SessionMenuActions {
+  onClose?: (sessionId: string) => void;
+  onArchive?: (sessionId: string) => void;
+  onDelete?: (sessionId: string) => void;
+  onClone?: (sessionId: string) => void;
+  onResume?: (sessionId: string, cwd: string) => void;
+}
 
 interface RoomTabsProps {
   /** Shown beside the Active filter (the hidden-rooms button). */
@@ -52,6 +62,8 @@ interface RoomTabsProps {
   /** Every room, hidden ones included — starred sessions are listed in the
    *  virtual "Starred" room even when their own room is not in `rooms`. */
   allRooms?: Room[];
+  /** Row menu ("⋯" or right-click). Pass a stable object: this list is memo'd. */
+  sessionActions?: SessionMenuActions;
 }
 
 /** `unseen` = waiting on you and not opened since; `seen` = waiting, already opened (or marked read);
@@ -191,7 +203,8 @@ export function splitGroups(dots: SessionDot[]): { loose: SessionDot[]; groups: 
   return { loose, groups: [...groups], inactive };
 }
 
-interface GroupMenuState { x: number; y: number; roomId: string; sessionId: string; current?: string; starred?: boolean; naming?: 'new' | 'rename' }
+/** The open row menu; `id` is the dot's (stable across /clear). */
+interface RowMenuState { x: number; y: number; roomId: string; id: string; sessionId: string }
 
 /** Rooms whose session list is folded in the side list; per browser. */
 const COLLAPSED_KEY = 'overlord:roomTabsCollapsed';
@@ -205,7 +218,7 @@ function readCollapsed(key = COLLAPSED_KEY): Set<string> {
 }
 
 export const RoomTabs = React.memo(function RoomTabs({
-  rooms, archiveCounts, sessionCounts, onHide, onNewSession, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, matchSnippets, matchQuery = '', allRooms, filterExtra,
+  rooms, archiveCounts, sessionCounts, onHide, onNewSession, scrollRef, onMove, showSessions = false, customNames = NO_NAMES, selectedSessionId, onSelectSession, openRoomId, onOpenRoom, side = false, includeClosed = false, matchSources, matchSnippets, matchQuery = '', allRooms, filterExtra, sessionActions,
 }: RoomTabsProps) {
   // Session dots follow the desk order inside each room (drag order, then oldest first).
   const { getOrder } = useRoomOrder();
@@ -318,6 +331,7 @@ export const RoomTabs = React.memo(function RoomTabs({
   const [peek, setPeek] = useState<{ roomId: string; sessionId: string; top: number; left: number; status: DotStatus; background: boolean; roomName?: string } | null>(null);
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPeek = (el: HTMLElement, roomId: string, sessionId: string, d: SessionDot, roomName?: string) => {
+    if (menu) return; // the card would cover the row menu
     if (peekTimer.current) clearTimeout(peekTimer.current);
     peekTimer.current = setTimeout(() => {
       const r = el.getBoundingClientRect();
@@ -357,25 +371,31 @@ export const RoomTabs = React.memo(function RoomTabs({
     return () => window.removeEventListener(GROUPS_COLLAPSED_EVENT, sync);
   }, []);
 
-  // Right-click on a session row: file it under a group.
-  const [menu, setMenu] = useState<GroupMenuState | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(null); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(null); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [menu]);
-  const fileUnder = (sessionId: string, group: string | null) => { setMenu(null); void putGroup(sessionId, group); };
-  const setStar = (sessionId: string, on: boolean) => { setMenu(null); void putStar(sessionId, on); };
+  // "⋯" or right-click on a session row: the session menu, one for the whole list.
+  const [menu, setMenu] = useState<RowMenuState | null>(null);
+  const openMenu = (x: number, y: number, roomId: string, d: SessionDot) => {
+    endPeek();
+    setMenu({ x, y, roomId, id: d.id, sessionId: d.sessionId });
+  };
+  // The live objects. `allRooms` first: a search narrows `rooms`, and the group
+  // picker needs every session of the room.
+  const menuTarget = (() => {
+    if (!menu) return null;
+    for (const list of [allRooms, rooms]) {
+      const r = list?.find(x => x.id === menu.roomId);
+      const session = r?.sessions.find(x => dotId(x) === menu.id);
+      if (r && session) return { room: r, session };
+    }
+    return null;
+  })();
+  // The session left the room (archived elsewhere, moved): nothing to act on.
+  const menuOrphaned = !!menu && !menuTarget;
+  useEffect(() => { if (menuOrphaned) setMenu(null); }, [menuOrphaned]);
 
   // Double-click on a group head renames it — every session in it moves along.
   const [renaming, setRenaming] = useState<string | null>(null);
   const renameGroupAt = (roomId: string, dots: SessionDot[], from: string, to: string) => {
     setRenaming(null);
-    setMenu(null);
     if (renameGroup(roomId, dots, from, to)) setGroupsCollapsed(readCollapsedGroups());
   };
 
@@ -414,8 +434,28 @@ export const RoomTabs = React.memo(function RoomTabs({
   // One click to star: an outline star at the end of every session row, shown
   // on hover; solid and always visible once the session is starred. A span, not
   // a button — the row itself is one. Starred-room rows carry it too.
-  const starToggle = (d: SessionDot) => (<>
-    <CopyUrl url={`Overlord session ID: ${d.id} (${d.name})`} label="Copy session ID" className={styles.copyId} />
+  const rowTools = (d: SessionDot, roomId: string) => (<>
+    <span
+      role="button"
+      tabIndex={-1}
+      className={styles.moreBtn}
+      title="Close, archive and more (or right-click the row)"
+      aria-label={`Options for ${d.name}`}
+      aria-haspopup="menu"
+      aria-expanded={menu?.id === d.id && menu.roomId === roomId}
+      // Keeps the open menu's outside-click handler from closing it just before this click toggles it.
+      onMouseDown={(e) => { if (menu?.id === d.id) e.stopPropagation(); }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (menu?.id === d.id) { setMenu(null); return; }
+        const r = e.currentTarget.getBoundingClientRect();
+        openMenu(r.left, r.bottom + 4, roomId, d);
+      }}
+    >
+      <svg width="12" height="4" viewBox="0 0 12 4" fill="currentColor" aria-hidden="true">
+        <circle cx="2" cy="2" r="1.3" /><circle cx="6" cy="2" r="1.3" /><circle cx="10" cy="2" r="1.3" />
+      </svg>
+    </span>
     <span
       role="button"
       tabIndex={-1}
@@ -495,6 +535,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                       styles.session,
                       styles[d.status],
                       selectedSessionId === d.id || selectedSessionId === d.sessionId ? styles.selected : '',
+                      menu?.id === d.id ? styles.menuOpen : '',
                       d.tint ? styles.tinted : '',
                     ].filter(Boolean).join(' ')}
                     style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
@@ -503,13 +544,13 @@ export const RoomTabs = React.memo(function RoomTabs({
                     onMouseLeave={endPeek}
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      setMenu({ x: e.clientX, y: e.clientY, roomId: d.roomId, sessionId: d.sessionId, current: d.group, starred: true });
+                      openMenu(e.clientX, e.clientY, d.roomId, d);
                     }}
                   >
                     <span className={styles.statusDot} aria-hidden="true" />
                     <MarqueeText className={styles.sessionName} text={d.name} />
                     {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
-                    {starToggle(d)}
+                    {rowTools(d, d.roomId)}
                   </button>
                 ))}
               </span>
@@ -597,6 +638,7 @@ export const RoomTabs = React.memo(function RoomTabs({
                     styles.session,
                     styles[d.status],
                     selectedSessionId === d.id || selectedSessionId === d.sessionId ? styles.selected : '',
+                    menu?.id === d.id ? styles.menuOpen : '',
                     d.tint ? styles.tinted : '',
                   ].filter(Boolean).join(' ')}
                   style={d.tint ? ({ '--tint': d.tint } as React.CSSProperties) : undefined}
@@ -607,13 +649,13 @@ export const RoomTabs = React.memo(function RoomTabs({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setMenu({ x: e.clientX, y: e.clientY, roomId: t.id, sessionId: d.sessionId, current: d.group, starred: d.starred });
+                    openMenu(e.clientX, e.clientY, t.id, d);
                   }}
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
                   <MarqueeText className={styles.sessionName} text={d.name} />
                   {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
-                  {starToggle(d)}
+                  {rowTools(d, t.id)}
                 </button>
                 {d.sources && (
                   <span className={styles.matchSources} aria-label={`Matched in: ${d.sources.map(x => SOURCE_LABEL[x]).join(', ')}`}>
@@ -697,51 +739,38 @@ export const RoomTabs = React.memo(function RoomTabs({
         </div>
         );
       })}
-      {menu && createPortal(
-        <div ref={menuRef} className={styles.groupMenu} role="menu" style={{ left: menu.x, top: menu.y }}>
-          <button type="button" role="menuitem" className={styles.groupMenuItem}
-            onClick={() => setStar(menu.sessionId, !menu.starred)}>
-            <span className={styles.star} aria-hidden="true">★</span> {menu.starred ? 'Unstar' : 'Star'}
-          </button>
-          <div className={styles.groupMenuTitle}>Move to group</div>
-          {(() => {
-            const room = tabs.find(x => x.id === menu.roomId);
-            const names = room ? splitGroups(room.sessions).groups.map(([g]) => g).filter(g => g !== menu.current) : [];
-            return names.map(g => (
-              <button key={g} type="button" role="menuitem" className={styles.groupMenuItem}
-                onClick={() => fileUnder(menu.sessionId, g)}>{g}</button>
-            ));
-          })()}
-          {menu.naming === 'new' ? (
-            <input className={styles.groupMenuInput} autoFocus maxLength={40} placeholder="Group name"
-              aria-label="New group name"
-              onKeyDown={e => {
-                if (e.key === 'Enter' && e.currentTarget.value.trim()) fileUnder(menu.sessionId, e.currentTarget.value.trim());
-              }} />
-          ) : (
-            <button type="button" role="menuitem" className={styles.groupMenuItem}
-              onClick={() => setMenu({ ...menu, naming: 'new' })}>New group…</button>
-          )}
-          {menu.current && (menu.naming === 'rename' ? (
-            <input className={styles.groupMenuInput} autoFocus maxLength={40} defaultValue={menu.current}
-              aria-label={`Rename group ${menu.current}`}
-              onFocus={e => e.currentTarget.select()}
-              onKeyDown={e => {
-                if (e.key !== 'Enter' || !menu.current) return;
-                const room = tabs.find(x => x.id === menu.roomId);
-                renameGroupAt(menu.roomId, room?.sessions ?? [], menu.current, e.currentTarget.value);
-              }} />
-          ) : (
-            <button type="button" role="menuitem" className={styles.groupMenuItem}
-              onClick={() => setMenu({ ...menu, naming: 'rename' })}>Rename “{menu.current}”…</button>
-          ))}
-          {menu.current && (
-            <button type="button" role="menuitem" className={`${styles.groupMenuItem} ${styles.groupMenuMuted}`}
-              onClick={() => fileUnder(menu.sessionId, null)}>Remove from group</button>
-          )}
-        </div>,
-        document.body,
-      )}
+      {menu && menuTarget && (() => {
+        const { session, room } = menuTarget;
+        const id = session.sessionId;
+        const live = session.state !== 'closed';
+        const isNote = session.sessionType === 'note';
+        const isRaw = session.sessionType === 'raw';
+        const { onClose, onArchive, onDelete, onClone, onResume } = sessionActions ?? {};
+        return (
+          <DeskMenu
+            key={`${menu.sessionId}:${menu.x}:${menu.y}`}
+            at={{ x: menu.x, y: menu.y }}
+            onDismiss={() => setMenu(null)}
+            confirmDelete
+            session={session}
+            roomId={room.id}
+            roomSessions={room.sessions}
+            sessionRef={formatSessionRef({ name: sessionDisplayName(session, customNames[id]), sessionId: id, overlordId: session.overlordId })}
+            onClose={onClose && live ? () => onClose(id) : undefined}
+            onArchive={onArchive && !isRaw ? () => onArchive(id) : undefined}
+            onDelete={onDelete ? () => onDelete(id) : undefined}
+            onClone={onClone && !isRaw && !isNote && session.hasActivity ? () => onClone(id) : undefined}
+            onClear={live && !isRaw && !isNote ? () => {
+              void fetch(`/api/sessions/${id}/inject`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: '/clear\r' }),
+              }).catch(() => {});
+            } : undefined}
+            onResume={onResume}
+          />
+        );
+      })()}
       {peek && peekSession && createPortal(
         <div className={styles.peek} role="tooltip"
           style={{ top: Math.max(8, Math.min(peek.top, window.innerHeight - 760)), left: peek.left, maxHeight: window.innerHeight - 16, overflow: 'hidden' }}>

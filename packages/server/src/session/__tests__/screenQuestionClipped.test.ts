@@ -46,8 +46,8 @@ describe('AskUserQuestion menu taller than the viewport', () => {
     expect(set!.questions[0].header).toBe('Flag y/n');
     expect(set!.questions[0].options.map(o => o.label)).toEqual([
       'No flag (Recommended)',
-      // Labels are ASCII-stripped for presentation; the em-dash goes with it.
-      'Mirror Sylwester  flag, default OFF, per company',
+      // Only TUI glyphs are stripped; punctuation such as the em-dash stays.
+      'Mirror Sylwester — flag, default OFF, per company',
       'Flag, default ON',
       'Type something.',
     ]);

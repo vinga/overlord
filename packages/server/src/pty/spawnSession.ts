@@ -38,7 +38,7 @@ export interface SpawnOptions {
   /** WS-owned session set to register the ids into (WS path only). */
   sessions?: Set<string>;
   /** Metadata to apply once the fresh Claude session adopts its reserved id. */
-  metadata?: Pick<OverlordSession, 'claudeAuthMode' | 'continuedFrom' | 'group' | 'roomCwd'>;
+  metadata?: Pick<OverlordSession, 'claudeAuthMode' | 'continuedFrom' | 'group' | 'roomCwd' | 'autoTitleWords'>;
 }
 
 export function spawnClaudeSession(

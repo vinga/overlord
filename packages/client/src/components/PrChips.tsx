@@ -16,6 +16,8 @@ interface Props {
   hoverCard?: boolean;
   /** Pinned refs (lowercased) → unpin. Their × unpins instead of dismissing. */
   pinned?: ReadonlyMap<string, () => void>;
+  /** Room / Session tag of a pinned ref. */
+  badge?: (ref: string) => React.ReactNode;
   /** overlordId: unpinned cards get a pin icon that pins them to this session. */
   pinTo?: string;
 }
@@ -112,7 +114,7 @@ function useRoomPrHidden(key: string): boolean {
 
 /** The room's branch PR, drawn as the same card as PrChips. Its × hides it for
  *  this session (`pinTo`), or for the room view when there is no session. */
-export function RoomPrCard({ pr, hoverCard = false, pinTo }: { pr: NonNullable<Room['pullRequest']>; hoverCard?: boolean; pinTo?: string }) {
+export function RoomPrCard({ pr, hoverCard = false, pinTo, badge }: { pr: NonNullable<Room['pullRequest']>; hoverCard?: boolean; pinTo?: string; badge?: React.ReactNode }) {
   const repo = pr.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//i)?.[1];
   const state = pr.isDraft && pr.state === 'OPEN' ? 'DRAFT' : pr.state;
   const ref = repo ? `${repo}#${pr.number}` : undefined;
@@ -125,6 +127,7 @@ export function RoomPrCard({ pr, hoverCard = false, pinTo }: { pr: NonNullable<R
         <a className={styles.chip} href={pr.url} target="_blank" rel="noopener noreferrer" title={hoverCard ? undefined : `${repo ?? ''}#${pr.number} — ${pr.title}`}>
           <PrGlyph />
           <span className={styles.chipRef}>#{pr.number}</span>
+          {badge}
           <CopyUrl url={pr.url} />
           {hoverCard && ref && <PrPeek />}
           {repo && <span className={styles.chipRepo}>{repo}</span>}
@@ -146,7 +149,7 @@ export function RoomPrCard({ pr, hoverCard = false, pinTo }: { pr: NonNullable<R
   );
 }
 
-export function PrChips({ refs, sessionId, card = false, hoverCard = false, pinned, pinTo }: Props) {
+export function PrChips({ refs, sessionId, card = false, hoverCard = false, pinned, pinTo, badge }: Props) {
   const meta = usePrMeta();
   const [expanded, setExpanded] = useState(false);
   // Optimistic removal — the chip vanishes on click and comes back if the
@@ -216,6 +219,7 @@ export function PrChips({ refs, sessionId, card = false, hoverCard = false, pinn
             >
               <PrGlyph />
               <span className={styles.chipRef}>{label || ref}</span>
+              {badge?.(ref)}
               {/* Cards live in the Pins tab's PR section: a PR there is just a
                   pin of type PR, so no "pinned" mark and no "pin this" action. */}
               {isPinned && !card && <PinGlyph />}

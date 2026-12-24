@@ -201,7 +201,7 @@
 /* Key line fits a narrow column: hover tools (copy, pin, to room, peek, set
    title) take no room at rest and take the status's place on hover, so the
    status never wraps under the key. The status is in the hover card too. */
-.card .chip:not(:hover):not(:focus-within) > :not(svg):not(.chipKey):not(.chipTitle):not(.chipStatus) {
+.card .chip:not(:hover):not(:focus-within) > :not(svg):not(.chipKey):not(.chipTitle):not(.chipStatus):not([data-pin-level]) {
   display: none;
 }
 .card .chip:is(:hover, :focus-within) > .chipStatus {

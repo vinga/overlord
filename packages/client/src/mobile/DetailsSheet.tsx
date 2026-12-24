@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ago } from './roomActions';
+import { PinLevel } from '../components/PinLevel';
 import { ViewStack } from '../components/views/ViewStack';
 import { useProgressCards } from '../hooks/useProgressCards';
 import type { BackgroundProgress, BackgroundTask, SessionView } from '../types';
@@ -135,6 +136,11 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
   const sendFromView = useMemo(() => onSend && ((text: string) => { const sent = onSend(text); if (sent) onClose(); return sent; }), [onSend, onClose]);
   const pins = details?.pins.filter(p => p.kind !== 'todo') ?? [];
   const roomPins = details?.roomPins.filter(p => p.kind !== 'todo') ?? [];
+  const levelTag = (pin: Pin, room: boolean) => (
+    <span className={styles.detailPinLevel}>
+      <PinLevel pinId={pin.id} level={room ? 'room' : 'session'} overlordId={details?.overlordId} sessionId={details?.sessionId} onMoved={() => setAttempt(a => a + 1)} />
+    </span>
+  );
 
   return (
     <div className={styles.notesSheet} role="dialog" aria-label="Session details">
@@ -198,10 +204,9 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
                     <input type="checkbox" checked={!!pin.done} onChange={() => toggleTodo(pin, room)} />
                     <span>
                       {pin.text ?? pin.title}
-                      {(pin.owner === 'agent' || room) && (
-                        <span className={styles.detailTodoTag}>{[pin.owner === 'agent' ? 'agent' : null, room ? 'room' : null].filter(Boolean).join(' · ')}</span>
-                      )}
+                      {pin.owner === 'agent' && <span className={styles.detailTodoTag}>agent</span>}
                     </span>
+                    {levelTag(pin, room)}
                   </label>
                 ))}
               </section>
@@ -210,13 +215,13 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
             {pins.length > 0 && (
               <section className={styles.detailSection}>
                 <h3 className={styles.detailHeading}>Pinned</h3>
-                {pins.map(p => <PinLink key={p.id} pin={p} />)}
+                {pins.map(p => <div key={p.id} className={styles.detailPinRow}><PinLink pin={p} />{levelTag(p, false)}</div>)}
               </section>
             )}
             {roomPins.length > 0 && (
               <section className={styles.detailSection}>
                 <h3 className={styles.detailHeading}>Pinned in {details.roomName}</h3>
-                {roomPins.map(p => <PinLink key={p.id} pin={p} />)}
+                {roomPins.map(p => <div key={p.id} className={styles.detailPinRow}><PinLink pin={p} />{levelTag(p, true)}</div>)}
               </section>
             )}
           </>

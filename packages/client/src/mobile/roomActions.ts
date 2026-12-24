@@ -30,7 +30,7 @@ export async function fetchInactive(roomId: string): Promise<Session[]> {
  *  caller recognises the session once it shows up in the snapshot. */
 export function newSession(sendMessage: (msg: object) => boolean, room: Pick<Room, 'cwd' | 'sessions'>): string | null {
   const name = pickSessionName(room as Room, {});
-  const sent = sendMessage({ type: 'terminal:spawn', cwd: room.cwd, name, cols: 120, rows: 30 });
+  const sent = sendMessage({ type: 'terminal:spawn', cwd: room.cwd, name, cols: 120, rows: 30, autoTitle: true });
   return sent ? name : null;
 }
 

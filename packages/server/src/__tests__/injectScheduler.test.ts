@@ -254,3 +254,40 @@ describe('submit confirmation', () => {
     vi.useRealTimers();
   });
 });
+
+describe('Codex composer (submit confirmation)', () => {
+  const unsent = [
+    '› czesc',
+    '  czsesc',
+    '',
+    '',
+    '• Cześć! 👋 Co dziś robimy?',
+    '',
+    '  Worked for 2s • 00:50',
+    '',
+    '',
+    '› jak sie masz?',
+    '',
+    '',
+    '  GPT-6.3 Astra low · C:\\projekty\\overlord · Wyjaśnij jak',
+    '                                     ⚠ 1 warning · f2 to view',
+  ].join('\n');
+
+  it('reads the bottom composer, joined across continuation lines', async () => {
+    const { codexComposerText } = await import('../pty/injectScheduler.js');
+    expect(codexComposerText(unsent)).toBe('jak sie masz?');
+    expect(codexComposerText('› czesc\n  czsesc\n\n  GPT-6.3 · x')).toBe('czesc czsesc');
+  });
+
+  it('ignores a sent message that already has a reply under it', async () => {
+    const { codexComposerText } = await import('../pty/injectScheduler.js');
+    expect(codexComposerText('› jak sie masz?\n\n• Dobrze, dzięki!\n\n  Worked for 2s')).toBeNull();
+  });
+
+  it('asks for another Enter only while the injected text sits in the composer', async () => {
+    const { needsResubmit } = await import('../pty/injectScheduler.js');
+    expect(needsResubmit(unsent, 'jak sie masz?')).toBe(true);
+    expect(needsResubmit(unsent, 'something else')).toBe(false);
+    expect(needsResubmit('› jak sie masz?\n\n• Dobrze!\n', 'jak sie masz?')).toBe(false);
+  });
+});

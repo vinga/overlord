@@ -1,3 +1,4 @@
+import { useNotesRefresh } from '../hooks/useNotesRefresh';
 import { useContextLayout } from '../hooks/useContextLayout';
 import { ContextRail } from './ContextRail';
 import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
@@ -437,6 +438,7 @@ export function DetailPanel({
   }, [presenting]);
 
   const [notesContent, setNotesContent] = useState('');
+  const notesEditedAtRef = useRef(0);
   const notesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notesSessionIdRef = useRef<string | undefined>(undefined);
   const [isEditing, setIsEditing] = useState(false);
@@ -949,6 +951,17 @@ const currentDisplayName =
       })
       .catch(() => {});
   }, [selectedSession?.sessionId]);
+
+  useNotesRefresh({
+    id: selectedSession?.sessionId ?? '',
+    active: activeTab === 'notes' && !!selectedSession,
+    // The save goes out 500ms after the last keystroke; allow it time to land.
+    idle: () => Date.now() - notesEditedAtRef.current > 3_000,
+    load: () => fetch(`/api/sessions/${selectedSession?.sessionId}/notes`)
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<{ notes?: string }>; })
+      .then(d => d.notes ?? ''),
+    apply: setNotesContent,
+  });
 
   function startEdit() {
     setEditValue(currentDisplayName);
@@ -1828,6 +1841,8 @@ const currentDisplayName =
                     jiraKeys={selectedSession.jiraKeys}
                     jiraBaseUrl={jiraBaseUrl}
                     pins={selectedSession.pins}
+                    roomPins={room?.pins}
+                    roomCwd={room?.cwd}
                     roomPrUrl={room?.pullRequest?.url}
                     sessionId={selectedSession.sessionId}
                     overlordId={selectedSession.overlordId}
@@ -2494,6 +2509,7 @@ const currentDisplayName =
                       value={notesContent}
                       onChange={value => {
                         setNotesContent(value);
+                        notesEditedAtRef.current = Date.now();
                         if (notesSaveTimerRef.current) clearTimeout(notesSaveTimerRef.current);
                         const sessionId = selectedSession.sessionId;
                         notesSaveTimerRef.current = setTimeout(() => {

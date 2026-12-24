@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { JiraIssueMeta, Pin, PinKind } from '../types';
+import type { JiraIssueMeta, Pin, PinKind, Session } from '../types';
+import { LevelChoice, PinLevel, type Level } from './PinLevel';
 import styles from './PinBar.module.css';
 import { CopyUrl } from './CopyUrl';
 import { SetTitleIcon } from './SetTitleIcon';
@@ -118,10 +119,8 @@ interface ChipProps {
   onAdopt?: () => void;
   /** A JiraHoverCard covers ticket chips: no native title tooltip. */
   hoverCard?: boolean;
-  /** Session pins: copies this pin to the session's room (no button when absent). */
-  onCopyToRoom?: () => Promise<boolean>;
-  /** The room already holds this pin: the room icon stays lit, click does nothing. */
-  inRoom?: boolean;
+  /** The pin's Room / Session tag (`PinLevel`). */
+  badge?: React.ReactNode;
   /** Text pins: the pinned text (rendered as a quote, not a link). */
   text?: string;
   /** Text pins: full quote card (clamped, expandable) instead of a one-line chip. */
@@ -151,7 +150,7 @@ function linkify(text: string): React.ReactNode[] {
 
 /** A pinned piece of text: a quote card in the context column (4 lines,
  *  click to expand, copy + ×), a one-line chip elsewhere. */
-function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRoom, inRoom, onEdit }: { text: string; label?: string; onRemove: () => void; removeLabel: string; multiline?: boolean; onCopyToRoom?: () => Promise<boolean>; inRoom?: boolean; onEdit?: (text: string) => Promise<string | null> }) {
+function TextPinChip({ text, label, onRemove, removeLabel, multiline, badge, onEdit }: { text: string; label?: string; onRemove: () => void; removeLabel: string; multiline?: boolean; badge?: React.ReactNode; onEdit?: (text: string) => Promise<string | null> }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -216,7 +215,8 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
     );
   }
   return (
-    <span className={`${styles.chip} ${styles.chipText} ${multiline ? styles.chipTextCard : ''} ${onCopyToRoom ? styles.hasRoom : ''} ${editable ? styles.hasEdit : ''}`} data-kind="text">
+    <span className={`${styles.chip} ${styles.chipText} ${multiline ? styles.chipTextCard : ''} ${badge ? styles.hasBadge : ''} ${editable ? styles.hasEdit : ''}`} data-kind="text">
+      {badge}
       {multiline ? (
         // A div, not a button: it holds real links. Click opens the full text in
         // the reading dialog (same as the plan); a link click just opens the link.
@@ -249,7 +249,6 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
           </svg>
         </button>
       )}
-      {onCopyToRoom && <ToRoomButton onCopy={onCopyToRoom} inRoom={inRoom} />}
       <button
         type="button"
         className={styles.remove}
@@ -272,7 +271,7 @@ function TextPinChip({ text, label, onRemove, removeLabel, multiline, onCopyToRo
 /** One chip: a Jira ticket (rich) or any other link. × calls `onRemove`. */
 export function PinChip(props: ChipProps) {
   if (props.kind === 'text' && props.text !== undefined) {
-    return <TextPinChip text={props.text} label={props.label} onRemove={props.onRemove} removeLabel={props.removeLabel} multiline={props.multiline} onCopyToRoom={props.onCopyToRoom} inRoom={props.inRoom} onEdit={props.onEdit} />;
+    return <TextPinChip text={props.text} label={props.label} onRemove={props.onRemove} removeLabel={props.removeLabel} multiline={props.multiline} badge={props.badge} onEdit={props.onEdit} />;
   }
   return <LinkPinChip {...props} />;
 }
@@ -286,7 +285,7 @@ export function fileUrlTarget(href: string): { path: string; line?: string } | u
   return { path, line: m[2] };
 }
 
-function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemove, removeLabel, onAdopt, hoverCard, onCopyToRoom, inRoom }: ChipProps) {
+function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemove, removeLabel, onAdopt, hoverCard, badge }: ChipProps) {
   const summary = jiraKey && label && label !== jiraKey ? label : m?.title;
   // A PR pin under a PrHoverCard gets the same peek icon as PR cards.
   const prMatch = hoverCard && kind === 'pr' ? href.match(/\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/) : null;
@@ -295,7 +294,8 @@ function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemov
   const tip = [jiraKey && [m?.type, m?.status].filter(Boolean).join(' · '), jiraKey ? summary : label, file?.path ?? href]
     .filter(Boolean).join('\n');
   return (
-    <span className={`${styles.chip} ${jiraKey ? styles.chipJira : ''} ${onCopyToRoom ? styles.hasRoom : ''}`} data-kind={jiraKey ? 'ticket' : kind} data-jira-key={jiraKey} data-pr-ref={prRef}>
+    <span className={`${styles.chip} ${jiraKey ? styles.chipJira : ''} ${badge ? styles.hasBadge : ''}`} data-kind={jiraKey ? 'ticket' : kind} data-jira-key={jiraKey} data-pr-ref={prRef}>
+      {!jiraKey && badge}
       {file ? (
         // Browsers block file:// from an http page: a file-path span opens it
         // in the file viewer (FilePathPopover's delegated click).
@@ -310,6 +310,7 @@ function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemov
           <>
             <JiraTypeIcon type={m?.type} />
             <span className={styles.key}>{jiraKey}</span>
+            {badge}
             {hoverCard && <JiraPeek />}
             <CopyUrl url={href} />
             {onAdopt && <SetTitleIcon ticketKey={jiraKey} onSet={onAdopt} />}
@@ -328,7 +329,6 @@ function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemov
         )}
       </a>
       )}
-      {onCopyToRoom && <ToRoomButton onCopy={onCopyToRoom} inRoom={inRoom} />}
       <button
         type="button"
         className={styles.remove}
@@ -342,18 +342,18 @@ function LinkPinChip({ href, jiraKey, jiraMeta: m, kind = 'link', label, onRemov
   );
 }
 
-/** "Copy to room": a house icon before ×. Lit when the room already has the pin. */
-export function ToRoomButton({ onCopy, inRoom, className = styles.toRoom }: { onCopy: () => Promise<boolean>; inRoom?: boolean; className?: string }) {
+/** House icon on a detected (not pinned) ticket: pins it straight to the room. */
+export function ToRoomButton({ onPin, className }: { onPin: () => Promise<boolean>; className?: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  const label = state === 'error' ? 'Copy to room failed' : inRoom ? 'Already in this room' : 'Copy to room';
+  const label = state === 'error' ? 'Pin to room failed' : 'Pin to room';
   const go = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (inRoom || state === 'busy') return;
+    if (state === 'busy') return;
     setState('busy');
-    void onCopy().then((ok) => {
+    void onPin().then((ok) => {
       setState(ok ? 'done' : 'error');
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setState('idle'), 1500);
@@ -365,7 +365,6 @@ export function ToRoomButton({ onCopy, inRoom, className = styles.toRoom }: { on
       role="button"
       tabIndex={0}
       className={className}
-      data-in-room={inRoom || undefined}
       data-state={state}
       aria-label={label}
       title={label}
@@ -382,32 +381,6 @@ export function ToRoomButton({ onCopy, inRoom, className = styles.toRoom }: { on
       )}
     </span>
   );
-}
-
-/** Copies a session pin to a room: same URL (kind, title) or same text (text and TODO pins). */
-export async function copyPinToRoom(pin: Pin, cwd: string): Promise<boolean> {
-  const body = pin.kind === 'todo'
-    ? { cwd, kind: 'todo', url: '', text: pin.text }
-    : pin.kind === 'text'
-    ? { cwd, kind: 'text', text: pin.text, ...(pin.title ? { title: pin.title } : {}) }
-    : { cwd, url: pin.url, kind: pin.kind, ...(pin.title ? { title: pin.title } : {}) };
-  try {
-    const r = await fetch('/api/pins', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
-/** The room holds an equal pin: same URL, or the same text for a text pin. */
-export function pinInRoom(pin: Pin, roomPins: Pin[] | undefined): boolean {
-  return !!roomPins?.some(r => pin.kind === 'text' || pin.kind === 'todo'
-    ? r.kind === pin.kind && r.text === pin.text
-    : r.kind !== 'text' && r.kind !== 'todo' && r.url === pin.url);
 }
 
 /** Rewrite a text pin's text; resolves to an error message, or null. */
@@ -445,6 +418,8 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Other" pins are the room's unless the user picks this session.
+  const [level, setLevel] = useState<Level>('room');
   const inputRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const chooseRef = useRef<HTMLButtonElement>(null);
@@ -456,6 +431,7 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
   // A different session/room — drop any half-typed draft.
   useEffect(() => {
     setMode('closed');
+    setLevel('room');
     setUrl('');
     setError(null);
   }, [targetKey]);
@@ -468,6 +444,7 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
 
   const cancel = () => {
     setMode('closed');
+    setLevel('room');
     setUrl('');
     setError(null);
   };
@@ -479,7 +456,8 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
       const r = await fetch('/api/pins', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(overlordId !== undefined ? { overlordId } : { cwd }), ...body }),
+        // A kind-less adder without the choice leaves the level to the server's defaults.
+        body: JSON.stringify({ ...(overlordId === undefined ? { cwd } : { overlordId, ...(canNote ? { level } : kind ? { level: 'session' } : {}) }), ...body }),
       });
       if (!r.ok) {
         const res = await r.json().catch(() => null) as { error?: string } | null;
@@ -538,6 +516,7 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
           <button type="button" className={styles.chooseBtn} onClick={() => setMode('note')}>
             <KindIcon kind="text" />Note
           </button>
+          <LevelChoice value={level} onChange={setLevel} />
         </span>
       ) : mode === 'note' ? (
         <span className={styles.noteEditor}>
@@ -558,12 +537,13 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
             onBlur={(e) => { if (!url.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) cancel(); }}
           />
           <span className={styles.noteActions}>
-            <span className={styles.noteHint}>⌘↵ save · Esc</span>
+            <span className={styles.noteLevel}><LevelChoice value={level} onChange={setLevel} /></span>
             <button type="button" className={styles.noteCancel} onClick={cancel}>Cancel</button>
-            <button type="button" className={styles.noteSave} disabled={busy || !url.trim()} onClick={submitNote}>Save</button>
+            <button type="button" className={styles.noteSave} title="Ctrl/⌘ + Enter" disabled={busy || !url.trim()} onClick={submitNote}>Save</button>
           </span>
         </span>
-      ) : adding ? (
+      ) : adding ? (<>
+        {canNote && <LevelChoice value={level} onChange={setLevel} />}
         <input
           ref={inputRef}
           className={`${styles.input} ${error ? styles.inputError : ''}`}
@@ -579,7 +559,7 @@ export function PinAdder({ overlordId, cwd, kind, jiraBaseUrl, allowNote = false
           }}
           onBlur={() => { if (!url.trim()) cancel(); }}
         />
-      ) : (
+      </>) : (
         <button
           type="button"
           className={styles.add}
@@ -610,10 +590,10 @@ type Props = {
   hideAdder?: boolean;
   /** Ticket chips sit under a JiraHoverCard: drop their native tooltip. */
   hoverCard?: boolean;
-  /** Session bars: the session's room, so each chip can be copied there. */
-  roomCwd?: string;
-  /** That room's pins, to light the icon of pins it already holds. */
-  roomPins?: Pin[];
+  /** Room bars in a session's panel: the session a pin moves down to. */
+  moveTo?: string;
+  /** Room bars in the room view: the sessions a pin can move down to. */
+  sessions?: Session[];
 } & (
   | { overlordId: string; cwd?: undefined }
   | { cwd: string; overlordId?: undefined }
@@ -622,7 +602,7 @@ type Props = {
 /** Links pinned to a room — one wrapping row of chips above the tab bar.
  *  Hidden when empty (the first pin is added via the CLI). The snapshot
  *  rebroadcasts after every change, so there is no local copy of the list. */
-export const PinBar = React.memo(function PinBar({ pins: allPins, hide, multiline = false, adoptSessionId, hideAdder = false, hoverCard = false, overlordId, cwd, roomCwd, roomPins }: Props) {
+export const PinBar = React.memo(function PinBar({ pins: allPins, hide, multiline = false, adoptSessionId, hideAdder = false, hoverCard = false, overlordId, cwd, moveTo, sessions }: Props) {
   const pins = useMemo(() => {
     // TODO pins live in their own checklist (TodoList), never as chips.
     if (allPins?.some(p => p.kind === 'todo')) allPins = allPins.filter(p => p.kind !== 'todo');
@@ -654,8 +634,7 @@ export const PinBar = React.memo(function PinBar({ pins: allPins, hide, multilin
               multiline={multiline}
               onEdit={pin.kind === 'text' ? (t) => editPinText(pin.id, t, { overlordId, cwd }) : undefined}
               hoverCard={hoverCard}
-              onCopyToRoom={roomCwd !== undefined && overlordId !== undefined ? () => copyPinToRoom(pin, roomCwd) : undefined}
-              inRoom={roomCwd !== undefined && pinInRoom(pin, roomPins)}
+              badge={<PinLevel pinId={pin.id} level={overlordId !== undefined ? 'session' : 'room'} overlordId={overlordId ?? moveTo} sessions={sessions} />}
               onAdopt={key && adoptSessionId ? () => adoptJiraTicket(adoptSessionId, key, jiraMeta[key]) : undefined}
             />
           );

@@ -1365,6 +1365,23 @@
 }
 .harnessChevron {
   width: 10px;
+  flex-shrink: 0;
+}
+/* A long message of yours, folded: first line, then how much is hidden. */
+.longTextToggle {
+  max-width: 100%;
+  text-align: left;
+}
+.longTextLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.longTextSize {
+  flex-shrink: 0;
+  font-weight: 400;
+  opacity: 0.6;
 }
 .transcriptBubbleSkillDef .markdownContent {
   font-size: 12px;

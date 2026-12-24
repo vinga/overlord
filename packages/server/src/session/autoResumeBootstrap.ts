@@ -6,7 +6,7 @@ import { resolveResumableSessionId } from './transcriptReader.js';
 import { restoreCanonicalFromShadow, SHADOW_ROOT_DIR } from './transcriptShadow.js';
 import { buildOpencodeResumeArgs } from './opencodeSession.js';
 import { buildCodexResumeArgs, scheduleCodexTranscriptCapture } from './codexSession.js';
-import { AGY_BIN, buildAntigravityResumeArgs, scheduleAntigravityTranscriptCapture } from './antigravitySession.js';
+import { buildAntigravityResumeArgs, scheduleAntigravityTranscriptCapture } from './antigravitySession.js';
 import { sessionStore } from './sessionStore.js';
 import type { LiveAtShutdownEntry } from './liveAtShutdownStore.js';
 import * as fs from 'fs';
@@ -299,7 +299,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
     }
     if (provider === 'antigravity') {
       try {
-        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId, sessionId), AGY_BIN);
+        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId, sessionId), 'agy');
         const pid = ptyManager.getPid(sessionId) ?? 0;
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);

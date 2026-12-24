@@ -544,6 +544,8 @@
   font: inherit; font-size: 15px; font-weight: 600; color: rgba(244, 232, 196, 0.85); cursor: pointer;
 }
 .harnessChevron { width: 14px; flex: none; }
+.longTextLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.longTextSize { flex: none; font-size: 13px; font-weight: 400; opacity: 0.7; }
 .harnessText {
   margin-top: 6px; font-size: 14px; line-height: 1.4;
   white-space: pre-wrap; overflow-wrap: anywhere; color: rgba(244, 232, 196, 0.7);
@@ -1103,6 +1105,29 @@
 .detailTodoDone > span {
   color: var(--m-text-2);
   text-decoration: line-through;
+}
+
+/* A pin and its Room / Session tag; the tag gets a finger-sized target. */
+.detailPinRow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.detailPinRow > :first-child { flex: 1; min-width: 0; }
+.detailPinLevel {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.detailPinLevel [data-pin-level] {
+  position: relative;
+  height: 1.7rem;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
+}
+.detailPinLevel [data-pin-level]::after {
+  content: '';
+  position: absolute;
+  inset: -0.6rem -0.3rem;
 }
 
 .detailTodoTag {

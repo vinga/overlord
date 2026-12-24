@@ -13,9 +13,14 @@ type Target = { url: string; x: number; y: number };
 
 const LINK_HIDE_MS = 180;
 
-/** POST a pin to the session — a URL, or `{ text }` for a text pin.
- *  Resolves to an error message, or null when pinned. */
-export async function pinToSession(overlordId: string, what: { url: string } | { text: string }): Promise<string | null> {
+export interface PinResult { error?: string; level?: 'room' | 'session' }
+
+/** Feedback for a pin made from the conversation: where it went, or why not. */
+export const pinFlashText = (r: PinResult) => (r.error ? `Not pinned: ${r.error}` : r.level ? `Pinned to ${r.level}` : 'Pinned');
+
+/** POST a pin for the session — a URL, or `{ text }` for a text pin. The server
+ *  picks the level: links and text go to the room, tickets and PRs to the session. */
+export async function pinToSession(overlordId: string, what: { url: string } | { text: string }): Promise<PinResult> {
   const body = 'text' in what ? { overlordId, kind: 'text', text: what.text } : { overlordId, url: what.url };
   try {
     const r = await fetch('/api/pins', {
@@ -23,17 +28,16 @@ export async function pinToSession(overlordId: string, what: { url: string } | {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (r.ok) return null;
-    const j = await r.json().catch(() => ({})) as { error?: string };
-    return j.error ?? `Error ${r.status}`;
+    const j = await r.json().catch(() => ({})) as PinResult;
+    return r.ok ? { level: j.level } : { error: j.error ?? `Error ${r.status}` };
   } catch (err) {
-    return String(err);
+    return { error: String(err) };
   }
 }
 
 /**
  * A small 📌 button beside a hovered link in the conversation feed; click pins
- * the URL to the session. (Selected text is pinned from SelectionMenu.)
+ * the URL. (Selected text is pinned from SelectionMenu.)
  * Delegated listeners on the feed — no per-link handlers.
  */
 export function ConversationPinner({ containerRef, overlordId }: Props) {
@@ -80,9 +84,9 @@ export function ConversationPinner({ containerRef, overlordId }: Props) {
   if (!target) return null;
 
   const pin = async () => {
-    const err = await pinToSession(overlordId, { url: target.url });
-    setFlash(err ? `Not pinned: ${err}` : 'Pinned');
-    hideSoon(err ? 2500 : 900);
+    const result = await pinToSession(overlordId, { url: target.url });
+    setFlash(pinFlashText(result));
+    hideSoon(result.error ? 2500 : 1400);
   };
 
   return createPortal(

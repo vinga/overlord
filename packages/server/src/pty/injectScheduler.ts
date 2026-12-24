@@ -123,12 +123,33 @@ export function inputBoxText(screen: string): string | null {
 }
 
 /**
+ * The text in Codex's composer on a rendered screen: the last `›` line and its
+ * indented continuation lines. It counts only at the bottom: after it come at
+ * most a few status lines (model, cwd, warnings) and no reply (`•`/`▸`) or
+ * other prompt (`›`) — a sent message in the history is followed by its reply.
+ * Null when there is no such composer.
+ */
+export function codexComposerText(screen: string): string | null {
+  const lines = screen.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trimStart().startsWith('›')) continue;
+    const box: string[] = [lines[i].trimStart().slice(1)];
+    let j = i + 1;
+    while (j < lines.length && /^ {2,}\S/.test(lines[j])) box.push(lines[j++]);
+    const rest = lines.slice(j).map(l => l.trim()).filter(Boolean);
+    if (rest.length > 4 || rest.some(l => /^[•▸›]/.test(l))) return null;
+    return box.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  return null;
+}
+
+/**
  * True when the injected `text` still sits unsent in the input box: shown as
  * the TUI's `[Pasted text …]` placeholder (long or multi-line text), or as its
  * own first characters. Text the user typed there is left alone.
  */
 export function needsResubmit(screen: string, text: string): boolean {
-  const box = inputBoxText(screen);
+  const box = inputBoxText(screen) ?? codexComposerText(screen);
   if (!box) return false;
   if (box.includes('[Pasted text')) return text.includes('\n') || text.length > 200;
   const head = text.replace(/\s+/g, ' ').trim().slice(0, 40);

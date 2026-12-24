@@ -42,10 +42,11 @@ import { archiveManager } from '../archive/archiveManager.js';
 import { ArchivePrState } from '../archive/archivePrState.js';
 import { computeArchiveStats } from '../archive/archiveStats.js';
 import { getBrainContext, invalidateBrainCache, pruneMemoryIndex, appendMemoryIndex, projectMemoryDir } from '../brain/brainContext.js';
-import { readRoomConfig, writeRoomConfig, sessionRoomCwd } from '../session/roomConfig.js';
+import { registerAgentNoteRoutes } from './agentNoteRoutes.js';
+import { backupNotes } from '../session/noteBackup.js';
+import { readRoomConfig, writeRoomConfig, sessionRoomCwd, slugForCwd } from '../session/roomConfig.js';
 import { liteInactive, liteSessionDetails } from '../session/liteSnapshot.js';
 import { selectStaleSessions } from '../session/staleSessions.js';
-import { validatePinInput, upsertPin, removePin, setPinDone, setPinOwner, setPinText, isTodoOwner, groupOfPin, type TodoOwner } from '../session/pins.js';
 import { registerTodoGroupRoutes } from './todoGroupRoutes.js';
 import { registerViewRoutes } from './viewRoutes.js';
 import { registerSessionAdminRoutes } from './sessionAdminRoutes.js';
@@ -63,6 +64,8 @@ import { resolvePathCandidates } from './pathCandidates.js';
 import { getProgressCards, getProgressHistory, ingestPushed } from '../session/progressStore.js';
 import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityRules } from '../session/agentInstructions.js';
 import { ensureFolderSharedConfig, isSharedAgentConfigEnabled, sharedAgentStatus, unlinkFolder } from '../session/sharedAgentConfig.js';
+import { registerPinRoutes, type PinTarget } from './pinRoutes.js';
+import { getProviderAvailability } from '../pty/providerAvailability.js';
 import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
 
 const BTW_MAX_CHARS = 4000;
@@ -335,6 +338,8 @@ export function registerApiRoutes(
     // Default provider / mode for new sessions; values validated by sanitize().
     if (typeof body.defaultProvider === 'string') partial.defaultProvider = body.defaultProvider;
     if (typeof body.defaultMode === 'string') partial.defaultMode = body.defaultMode;
+    if (typeof body.autoTitle === 'boolean') partial.autoTitle = body.autoTitle;
+    if (typeof body.autoTitleWords === 'number') partial.autoTitleWords = body.autoTitleWords;
     // Shared room / session order; entries validated and capped by sanitize().
     if (Array.isArray(body.roomsListOrder)) partial.roomsListOrder = body.roomsListOrder;
     if (body.roomSessionOrder && typeof body.roomSessionOrder === 'object' && !Array.isArray(body.roomSessionOrder)) {
@@ -587,7 +592,6 @@ export function registerApiRoutes(
   // ── Pins: links pinned to a session or a room ────────────────────────────
   // Target: { cwd } = room; { overlordId | ptyId | sessionId } = session, plus
   // `room: true` to pin to that session's room instead (bin/ovr pin --room).
-  type PinTarget = { kind: 'session'; ovrId: string; pins?: Pin[] } | { kind: 'room'; cwd: string; pins?: Pin[] };
   const resolvePinTarget = (src: Record<string, unknown>): PinTarget | { status: number; error: string } => {
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     const wantRoom = src.room === true || src.room === 'true' || src.room === '1';
@@ -636,9 +640,11 @@ export function registerApiRoutes(
     if (!result.ok) { res.status(result.status).json({ error: result.error, candidates: result.candidates }); return; }
     res.json(result);
   });
-  const savePins = (t: PinTarget, pins: Pin[]) => {
-    if (t.kind === 'room') stateManager.setRoomPins(t.cwd, pins);
-    else stateManager.setSessionPins(t.ovrId, pins);
+  const savePins = (t: PinTarget, pins: Pin[]): boolean => {
+    if (t.kind === 'session') return stateManager.setSessionPins(t.ovrId, pins);
+    stateManager.setRoomPins(t.cwd, pins);
+    // writeRoomConfig swallows write errors: the stored list tells.
+    return (readRoomConfig(t.cwd).pins ?? []).length === pins.length;
   };
 
   // Step groups (bin/ovr todo steps): a script's checklist as read-only agent TODOs.
@@ -665,64 +671,23 @@ export function registerApiRoutes(
     findMessageBlock: (ovrId, surfaceId) => stateManager.findMessageViewBlock(ovrId, surfaceId),
   });
 
-  app.get('/api/pins', (req, res) => {
-    const t = resolvePinTarget(req.query as Record<string, unknown>);
-    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
-    res.json({ target: t.kind === 'room' ? { room: t.cwd } : { overlordId: t.ovrId }, pins: t.pins ?? [] });
-  });
+  registerPinRoutes(app, { resolve: resolvePinTarget, save: savePins });
 
-  app.post('/api/pins', express.json(), (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const t = resolvePinTarget(body);
-    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
-    const input = validatePinInput({ url: body.url, title: body.title, kind: body.kind, text: body.text, owner: body.owner });
-    if ('error' in input) { res.status(400).json({ error: input.error }); return; }
-    if (input.kind === 'text' && t.kind === 'room') { res.status(400).json({ error: 'text pins are per session' }); return; }
-    const result = upsertPin(t.pins, input);
-    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
-    savePins(t, result.pins);
-    res.json({ target: t.kind === 'room' ? { room: t.cwd } : { overlordId: t.ovrId }, pin: result.pin });
-  });
-
-  // Check off / reassign a TODO pin: PATCH /api/pins/:pinId { done?, by?, owner? },
-  // or edit a text pin: { text } (same target query/body as POST).
-  app.patch('/api/pins/:pinId', express.json(), (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const t = resolvePinTarget({ ...(req.query as Record<string, unknown>), ...body });
-    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
-    // Edit a text pin: PATCH { text }.
-    if (body.text !== undefined) {
-      const edited = setPinText(t.pins, req.params.pinId, body.text);
-      if (!edited) { res.status(404).json({ error: 'text pin not found' }); return; }
-      if ('error' in edited) { res.status(400).json({ error: edited.error }); return; }
-      savePins(t, edited.pins);
-      res.json({ pin: edited.pin });
-      return;
-    }
-    const hasDone = body.done !== undefined;
-    const hasOwner = body.owner !== undefined;
-    if (!hasDone && !hasOwner) { res.status(400).json({ error: 'done or owner required' }); return; }
-    if (hasDone && typeof body.done !== 'boolean') { res.status(400).json({ error: 'done must be a boolean' }); return; }
-    if (hasOwner && !isTodoOwner(body.owner)) { res.status(400).json({ error: 'owner must be user or agent' }); return; }
-    const stepGroup = groupOfPin(t.pins, req.params.pinId);
-    if (stepGroup !== undefined) { res.status(409).json({ error: `managed by group ${stepGroup} — its script ticks it, not the TODO list` }); return; }
-    let result: { pins: Pin[]; pin: Pin } | undefined = { pins: t.pins ?? [], pin: undefined as unknown as Pin };
-    if (hasOwner) result = setPinOwner(result.pins, req.params.pinId, body.owner as TodoOwner);
-    if (result && hasDone) result = setPinDone(result.pins, req.params.pinId, body.done as boolean, body.by === 'agent' ? 'agent' : 'user');
-    if (!result) { res.status(404).json({ error: 'todo not found' }); return; }
-    savePins(t, result.pins);
-    res.json({ pin: result.pin });
-  });
-
-  app.delete('/api/pins/:pinId', (req, res) => {
-    const t = resolvePinTarget(req.query as Record<string, unknown>);
-    if ('error' in t) { res.status(t.status).json({ error: t.error }); return; }
-    const stepGroup = groupOfPin(t.pins, req.params.pinId);
-    if (stepGroup !== undefined) { res.status(409).json({ error: `managed by group ${stepGroup} — remove the whole group instead` }); return; }
-    const next = removePin(t.pins, req.params.pinId);
-    if (!next) { res.status(404).json({ error: 'pin not found' }); return; }
-    savePins(t, next);
-    res.json({ ok: true });
+  // Notes (bin/ovr note): the room's notes are its config `description`.
+  registerAgentNoteRoutes(app, {
+    resolve: (src) => {
+      const t = resolvePinTarget(src);
+      if ('error' in t) return t;
+      return t.kind === 'room' ? { kind: 'room', cwd: t.cwd } : { kind: 'session', ovrId: t.ovrId };
+    },
+    read: (t) => (t.kind === 'room' ? readRoomConfig(t.cwd).description : sessionStore.getByOverlordId(t.ovrId)?.notes) ?? '',
+    backup: (t, notes) => backupNotes(t.kind === 'room' ? `room-${slugForCwd(t.cwd)}` : `session-${t.ovrId}`, notes),
+    write: (t, notes) => {
+      if (t.kind === 'session') { sessionStore.patch(t.ovrId, { notes }); return true; }
+      writeRoomConfig(t.cwd, { ...readRoomConfig(t.cwd), description: notes });
+      // writeRoomConfig swallows write errors: the stored text tells.
+      return readRoomConfig(t.cwd).description === notes;
+    },
   });
 
   // Shared agent config: CLAUDE.md + .claude/skills for Codex and Antigravity.
@@ -753,6 +718,12 @@ export function registerApiRoutes(
 
   // Default agent rules — every new Claude session pulls them via a SessionStart
   // hook; Codex reads the managed block Overlord keeps in ~/.codex/AGENTS.md.
+  // Which agent CLIs are installed (cached; `?refresh=1` looks again). Drives
+  // the spawn dialog's "not installed" state and its Install button.
+  app.get('/api/providers', (req, res) => {
+    res.json(getProviderAvailability(req.query.refresh === '1' || req.query.refresh === 'true'));
+  });
+
   app.get('/api/agent-instructions', (req, res) => {
     const provider = req.query.provider === 'codex' ? 'codex' : 'claude';
     res.type('text/plain').send(instructionsFor(provider));

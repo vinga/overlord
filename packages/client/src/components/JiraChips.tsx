@@ -25,13 +25,13 @@ interface Props {
   pinTo?: string;
   /** The session's room: each chip gets a house icon that pins the ticket there. */
   pinRoom?: string;
-  /** Keys the room already has pinned (house icon lit). */
-  roomKeys?: ReadonlySet<string>;
+  /** Room / Session tag of a pinned key; it replaces the pin-to-room icon. */
+  badge?: (key: string) => React.ReactNode;
 }
 
 const VISIBLE = 3;
 
-export function JiraChips({ keys, baseUrl, sessionId, onRename, card = false, hoverCard = false, pinTo, pinRoom, roomKeys }: Props) {
+export function JiraChips({ keys, baseUrl, sessionId, onRename, card = false, hoverCard = false, pinTo, pinRoom, badge }: Props) {
   const meta = useJiraMeta();
   const [expanded, setExpanded] = useState(false);
   const [dismissing, setDismissing] = useState<Set<string>>(() => new Set());
@@ -90,15 +90,17 @@ export function JiraChips({ keys, baseUrl, sessionId, onRename, card = false, ho
           sessionId ? styles.chipHasDismiss : '',
           adopted === key ? styles.adopted : '',
         ].filter(Boolean).join(' ');
+        const level = badge?.(key);
         const content = (
           <>
             <JiraTypeIcon type={m?.type} />
             <span className={styles.chipKey}>{key}</span>
+            {level}
             <CopyUrl url={href} />
             <PinUrl url={href} overlordId={pinTo} />
-            {href && pinRoom !== undefined && (
-              <ToRoomButton className={copyStyles.copy} inRoom={roomKeys?.has(key)}
-                onCopy={() => fetch('/api/pins', {
+            {href && pinRoom !== undefined && !level && (
+              <ToRoomButton className={copyStyles.copy}
+                onPin={() => fetch('/api/pins', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ cwd: pinRoom, url: href, kind: 'ticket' }),

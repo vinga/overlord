@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { parseAutoTitleWords } from './titleRules.js';
 import { mergeLazyMcp, sanitizeLazyMcp, type LazyMcpStored } from '../pty/lazyMcpConfig.js';
 
 /** Hands-free voice control. Two configurable words drive the whole flow: the
@@ -127,6 +128,11 @@ export interface GlobalSettings {
   /** Default mode for new claude sessions. Absent ⇒ embedded. Non-claude
    *  providers always spawn embedded — clients enforce that on read. */
   defaultMode?: DefaultMode;
+  /** New Overlord-mode sessions take their title from the first words of the
+   *  first message. Absent ⇒ off. */
+  autoTitle?: boolean;
+  /** How many words (1–20). Absent ⇒ 6. */
+  autoTitleWords?: number;
   /** Room order, shared by every device that opens the UI. The browser's
    *  localStorage is per origin, so a phone on the tailnet hostname would
    *  otherwise order rooms differently from the laptop. Absent until a
@@ -276,6 +282,9 @@ export function sanitize(input: Partial<GlobalSettings>): Partial<GlobalSettings
   if (input.defaultMode === 'embedded' || input.defaultMode === 'bridge' || input.defaultMode === 'plain') {
     out.defaultMode = input.defaultMode;
   }
+  if (typeof input.autoTitle === 'boolean') out.autoTitle = input.autoTitle;
+  const autoTitleWords = parseAutoTitleWords(input.autoTitleWords);
+  if (autoTitleWords) out.autoTitleWords = autoTitleWords;
   const roomsListOrder = sanitizeIdList(input.roomsListOrder);
   if (roomsListOrder) out.roomsListOrder = roomsListOrder;
   const roomSessionOrder = sanitizeOrderMap(input.roomSessionOrder);
@@ -439,6 +448,8 @@ function shallowEqual(a: GlobalSettings, b: GlobalSettings): boolean {
     && (a.jiraApiToken ?? '') === (b.jiraApiToken ?? '')
     && a.defaultProvider === b.defaultProvider
     && a.defaultMode === b.defaultMode
+    && a.autoTitle === b.autoTitle
+    && a.autoTitleWords === b.autoTitleWords
     && voiceEqual(a.voiceInput, b.voiceInput)
     && JSON.stringify(a.lazyMcp ?? {}) === JSON.stringify(b.lazyMcp ?? {})
     // `undefined` and `[]` differ on purpose: absent means "never seeded".

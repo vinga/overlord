@@ -9,7 +9,7 @@ import { useRoomsListOrder } from '../hooks/useRoomsListOrder';
 import { expandRoom } from '../hooks/useRoomCollapsed';
 import { useRoomHidden, unhideRoom, seedFromServer } from '../hooks/useRoomHidden';
 import { HiddenRoomsPill } from './HiddenRoomsPill';
-import { RoomTabs } from './RoomTabs';
+import { RoomTabs, type SessionMenuActions } from './RoomTabs';
 import { useMarkSeenOnOpen } from '../hooks/useMarkSeenOnOpen';
 
 const SIDE_TABS_WIDTH_KEY = 'overlord:roomTabsWidth';
@@ -58,6 +58,8 @@ interface OfficeProps {
   onDeleteArchive?: (sessionId: string) => void;
   onRenameSession?: (sessionId: string, name: string) => void;
   onCloneSession?: (sessionId: string) => void;
+  /** The room list's session menu ("⋯" / right-click on a row). */
+  sessionActions?: SessionMenuActions;
   isPtySession?: (sessionId: string) => boolean;
   pendingSpawns?: Array<{ id: string; cwd: string; fullName: string; startedAt: number }>;
   /** `cwd` set: the dialog opens fixed to that room's folder. */
@@ -235,7 +237,7 @@ function formatUpdatedAt(updatedAt: string): string {
 }
 
 
-export const Office = React.memo(function Office({ snapshot, connected, connecting = false, onSelectSession, customNames, onSpawnSession, onSpawnDirect, onNewTerminalSession, selectedSessionId, selectionNonce = 0, rightOffset = 0, topOffset = 0, onRoomClick, onOpenRoom, selectedRoomId, spawnCwd, onSpawnNameChange, onSpawnCommit, terminalSpawnCwd, onTerminalSpawnCommit, onDeleteSession, onCloseSession, onArchiveSession, onOpenArchive, onDeleteArchive, onRenameSession, onCloneSession, isPtySession, pendingSpawns, onOpenDirectoryPicker, onLogsClick, onSettingsClick, onStatsClick, onFastSession, onOpenAdvancedSearch, platform = 'darwin', headerExtra, archiveCounts, contextPanel }: OfficeProps) {
+export const Office = React.memo(function Office({ snapshot, connected, connecting = false, onSelectSession, customNames, onSpawnSession, onSpawnDirect, onNewTerminalSession, selectedSessionId, selectionNonce = 0, rightOffset = 0, topOffset = 0, onRoomClick, onOpenRoom, selectedRoomId, spawnCwd, onSpawnNameChange, onSpawnCommit, terminalSpawnCwd, onTerminalSpawnCommit, onDeleteSession, onCloseSession, onArchiveSession, onOpenArchive, onDeleteArchive, onRenameSession, onCloneSession, isPtySession, pendingSpawns, onOpenDirectoryPicker, onLogsClick, onSettingsClick, onStatsClick, onFastSession, onOpenAdvancedSearch, platform = 'darwin', headerExtra, archiveCounts, contextPanel, sessionActions }: OfficeProps) {
   const rooms = snapshot?.rooms ?? [];
   // Room of the session open in the panel — where "Fast session" spawns.
   // Falls back to the selected room, so a room whose sessions are all closed
@@ -257,6 +259,15 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
   const tabsOnOpenRoom = useStableCallback(onOpenRoom);
   const tabsOnNewSession = useStableCallback(
     onOpenDirectoryPicker ? (cwd: string, group?: string) => onOpenDirectoryPicker('session', cwd, group) : undefined,
+  );
+  const menuOnClose = useStableCallback(sessionActions?.onClose);
+  const menuOnArchive = useStableCallback(sessionActions?.onArchive);
+  const menuOnDelete = useStableCallback(sessionActions?.onDelete);
+  const menuOnClone = useStableCallback(sessionActions?.onClone);
+  const menuOnResume = useStableCallback(sessionActions?.onResume);
+  const tabsSessionActions = useMemo<SessionMenuActions>(
+    () => ({ onClose: menuOnClose, onArchive: menuOnArchive, onDelete: menuOnDelete, onClone: menuOnClone, onResume: menuOnResume }),
+    [menuOnClose, menuOnArchive, menuOnDelete, menuOnClone, menuOnResume],
   );
   const roomOnSpawnNameChange = useStableCallback(onSpawnNameChange);
   const roomOnSpawnCommit = useStableCallback(onSpawnCommit);
@@ -534,6 +545,7 @@ export const Office = React.memo(function Office({ snapshot, connected, connecti
       onSelectSession={roomOnSelectSession}
       openRoomId={fastRoom?.id ?? null}
       onOpenRoom={tabsOnOpenRoom}
+      sessionActions={tabsSessionActions}
       side
       filterExtra={
         <HiddenRoomsPill

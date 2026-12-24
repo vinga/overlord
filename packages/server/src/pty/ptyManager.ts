@@ -1,5 +1,4 @@
 import { EventEmitter } from 'events';
-import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -11,6 +10,7 @@ import { sessionStore } from '../session/sessionStore.js';
 import { withOvrBinOnPath } from './ovrBinPath.js';
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
 import { isSharedAgentConfigEnabled, prepareFolderForProvider } from '../session/sharedAgentConfig.js';
+import { ptyLaunchSpec, resolveExecutable, resolveProviderBinary } from './providerAvailability.js';
 
 /** Before a Codex/Antigravity spawn: share the folder's CLAUDE.md and .claude/skills. Best-effort. */
 export function prepareSharedAgentFolder(cwd: string, executable: string | undefined): void {
@@ -25,27 +25,14 @@ try {
   console.warn('[PtyManager] node-pty not available:', (err as Error).message);
 }
 
-// Resolve the claude executable path once at startup
-function resolveClaude(): string {
-  const isWindows = process.platform === 'win32';
-  const whichCmd = isWindows ? 'where claude' : 'which claude';
-  try {
-    const result = execSync(whichCmd, { encoding: 'utf8' }).trim().split('\n')[0].trim();
-    const normalized = result.replace(/\\/g, '/');
-    console.log('[PtyManager] claude resolved to:', normalized);
-    return normalized;
-  } catch {
-    // Fallback to common install locations
-    const home = os.homedir().replace(/\\/g, '/');
-    const fallback = isWindows
-      ? `${home}/.local/bin/claude.exe`
-      : `${home}/.local/bin/claude`;
-    console.warn(`[PtyManager] \`${whichCmd}\` failed, falling back to:`, fallback);
-    return fallback;
-  }
+// The claude executable: resolved by providerAvailability (cached), with the
+// usual install location as fallback so a spawn still names a concrete file.
+function claudeBin(): string {
+  const found = resolveProviderBinary('claude');
+  if (found) return found.replace(/\\/g, '/');
+  const home = os.homedir().replace(/\\/g, '/');
+  return process.platform === 'win32' ? `${home}/.local/bin/claude.exe` : `${home}/.local/bin/claude`;
 }
-
-const CLAUDE_BIN = resolveClaude();
 
 // Env vars that mark a process as a CHILD of an existing Claude Code session.
 // When the Overlord server is launched (or restarted) from inside a Claude
@@ -102,7 +89,7 @@ export class PtyManager extends EventEmitter {
     }
     const MAX_RETRIES = 4;
     const spawnedAt = Date.now();
-    const bin = executable ?? CLAUDE_BIN;
+    const bin = executable === undefined ? claudeBin() : resolveExecutable(executable);
     const resumeIndex = args.indexOf('--resume');
     const effectiveAuthMode = authMode ?? (resumeIndex >= 0
       ? sessionStore.getBySessionId(args[resumeIndex + 1])?.claudeAuthMode : undefined);
@@ -116,7 +103,8 @@ export class PtyManager extends EventEmitter {
       }
     }
     if (_retryCount === 0) prepareSharedAgentFolder(cwd, executable);
-    const ptyProcess = pty.spawn(bin, executable === undefined ? withLazyMcpConfig(withDefaultPermissionMode(args)) : args, {
+    const launch = ptyLaunchSpec(bin, executable === undefined ? withLazyMcpConfig(withDefaultPermissionMode(args)) : args);
+    const ptyProcess = pty.spawn(launch.file, launch.args, {
       name: 'xterm-color',
       cols,
       rows,

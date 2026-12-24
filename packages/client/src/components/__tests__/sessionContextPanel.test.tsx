@@ -47,7 +47,7 @@ describe('workspace context', () => {
     fill(input, value);
     await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     expect(fetchMock).toHaveBeenCalledWith('/api/pins', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url, kind }),
+      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', level: 'session', url, kind }),
     }));
     expect(container.querySelector(`input[aria-label="${inputLabel}"]`)).toBeNull();
   });
@@ -132,7 +132,7 @@ describe('own vs mentioned PRs', () => {
     expect(prHrefs()).toContain('https://github.com/org/repo/pull/2');
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Pin org/repo#2 as this session\'s PR"]')!.click(); });
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/pins', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url: 'https://github.com/org/repo/pull/2', kind: 'pr' }),
+      method: 'POST', body: JSON.stringify({ overlordId: 'ovr-1', url: 'https://github.com/org/repo/pull/2', kind: 'pr', level: 'session' }),
     }));
   });
 

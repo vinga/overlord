@@ -30,7 +30,7 @@ export function resolveAgyBin(platform: NodeJS.Platform = process.platform, env:
   return 'agy';
 }
 
-export const AGY_BIN = resolveAgyBin();
+// Spawns pass the bare name 'agy'; PtyManager resolves it (providerAvailability).
 /** Gemini 4 Argon, as `agy models` names it. */
 export const ANTIGRAVITY_DEFAULT_MODEL = 'gemini-pro-orchestrator-argon';
 /** Same stance as Codex: sessions Overlord launches do not stop for approvals. */

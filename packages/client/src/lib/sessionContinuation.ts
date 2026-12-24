@@ -12,7 +12,7 @@ export async function mergeSession(sessionId: string, targetSessionId: string): 
   window.dispatchEvent(new CustomEvent(SESSION_CONTINUED_EVENT, { detail: { sessionId: data.sessionId } }));
 }
 
-export async function continueSession(sessionId: string, provider: 'claude' | 'codex', claudeAuthMode?: 'subscription' | 'api'): Promise<void> {
+export async function continueSession(sessionId: string, provider: 'claude' | 'codex' | 'antigravity', claudeAuthMode?: 'subscription' | 'api'): Promise<void> {
   const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/continue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

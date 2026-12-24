@@ -423,6 +423,10 @@ interface GlobalSettings {
   defaultProvider?: 'claude' | 'codex' | 'opencode' | 'antigravity';
   /** Default mode for new claude sessions. Absent ⇒ embedded; non-claude is always embedded. */
   defaultMode?: 'embedded' | 'bridge' | 'plain';
+  /** Title new sessions from the first words of the first message. Absent ⇒ off. */
+  autoTitle?: boolean;
+  /** How many words (1–20). Absent ⇒ 6. */
+  autoTitleWords?: number;
 }
 
 export type LazyMcpBrowser = 'shared' | 'isolated' | 'none';
@@ -513,6 +517,11 @@ interface TerminalErrorMessage {
   type: 'terminal:error';
   sessionId: string;
   message: string;
+  /** `provider-missing`: the provider's CLI is not installed; no session was created. */
+  code?: 'provider-missing';
+  provider?: SessionProvider;
+  cwd?: string;
+  name?: string;
 }
 
 interface TerminalLinkedMessage {
@@ -558,6 +567,10 @@ interface TerminalSpawnRequest {
   rows: number;
   name?: string;
   provider?: SessionProvider;
+  /** Title the session from the first N words of its first message. */
+  autoTitleWords?: number;
+  /** Same, with the count saved in the global settings (phone). */
+  autoTitle?: true;
 }
 
 interface TerminalInputRequest {

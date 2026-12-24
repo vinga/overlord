@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SessionNotesEditor } from './SessionNotesEditor';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
+import { useNotesRefresh } from '../hooks/useNotesRefresh';
 import styles from './ContextView.module.css';
 
 /** What a context column shows: its usual cards, the session's questions,
@@ -206,6 +207,7 @@ interface NotesProps {
 function ContextNotes({ id, filledKey, load, save, placeholder }: NotesProps) {
   const [notes, setNotes] = useState<string | null>(null);
   const pending = useRef<{ timer: ReturnType<typeof setTimeout>; value: string } | null>(null);
+  const editedAt = useRef(0);
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -224,6 +226,15 @@ function ContextNotes({ id, filledKey, load, save, placeholder }: NotesProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  useNotesRefresh({
+    id,
+    active: notes !== null,
+    // The save goes out 500ms after the last keystroke; allow it time to land.
+    idle: () => !pending.current && Date.now() - editedAt.current > 3_000,
+    load,
+    apply: v => { setFilled(filledKey, v); setNotes(v); },
+  });
+
   if (notes === null) return <p className={styles.loading}>Loading…</p>;
 
   return (
@@ -233,6 +244,7 @@ function ContextNotes({ id, filledKey, load, save, placeholder }: NotesProps) {
         placeholder={placeholder}
         onChange={value => {
           setNotes(value);
+          editedAt.current = Date.now();
           setFilled(filledKey, value);
           if (pending.current) clearTimeout(pending.current.timer);
           const timer = setTimeout(() => { pending.current = null; void saveRef.current(value).catch(() => {}); }, SAVE_DELAY_MS);

@@ -77,6 +77,15 @@ describe('pinning from the conversation', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ overlordId: 'ovr-1', kind: 'text', text: 'Pin this' });
   });
 
+  it('says which level the pin went to', async () => {
+    fetchMock.mockResolvedValue(new Response('{"level":"room"}', { status: 200 }));
+    mountFeed();
+    select('msg');
+    await mouseUp();
+    await act(async () => { pinButton()!.click(); });
+    expect(document.body.textContent).toContain('Pinned to room');
+  });
+
   it('ignores a selection outside the feed', async () => {
     mountFeed();
     select('outside');

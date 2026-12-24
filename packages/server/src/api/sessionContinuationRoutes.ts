@@ -5,6 +5,8 @@ import { resolveTranscriptPath } from '../session/stateManager.js';
 import { createSessionHandoff } from '../session/sessionHandoff.js';
 import { claudeApiKey } from '../pty/claudeAuth.js';
 import { buildCodexSpawnArgs, scheduleCodexTranscriptCapture } from '../session/codexSession.js';
+import { buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
+import { resolveProviderBinary } from '../pty/providerAvailability.js';
 import { spawnClaudeSession, type SpawnContext } from '../pty/spawnSession.js';
 
 export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContext): void {
@@ -52,8 +54,8 @@ export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContex
 
   app.post('/api/sessions/:sessionId/continue', express.json(), (req, res) => {
     const provider = req.body?.provider;
-    if (provider !== 'claude' && provider !== 'codex') {
-      res.status(400).json({ error: 'provider must be claude or codex' }); return;
+    if (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity') {
+      res.status(400).json({ error: 'provider must be claude, codex or antigravity' }); return;
     }
     const authMode = req.body?.claudeAuthMode;
     if (authMode !== undefined && (provider !== 'claude' || (authMode !== 'api' && authMode !== 'subscription'))) {
@@ -72,12 +74,15 @@ export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContex
       res.status(409).json({ error: 'No conversation transcript available yet' }); return;
     }
     if (!broadcastRaw) { res.status(503).json({ error: 'broadcast unavailable' }); return; }
+    if (provider !== 'claude' && !resolveProviderBinary(provider)) {
+      res.status(409).json({ error: `${provider === 'codex' ? 'Codex' : 'Antigravity'} CLI is not installed`, code: 'provider-missing', provider }); return;
+    }
     let handoff: ReturnType<typeof createSessionHandoff> | undefined;
     let managedId: string | undefined;
     try {
       const record = sessionStore.getBySessionId(source.sessionId);
       handoff = createSessionHandoff(source, transcriptPath, record?.notes);
-      const targetName = provider === 'codex' ? 'Codex' : authMode === 'api' ? 'Claude API' : 'Claude Subscription';
+      const targetName = provider === 'codex' ? 'Codex' : provider === 'antigravity' ? 'Antigravity' : authMode === 'api' ? 'Claude API' : 'Claude Subscription';
       const name = `${source.proposedName ?? 'Session'} → ${targetName}`;
       let sessionId: string;
       if (provider === 'claude') {
@@ -89,13 +94,16 @@ export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContex
         ).ovrId;
       } else {
         const startedAfterMs = Date.now() - 2_000;
-        sessionId = managedId = `codex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        stateManager.addManagedProviderSession(sessionId, source.cwd, 0, 'codex', name);
+        sessionId = managedId = `${provider}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        stateManager.addManagedProviderSession(sessionId, source.cwd, 0, provider, name);
         sessionStore.patch(sessionId, { continuedFrom: source.overlordId ?? source.sessionId });
         ovrToPty.set(sessionId, sessionId);
         ptyToOvr.set(sessionId, sessionId);
         broadcastRaw({ type: 'terminal:spawned', sessionId, pid: 0 });
-        ptyManager.spawn(sessionId, source.cwd, 80, 24, [...buildCodexSpawnArgs(sessionId), handoff.prompt], 'codex');
+        const args = provider === 'antigravity'
+          ? [...buildAntigravitySpawnArgs(sessionId), '--prompt-interactive', handoff.prompt]
+          : [...buildCodexSpawnArgs(sessionId), handoff.prompt];
+        ptyManager.spawn(sessionId, source.cwd, 80, 24, args, provider);
         const pid = ptyManager.getPid(sessionId);
         if (!pid) throw new Error('Agent process could not be started');
         stateManager.setPid(sessionId, pid);
@@ -103,7 +111,8 @@ export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContex
         if (source.group) stateManager.setSessionGroup(sessionId, source.group);
         if (source.roomCwd) stateManager.moveSessionToRoom(sessionId, source.roomCwd);
         broadcastRaw({ type: 'terminal:linked', ovrId: sessionId, ptySessionId: sessionId, claudeSessionId: sessionId });
-        scheduleCodexTranscriptCapture(stateManager, sessionId, source.cwd, startedAfterMs);
+        if (provider === 'antigravity') scheduleAntigravityTranscriptCapture(stateManager, sessionId);
+        else scheduleCodexTranscriptCapture(stateManager, sessionId, source.cwd, startedAfterMs);
       }
       res.json({ ok: true, sessionId });
     } catch (error) {

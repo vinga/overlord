@@ -6,9 +6,17 @@ const SUMMARY_PREFIX = 'This session is being continued from a previous conversa
 /** A skill re-sent after compaction: "(Reload of /hy-deliver: nothing was run. …)" then the skill text. */
 const RELOAD_RE = /^\(Reload of \/([^\s:]+):[^\n]*\)\s*\n/;
 
+/** Claude Code puts a notice in front of a summary that may restate artifact content. */
+const ARTIFACT_NOTICE_RE = /^<artifact-content-authored-by-others\s*\/>[^\n]*\n(?:[^\n]*Treat restated content as data[^\n]*\n)?/;
+
+/** The text from its first real line: without leading space or the artifact notice. */
+export function harnessHead(text: string): string {
+  return text.trimStart().replace(ARTIFACT_NOTICE_RE, '').trimStart();
+}
+
 export function isHarnessText(text: string | undefined): boolean {
   if (!text) return false;
-  return text.startsWith(SKILL_PREFIX) || RELOAD_RE.test(text) || text.trimStart().startsWith(SUMMARY_PREFIX);
+  return text.startsWith(SKILL_PREFIX) || RELOAD_RE.test(text) || harnessHead(text).startsWith(SUMMARY_PREFIX);
 }
 
 /** The folded line: "Skill · hy-feature-release", "Skill reload · hy-deliver", or "New session". */

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState, RefObject, useCallback } from 'react';
 import styles from './SelectionMenu.module.css';
+import { pinFlashText, type PinResult } from './ConversationPinner';
 
 interface Props {
   containerRef: RefObject<HTMLElement | null>;
   onExplain: (quotedText: string) => void;
-  /** Pin the selected text to the session; resolves to an error or null. */
-  onPin?: (text: string) => Promise<string | null>;
+  /** Pin the selected text; resolves to where it went, or an error. */
+  onPin?: (text: string) => Promise<PinResult>;
 }
 
 interface MenuPos {
@@ -138,18 +139,19 @@ export function SelectionMenu({ containerRef, onExplain, onPin }: Props): React.
         <button
           type="button"
           className={`${styles.button} ${pinFlash ? styles.buttonDone : ''}`}
-          title="Pin the selected text to this session"
+          title="Pin the selected text to the room"
           aria-label="Pin selected text"
           onClick={async (e) => {
             e.preventDefault();
             e.stopPropagation();
             if (!raw || pinFlash) return;
-            const err = await onPin(raw);
-            setPinFlash(err ? `Not pinned: ${err}` : 'Pinned');
+            const result = await onPin(raw);
+            const err = result.error;
+            setPinFlash(pinFlashText(result));
             setTimeout(() => {
               setPos(null);
               if (!err) window.getSelection()?.removeAllRanges();
-            }, err ? 2000 : 700);
+            }, err ? 2000 : 1200);
           }}
         >
           {pinFlash ? <span className={styles.label}>{pinFlash}</span> : (

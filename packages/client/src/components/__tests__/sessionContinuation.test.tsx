@@ -31,6 +31,7 @@ describe('Continue with session menu', () => {
     ['Claude · Subscription', { provider: 'claude', claudeAuthMode: 'subscription' }],
     ['Claude · API', { provider: 'claude', claudeAuthMode: 'api' }],
     ['Codex', { provider: 'codex' }],
+    ['Antigravity', { provider: 'antigravity' }],
   ])('starts only the explicitly selected %s and selects the new session', async (label, body) => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ sessionId: 'new-session' }) });
     vi.stubGlobal('fetch', fetchMock);

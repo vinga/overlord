@@ -7,13 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpawnContext } from '../pty/spawnSession.js';
 
 const mocks = vi.hoisted(() => ({
-  resolveTranscriptPath: vi.fn(), spawnClaudeSession: vi.fn(), scheduleCodexTranscriptCapture: vi.fn(),
+  resolveTranscriptPath: vi.fn(), spawnClaudeSession: vi.fn(), scheduleCodexTranscriptCapture: vi.fn(), scheduleAntigravityTranscriptCapture: vi.fn(),
+  resolveProviderBinary: vi.fn((): string | null => '/bin/agent'),
   store: { getBySessionId: vi.fn(() => ({ notes: 'session notes' })), patch: vi.fn(), removeBySessionId: vi.fn() },
 }));
 vi.mock('../session/stateManager.js', () => ({ resolveTranscriptPath: mocks.resolveTranscriptPath }));
 vi.mock('../session/sessionStore.js', () => ({ sessionStore: mocks.store }));
 vi.mock('../pty/spawnSession.js', () => ({ spawnClaudeSession: mocks.spawnClaudeSession }));
 vi.mock('../session/codexSession.js', () => ({ buildCodexSpawnArgs: () => ['--test'], scheduleCodexTranscriptCapture: mocks.scheduleCodexTranscriptCapture }));
+vi.mock('../session/antigravitySession.js', async importOriginal => ({ ...await importOriginal<object>(), buildAntigravitySpawnArgs: () => ['--test'], scheduleAntigravityTranscriptCapture: mocks.scheduleAntigravityTranscriptCapture }));
+vi.mock('../pty/providerAvailability.js', () => ({ resolveProviderBinary: mocks.resolveProviderBinary }));
 import { registerSessionContinuationRoutes } from '../api/sessionContinuationRoutes.js';
 
 let server: Server;
@@ -92,6 +95,27 @@ describe('session continuation API', () => {
     handoffDir = path.dirname(contextPath);
     expect(ctx.ovrToPty.get(sessionId)).toBe(sessionId);
     expect(mocks.scheduleCodexTranscriptCapture).toHaveBeenCalledWith(ctx.stateManager, sessionId, directory, expect.any(Number));
+  });
+
+  it('starts Antigravity with an interactive handoff prompt and its own transcript capture', async () => {
+    const response = await post({ provider: 'antigravity' });
+    expect(response.status).toBe(200);
+    const { sessionId } = await response.json();
+    expect(sessionId).toMatch(/^antigravity-/);
+    const spawn = vi.mocked(ctx.ptyManager.spawn).mock.calls[0];
+    expect(spawn[5]).toBe('antigravity');
+    expect(spawn[4]?.[1]).toBe('--prompt-interactive');
+    handoffDir = path.dirname(JSON.parse(spawn[4]![2].match(/file at (".*?")\./)![1]));
+    expect(mocks.scheduleAntigravityTranscriptCapture).toHaveBeenCalledWith(ctx.stateManager, sessionId);
+    expect(mocks.scheduleCodexTranscriptCapture).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing Antigravity CLI before spawning', async () => {
+    mocks.resolveProviderBinary.mockReturnValueOnce(null);
+    const response = await post({ provider: 'antigravity' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'provider-missing', provider: 'antigravity' });
+    expect(ctx.ptyManager.spawn).not.toHaveBeenCalled();
   });
 
   it('reports missing history before spawning', async () => {

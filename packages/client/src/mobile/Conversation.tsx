@@ -8,6 +8,7 @@ import { clickedAskPrompt, markUsedAskLinks } from '../lib/askLink';
 import { QuestionPrompt } from '../components/QuestionPrompt';
 import { isBusy } from '../lib/sessionAttention';
 import { harnessLabel } from '../lib/harnessText';
+import { isLongText, longTextLabel, longTextSize } from '../lib/longText';
 import { assistantDisplayName } from '../components/detail/markdown';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import type { ActivityItem } from '../types';
@@ -108,6 +109,21 @@ function HarnessText({ text }: { text: string }) {
   );
 }
 
+/** A long message of yours: its first line and size, tap to unfold. */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={styles.harnessToggle} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className={styles.harnessChevron} aria-hidden>{open ? '▾' : '▸'}</span>
+        <span className={styles.longTextLabel}>{longTextLabel(text)}</span>
+        <span className={styles.longTextSize}>{longTextSize(text)}</span>
+      </button>
+      {open && <div className={styles.userText}>{text}</div>}
+    </>
+  );
+}
+
 const Block = React.memo(function Block({ block, assistantName, live = false }: { block: FeedBlock; assistantName: string; live?: boolean }) {
   if (block.kind === 'steps') return <Steps block={block} live={live} />;
   if (block.kind === 'note') return <div className={styles.note}>{block.text}</div>;
@@ -127,7 +143,7 @@ const Block = React.memo(function Block({ block, assistantName, live = false }: 
             )}
           </div>}
       {mine
-        ? block.kind === 'user' && block.harness ? <HarnessText text={block.text} /> : <div className={styles.userText}>{block.text}</div>
+        ? block.kind === 'user' && block.harness ? <HarnessText text={block.text} /> : isLongText(block.text) ? <LongText text={block.text} /> : <div className={styles.userText}>{block.text}</div>
         : <Markdown text={block.text} />}
     </article>
   );

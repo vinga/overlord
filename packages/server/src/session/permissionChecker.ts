@@ -61,7 +61,12 @@ const ASK_CHIP_LINE = /^[ \t]*(?:←[ \t]*)?[☐☒][ \t]+\S/;
 // caret row (`❯ 1. Submit answers`) but is not a question: the client confirms it
 // itself right after the last answer.
 const ASK_REVIEW = /^[ \t]*(?:review your answers|ready to submit your answers\?)[ \t]*$/im;
-const ASK_OPTION_CARET = /^[ \t]*❯[ \t]*\d+\.[ \t]+\S/m; // arrow-selected numbered row
+// The review step's own first row. On Windows the review has neither heading nor
+// `☐` chip bar (`Ask  Typ √   Miejsce √   Submit`), so this row is what marks it.
+const ASK_SUBMIT_ROW = /^[ \t]*(?:[❯>][ \t]*)?1\.[ \t]+submit answers[ \t]*$/im;
+// Selection caret of a numbered row: `❯`, but plain `>` in the Windows console.
+const CARET = process.platform === 'win32' ? '[❯>]' : '❯';
+const ASK_OPTION_CARET = new RegExp(`^[ \\t]*${CARET}[ \\t]*\\d+\\.[ \\t]+\\S`, 'm'); // arrow-selected numbered row
 const ASK_BUILTIN_ROW = /^[ \t]*\d+\.[ \t]+(?:type something|chat about this)\b/im;
 const ASK_JUMP_TO_BOTTOM = /jump to bottom/i;
 const ASK_OPTION_LINE = /^\s*\d+\.\s+\S/m;
@@ -74,7 +79,7 @@ const CONFIRM_FOOTER = /enter to confirm/i;
 // row. If it is on screen the TUI is back at the prompt and nothing is blocking.
 const COMPOSER_CARET = /^[ \t]*❯[ \t]+(?!\d+\.[ \t])\S/m;
 // A numbered option in either form — plain, or carrying the selection caret.
-const OPTION_ROW_G = /^[ \t]*(?:❯[ \t]*)?\d+\.[ \t]+\S/gm;
+const OPTION_ROW_G = new RegExp(`^[ \\t]*(?:${CARET}[ \\t]*)?\\d+\\.[ \\t]+\\S`, 'gm');
 
 // Last line matching `re`, or -1. The screen carries scrollback above the live
 // dialog, so the newest match is the only one that describes what is on screen now.
@@ -133,7 +138,12 @@ function looksLikeAskUserQuestion(text: string): boolean {
   if (PRIMARY_PATTERN.test(box)) return false;           // it's a permission prompt
   // Require at least one numbered option line so a bare footer echo doesn't trigger.
   if (!ASK_OPTION_LINE.test(text)) return false;
-  if (ASK_FOOTER.every(p => p.test(text))) return true;  // the ordinary, fully-visible menu
+  if (ASK_FOOTER.every(p => p.test(text))) {             // the ordinary, fully-visible menu
+    // …unless it is the review step after the last tab: not a question.
+    const footerIdx = findLastIdx(lines, /enter to select/i);
+    const menu = lines.slice(boxStartIdx(lines, footerIdx), footerIdx).join('\n');
+    return !ASK_REVIEW.test(menu) && !ASK_SUBMIT_ROW.test(menu);
+  }
   // Clipped menu. The chip alone is too weak (other TUI pickers use numbered rows),
   // so demand a second AskUserQuestion-only marker.
   if (chipIdx >= 0 && ASK_REVIEW.test(lines.slice(chipIdx + 1).join('\n'))) return false;
@@ -196,7 +206,10 @@ function parseChipTabs(line: string): { label: string; done: boolean }[] {
 // on option ORDER (index), not label text.
 export function parseScreenQuestion(text: string): PendingQuestionSet | null {
   const rawLines = text.split('\n');
-  const lines = rawLines.map(l => l.replace(/[^\x20-\x7E]/g, '').trim());
+  // Copy with the TUI's glyphs (❯ ☐ ✔ √ ─ …, all symbols) stripped; letters of any
+  // script stay, so a Polish "Ciąg" is not cut to "Cig". The Windows caret `>` is
+  // ASCII and survives — drop it off option rows.
+  const lines = rawLines.map(l => l.replace(/[^\p{L}\p{M}\p{N}\p{P}\x20-\x7E]|❯/gu, '').trim().replace(/^>\s*(?=\d+\.\s)/, ''));
   const system = looksLikeSystemMenu(text);
   // End of the option list: the menu footer, or — when the menu is taller than the
   // viewport and has scrolled — the "Jump to bottom" rule that replaces it. Last
@@ -232,7 +245,7 @@ export function parseScreenQuestion(text: string): PendingQuestionSet | null {
   let sawSubmitRow = false;
   let describing: PendingQuestionOption | undefined;
   for (let i = boxIdx; i < footerIdx; i++) {
-    const caret = rawLines[i].trimStart().startsWith('❯');
+    const caret = ASK_OPTION_CARET.test(rawLines[i]) || new RegExp(`^[ \\t]*${CARET}[ \\t]+(?:next|submit)[ \\t]*$`, 'i').test(rawLines[i]);
     const m = lines[i].match(/^\d+\.\s+(.+)$/);
     if (m) {
       if (firstOptionIdx < 0) firstOptionIdx = i;
@@ -240,7 +253,7 @@ export function parseScreenQuestion(text: string): PendingQuestionSet | null {
       let label = m[1].replace(/\s{2,}Jump to bottom.*$/i, '').trim();
       // Multi-select rows carry a checkbox: `[ ]`, or `[✔]` once ticked. Read the
       // tick from the raw line — the ASCII-stripped one has `[]` for it.
-      const box = rawLines[i].match(/^[ \t]*(?:❯[ \t]*)?\d+\.[ \t]+\[([^\]]*)\]/);
+      const box = rawLines[i].match(new RegExp(`^[ \\t]*(?:${CARET}[ \\t]*)?\\d+\\.[ \\t]+\\[([^\\]]*)\\]`));
       const opt: PendingQuestionOption = { label: '' };
       if (box) {
         multiSelect = true;

@@ -6,6 +6,7 @@ import { PrHoverCard } from './PrHoverCard';
 import { RoomMismatchNotice } from './RoomMismatchNotice';
 import { usePrMeta } from '../hooks/usePrMeta';
 import { PinBar, PinAdder, deletePin, jiraKeyOf } from './PinBar';
+import { PinLevel, type Level } from './PinLevel';
 import { TodoList } from './TodoList';
 import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './SessionContextPanel.module.css';
@@ -52,7 +53,7 @@ function PromotePr({ url, overlordId, label }: { url: string; overlordId: string
         fetch('/api/pins', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overlordId, url, kind: 'pr' }),
+          body: JSON.stringify({ overlordId, url, kind: 'pr', level: 'session' }),
         }).then(r => { if (!r.ok) setFailed(true); }).catch(() => setFailed(true));
       }}
     >
@@ -108,7 +109,6 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
 
   const sessionPins = session.pins ?? [];
   const roomPins = room?.pins ?? [];
-  const roomTicketKeys = new Set(roomPins.map(jiraKeyOf).filter((k): k is string => !!k));
   const allPins = [...sessionPins, ...roomPins];
   // One ordered ticket list (the server applies the user's ↑/↓ order to
   // jiraKeys): session ticket pins and mentioned tickets mixed, in that order.
@@ -131,14 +131,21 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
   const id = session.overlordId ?? session.sessionId;
   // Every PR — pinned (session, then room) and detected — is one card list;
   // a pinned card's × unpins. A PR pin whose URL is not a GitHub PR stays a chip.
+  const levelTag = (pinId: string, level: Level) => <PinLevel pinId={pinId} level={level} overlordId={id} />;
+  const roomTicketTag = (key: string) => {
+    const pin = roomPins.find(p => jiraKeyOf(p) === key);
+    return pin && levelTag(pin.id, 'room');
+  };
   const prPinned = new Map<string, () => void>();
+  const prLevels = new Map<string, React.ReactNode>();
   const prs: string[] = [];
   const addPr = (ref: string) => { if (!prs.some(r => r.toLowerCase() === ref.toLowerCase())) prs.push(ref); };
-  for (const [pins, target] of [[sessionPins, { overlordId: id }], [roomPins, { cwd: room?.cwd }]] as const) {
+  for (const [pins, target, level] of [[sessionPins, { overlordId: id }, 'session'], [roomPins, { cwd: room?.cwd }, 'room']] as const) {
     for (const p of pins) {
       const ref = p.kind === 'pr' ? prRefFromUrl(p.url) : undefined;
       if (!ref || prPinned.has(ref.toLowerCase())) continue;
       prPinned.set(ref.toLowerCase(), () => deletePin(p.id, target));
+      prLevels.set(ref.toLowerCase(), levelTag(p.id, level));
       addPr(ref);
     }
   }
@@ -166,8 +173,8 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
     const matches = (p: typeof sessionPins[number]) => kind === 'other'
       ? p.kind !== 'ticket' && p.kind !== 'pr' : p.kind === kind && !isCardPin(p);
     return <>
-      <PinBar pins={sessionPins.filter(matches)} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard={kind === 'pr'} roomCwd={room?.cwd} roomPins={roomPins} />
-      {room && <PinBar pins={roomPins.filter(matches)} cwd={room.cwd} multiline adoptSessionId={session.sessionId} hideAdder hoverCard={kind === 'pr'} />}
+      <PinBar pins={sessionPins.filter(matches)} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard={kind === 'pr'} />
+      {room && <PinBar pins={roomPins.filter(matches)} cwd={room.cwd} moveTo={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard={kind === 'pr'} />}
     </>;
   };
   const roomPr = room?.pullRequest;
@@ -199,8 +206,8 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
           return (
             <div key={k} className={styles.ticketRow}>
               {pin
-                ? <PinBar pins={[pin]} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard roomCwd={room?.cwd} roomPins={roomPins} />
-                : <JiraChips keys={[k]} baseUrl={jiraBaseUrl} sessionId={session.sessionId} card hoverCard pinTo={id} pinRoom={room?.cwd} roomKeys={roomTicketKeys} />}
+                ? <PinBar pins={[pin]} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard />
+                : <JiraChips keys={[k]} baseUrl={jiraBaseUrl} sessionId={session.sessionId} card hoverCard pinTo={id} pinRoom={room?.cwd} badge={roomTicketTag} />}
               {orderedKeys.length > 1 && (
                 <span className={styles.ticketMove}>
                   <button type="button" aria-label={`Move ${k} up`} title="Move up" disabled={i === 0} onClick={() => moveTicket(i, i - 1)}>↑</button>
@@ -210,13 +217,13 @@ export function SessionContextPanel({ session, room, name, jiraBaseUrl }: Props)
             </div>
           );
         })}
-        {loneSessionTicketPins.length > 0 && <PinBar pins={loneSessionTicketPins} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard roomCwd={room?.cwd} roomPins={roomPins} />}
-        {room && <PinBar pins={roomPins.filter(p => p.kind === 'ticket' && !listedKeys.has(jiraKeyOf(p) ?? ''))} cwd={room.cwd} multiline adoptSessionId={session.sessionId} hideAdder hoverCard />}
+        {loneSessionTicketPins.length > 0 && <PinBar pins={loneSessionTicketPins} overlordId={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard />}
+        {room && <PinBar pins={roomPins.filter(p => p.kind === 'ticket' && !listedKeys.has(jiraKeyOf(p) ?? ''))} cwd={room.cwd} moveTo={id} multiline adoptSessionId={session.sessionId} hideAdder hoverCard />}
       </section>
       <section ref={setPrSection} className={styles.card} aria-label="Pull requests">
         <PrHoverCard container={prSection} />
         <h3 className={styles.sectionHead}>PR<span className={styles.headAdder}><PinAdder overlordId={id} kind="pr" /></span></h3>
-        <PrChips refs={prs} card sessionId={session.sessionId} hoverCard pinned={prPinned} pinTo={id} />
+        <PrChips refs={prs} card sessionId={session.sessionId} hoverCard pinned={prPinned} pinTo={id} badge={ref => prLevels.get(ref.toLowerCase())} />
         {pinsOfKind('pr')}
         {room && !session.isArchived && <RoomMismatchNotice session={session} room={room} />}
         {/* The room's branch PR, drawn as the same card as PrChips. */}

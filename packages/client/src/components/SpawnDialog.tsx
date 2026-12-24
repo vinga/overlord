@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import type { SessionProvider, TerminalSpawnMode } from '../types';
 import { ROOM_PREFIX_ENABLED } from '../config/featureFlags';
-import { saveSpawnDefault, useSpawnDefault } from './quickSpawn';
+import { parseAutoTitleWords, saveAutoTitle, saveSpawnDefault, useAutoTitle, useSpawnDefault } from './quickSpawn';
+import { requestProviderInstall, useProviderAvailability, isProviderMissing, loadProviderAvailability } from '../lib/providerAvailability';
 import styles from './SpawnDialog.module.css';
 
 /** Session providers only. Notes and shells have separate creation actions. */
@@ -118,6 +119,10 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
   const [mode, setMode] = useState<TerminalSpawnMode>(spawnDefault.mode);
   const [uiProvider, setUiProvider] = useState<UiProvider>(spawnDefault.provider);
   const [savingDefault, setSavingDefault] = useState(false);
+  // "Title from the first N words" — a saved global setting, not per dialog.
+  const autoTitle = useAutoTitle();
+  const [wordsDraft, setWordsDraft] = useState<string | null>(null);
+  const availability = useProviderAvailability();
   const [fetchedBridgePath, setFetchedBridgePath] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const pathInputRef = useRef<HTMLInputElement>(null);
@@ -271,11 +276,23 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
   const marker = markerRef.current;
   const effectiveMode = kind === 'session' ? (availableModes.includes(mode) ? mode : 'embedded') : kind;
 
+  // Bridge and Direct start outside Overlord, so nothing there can be titled.
+  const autoTitleAvailable = kind === 'session' && effectiveMode === 'embedded';
+  const autoTitleOn = autoTitleAvailable && autoTitle.enabled;
+
   const selectedProvider: SessionProvider =
     uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : uiProvider === 'antigravity' ? 'antigravity' : 'claude';
 
+  const providerInfo = kind === 'session' ? availability?.providers?.[uiProvider] : undefined;
+  const providerMissing = kind === 'session' && isProviderMissing(uiProvider, availability);
+  const handleInstall = () => {
+    if (!currentPath || !providerInfo?.installCmd) return;
+    requestProviderInstall({ cwd: currentPath, name: effPrefix + sessionName.trim(), mode: effectiveMode, provider: selectedProvider });
+    onClose();
+  };
+
   const handleSpawn = () => {
-    if (!currentPath || !sessionName.trim()) return;
+    if (!currentPath || !sessionName.trim() || providerMissing) return;
     onSpawn(currentPath, effPrefix + sessionName.trim(), effectiveMode, selectedProvider, effPrefix);
   };
 
@@ -388,11 +405,45 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
                 onKeyDown={e => { if (e.key === 'Enter') handleSpawn(); }}
                 placeholder="Session name..."
                 spellCheck={false}
+                disabled={autoTitleOn}
+                title={autoTitleOn ? 'Temporary name — replaced by the first words of your first message' : undefined}
                 style={{ flex: 1 }}
               />
             </div>
           </div>
         </div>
+
+        {kind === 'session' && (
+          <div className={`${styles.autoTitleRow} ${autoTitleAvailable ? '' : styles.autoTitleOff}`}
+            title={autoTitleAvailable ? undefined : 'Only for sessions that run inside Overlord'}>
+            <label className={styles.autoTitleLabel}>
+              <input
+                type="checkbox"
+                checked={autoTitleOn}
+                disabled={!autoTitleAvailable}
+                onChange={e => void saveAutoTitle({ ...autoTitle, enabled: e.target.checked })}
+              />
+              Title from the first
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              className={styles.autoTitleWords}
+              aria-label="Number of words in the title"
+              value={wordsDraft ?? autoTitle.words}
+              disabled={!autoTitleOn}
+              onChange={e => {
+                setWordsDraft(e.target.value);
+                const words = parseAutoTitleWords(e.target.value);
+                if (words) void saveAutoTitle({ ...autoTitle, words });
+              }}
+              onBlur={() => setWordsDraft(null)}
+              onKeyDown={e => { if (e.key === 'Enter') handleSpawn(); }}
+            />
+            <span>words of the first message</span>
+          </div>
+        )}
 
         {kind === 'session' && <>
         {/* Provider row */}
@@ -404,13 +455,40 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
                 <button
                   key={option.key}
                   type="button"
-                  className={`${styles.providerBtn} ${uiProvider === option.key ? styles.providerBtnActive : ''}`}
+                  className={`${styles.providerBtn} ${uiProvider === option.key ? styles.providerBtnActive : ''} ${isProviderMissing(option.key, availability) ? styles.providerBtnMissing : ''}`}
                   onClick={() => setUiProvider(option.key)}
-                >{option.label}</button>
+                  title={isProviderMissing(option.key, availability) ? `${option.label} CLI is not installed` : undefined}
+                >
+                  {option.label}
+                  {isProviderMissing(option.key, availability) && <span className={styles.providerMissingTag} aria-label="not installed" />}
+                </button>
               ))}
             </div>
           </div>
         </div>
+        {providerMissing && providerInfo && (
+          <div className={styles.providerNotice} role="alert">
+            <div className={styles.providerNoticeText}>
+              <div className={styles.providerNoticeTitle}>{providerInfo.label} CLI is not installed</div>
+              <div className={styles.providerNoticeBody}>
+                {providerInfo.installCmd
+                  ? availability?.npmAvailable === false
+                    ? <>npm not found — install Node.js first, then run <code>{providerInfo.installCmd}</code>.</>
+                    : <>Install it with <code>{providerInfo.installCmd}</code> — Overlord runs it in a terminal and then starts this session.</>
+                  : providerInfo.installHint ?? 'Install it and make sure it is on PATH.'}
+              </div>
+            </div>
+            <div className={styles.providerNoticeActions}>
+              {providerInfo.installCmd && availability?.npmAvailable !== false && (
+                <button type="button" className={styles.providerInstallBtn} onClick={handleInstall} disabled={!currentPath || !sessionName.trim()}>Install &amp; spawn</button>
+              )}
+              {!providerInfo.installCmd && providerInfo.docsUrl && (
+                <a className={styles.providerDocsLink} href={providerInfo.docsUrl} target="_blank" rel="noreferrer">How to install</a>
+              )}
+              <button type="button" className={styles.providerRecheckBtn} onClick={() => void loadProviderAvailability(true)} title="Look for the CLI again (after installing it yourself)">Check again</button>
+            </div>
+          </div>
+        )}
 
         {/* Mode rows */}
         <div className={styles.modeRows}>
@@ -462,7 +540,8 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
           <button
             className={styles.spawnBtn}
             onClick={handleSpawn}
-            disabled={!currentPath || !sessionName.trim()}
+            disabled={!currentPath || !sessionName.trim() || providerMissing}
+            title={providerMissing ? `${providerInfo?.label ?? 'This provider'} CLI is not installed` : undefined}
           >{kind === 'session' ? 'Spawn' : 'Create'}</button>
         </div>
       </div>
