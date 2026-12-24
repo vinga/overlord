@@ -112,6 +112,7 @@ export class PtyManager extends EventEmitter {
       env: executable === undefined ? applyClaudeAuth(sanitizedSpawnEnv(sessionId), effectiveAuthMode) : sanitizedSpawnEnv(sessionId),
     });
     this.sessions.set(sessionId, ptyProcess);
+    this.emit('size', sessionId, cols, rows); // before any output: the screen grid starts at this size
     this.emit('pid-ready', sessionId, ptyProcess.pid);
     let lastOutput = '';
     ptyProcess.onData((data) => {
@@ -145,7 +146,10 @@ export class PtyManager extends EventEmitter {
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
-    this.sessions.get(sessionId)?.resize(cols, rows);
+    const p = this.sessions.get(sessionId);
+    if (!p) return;
+    p.resize(cols, rows);
+    this.emit('size', sessionId, cols, rows);
   }
 
   kill(sessionId: string): void {

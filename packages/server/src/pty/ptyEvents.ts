@@ -5,7 +5,7 @@ import type { StateManager } from '../session/stateManager.js';
 import { feedCompactDetector, clearCompactDetector, screenShowsCompacting } from './compactDetect.js';
 import { appendOutput as appendShellHistory } from './shellHistoryLog.js';
 import { detectModeFromText } from '../session/modeDetect.js';
-import { feedGrid, migrateGrid, disposeGrid, readGridText } from './screenGrid.js';
+import { feedGrid, migrateGrid, disposeGrid, readGridText, resizeGrid } from './screenGrid.js';
 import { scheduleInject, shouldUseExtraEnter } from './injectScheduler.js';
 
 // Output-gated initial-prompt injection.
@@ -173,6 +173,12 @@ export function applyPendingPermMode(
 }
 
 export function wirePtyEvents(ctx: PtyEventsContext): void {
+  // Every spawn and resize: the grid must match the PTY, or rows the TUI no
+  // longer paints keep an old modal readable.
+  ctx.ptyManager.on('size', (ptySessionId: string, cols: number, rows: number) => {
+    resizeGrid(ptySessionId, cols, rows);
+  });
+
   ctx.ptyManager.on('output', (ptySessionId: string, data: string) => {
     // Resolve ovrId for this PTY (set after linking; fall back to ptyId before link)
     const ovrId = ctx.ptyToOvr.get(ptySessionId) ?? ptySessionId;

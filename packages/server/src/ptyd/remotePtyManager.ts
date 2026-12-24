@@ -115,6 +115,7 @@ export class RemotePtyManager extends PtyManager {
     const effective = authMode ?? (resumeIndex >= 0 ? sessionStore.getBySessionId(args[resumeIndex + 1])?.claudeAuthMode : undefined);
     if (_retryCount === 0) prepareSharedAgentFolder(cwd, executable);
     this.live.set(sessionId, { pid: 0 });
+    this.emit('size', sessionId, cols, rows);
     this.tell({ t: 'spawn', id: sessionId, cwd, cols, rows, args, executable, authMode: effective });
     const owner = this.owners.get(sessionId);
     if (owner) this.tell({ t: 'owner', id: sessionId, ovrId: owner });
@@ -126,7 +127,9 @@ export class RemotePtyManager extends PtyManager {
   }
 
   override resize(sessionId: string, cols: number, rows: number): void {
-    if (this.live.has(sessionId)) this.tell({ t: 'resize', id: sessionId, cols, rows });
+    if (!this.live.has(sessionId)) return;
+    this.tell({ t: 'resize', id: sessionId, cols, rows });
+    this.emit('size', sessionId, cols, rows);
   }
 
   override kill(sessionId: string): void {

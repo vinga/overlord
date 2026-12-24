@@ -52,7 +52,7 @@ import { startTranscriptWatcher } from './session/transcriptWatcher.js';
 import { syncAntigravityRules, syncCodexAgentsMd } from './session/agentInstructions.js';
 import { ensureGlobalSharedConfig, isSharedAgentConfigEnabled } from './session/sharedAgentConfig.js';
 import { wirePtyEvents } from './pty/ptyEvents.js';
-import { readGridText, feedGrid } from './pty/screenGrid.js';
+import { readGridText, feedGrid, resizeGrid } from './pty/screenGrid.js';
 import { feedCompactDetector, clearCompactDetector } from './pty/compactDetect.js';
 import { listAll as listShellHistoryLogs, sweep as sweepShellHistory, enforceTotalCap as enforceShellHistoryCap, startPeriodicSweep as startShellHistorySweep, deleteLog as deleteShellHistoryLog } from './pty/shellHistoryLog.js';
 import type { OfficeSnapshot } from './types.js';
@@ -172,6 +172,7 @@ for (const p of remotePty?.adopted ?? []) {
   if (p.pid) adoptedPids.add(p.pid);
   if (p.buffer) {
     ptyOutputBuffer.set(p.id, [Buffer.from(p.buffer)]);
+    resizeGrid(p.id, p.cols, p.rows);
     feedGrid(p.id, p.buffer);
   }
   // A full-screen TUI repaints on SIGWINCH; same size twice would not send one.
