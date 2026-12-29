@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileEditorView, FILE_EDITOR_MODE_KEY, type DiffSource, type FileSource } from './FileEditorOverlay';
 import { buildTree, filterPaths, flattenTree } from '../lib/fileTree';
+import { FOLDER_APP, revealInOs } from '../lib/revealPath';
 import styles from './RoomFilesPanel.module.css';
 
 type ChangeCode = 'M' | 'A' | 'D' | '?' | 'R';
@@ -49,19 +50,6 @@ export function revealRoomFile(cwd: string, rel: string): void {
   writeStored(`${SCOPE_KEY}:${cwd}`, 'all');
   pendingReveal = { cwd, rel };
   window.dispatchEvent(new CustomEvent(REVEAL_ROOM_FILE_EVENT, { detail: { cwd, rel } }));
-}
-
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
-const IS_WIN = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent);
-const FOLDER_APP = IS_MAC ? 'Finder' : IS_WIN ? 'Explorer' : 'file manager';
-
-/** Open a folder (or select a file in its folder) in the OS file manager. */
-function revealInOs(abs: string, open: boolean): void {
-  void fetch('/api/reveal-path', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: abs, open }),
-  });
 }
 
 function parentDir(path: string | null): string {
@@ -342,7 +330,7 @@ export const RoomFilesPanel = memo(function RoomFilesPanel({ cwd, hasPr = false,
           </button>
           <button
             className={styles.iconBtn}
-            onClick={() => revealInOs(root, true)}
+            onClick={() => void revealInOs(root, true)}
             data-tooltip={`Open folder in ${FOLDER_APP}`}
             data-tooltip-dir="down"
             aria-label={`Open in ${FOLDER_APP}`}
@@ -464,7 +452,7 @@ export const RoomFilesPanel = memo(function RoomFilesPanel({ cwd, hasPr = false,
                     </button>
                     <button
                       className={styles.dirAction}
-                      onClick={() => revealInOs(`${root}/${row.path}`, true)}
+                      onClick={() => void revealInOs(`${root}/${row.path}`, true)}
                       title={`Open in ${FOLDER_APP}`}
                       aria-label={`Open ${row.path} in ${FOLDER_APP}`}
                     >

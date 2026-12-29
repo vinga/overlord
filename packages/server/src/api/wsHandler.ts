@@ -161,7 +161,7 @@ function managedResumeCommand(p: ManagedProvider, providerSessionId: string | un
 //     boot reparented to launchd — still our process, still safe to kill).
 // Non-killable = a foreign claude the user launched outside Overlord. Refuse and
 // surface an actionable error rather than killing arbitrary processes.
-async function findExistingClaudeResumePid(
+export async function findExistingClaudeResumePid(
   sessionId: string,
 ): Promise<{ pid: number; killable: boolean } | null> {
   if (process.platform === 'win32') return null;
@@ -587,6 +587,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
               ovrId: targetSession.overlordId ?? resumeSessionId,
               ptySessionId,
               claudeSessionId: resumeSessionId,
+              replay: true, // keep the screen: a live TUI does not redraw for this
             });
             console.log(`[terminal:resume] ${managedProviderLabel(provider)} PTY ${resumeSessionId.slice(0, 18)} already live — reattached`);
             return;
@@ -1260,8 +1261,11 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // Raw shells have no TUI — a SIGWINCH makes bash/zsh re-print the prompt,
         // which duplicates in scrollback on every replay. Skip nudge for raw;
         // explicit terminal:resize still resizes the PTY when xterm dims change.
-        if (nudgeId && !isRaw) {
-          ptyManager.resize(nudgeId, cols > 0 ? cols : 80, rows > 0 ? rows : 24);
+        // No size = a terminal mounted in a hidden tab: leave the PTY as it is.
+        // Forcing 80x24 made the TUI redraw on every session open, and again at
+        // the real size, each time pushing junk lines into the scrollback.
+        if (nudgeId && !isRaw && cols > 0 && rows > 0) {
+          ptyManager.resize(nudgeId, cols, rows);
           console.log(`[terminal:replay] nudged ${nudgeId.slice(0, 8)}`);
         }
         return;

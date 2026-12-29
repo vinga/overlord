@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { revealRoomFile } from './RoomFilesPanel';
+import { localImageSrc } from '../lib/localImage';
 import styles from './FilePathPopover.module.css';
 
 // Hover card for the `[data-file-path]` spans the feed renders. The server
@@ -178,7 +179,9 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
   const rect = shown.anchor.getBoundingClientRect();
   const width = 460;
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-  const below = window.innerHeight - rect.bottom > 320;
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const below = spaceBelow > 320 || spaceBelow >= rect.top;
+  const maxHeight = (below ? spaceBelow : rect.top) - 14;
   const pos = below
     ? { top: rect.bottom + 6, left }
     : { bottom: window.innerHeight - rect.top + 6, left };
@@ -186,6 +189,7 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
   const revealLabel = platform === 'darwin' ? 'Reveal in Finder' : platform === 'win32' ? 'Show in Explorer' : 'Show in folder';
   const candidates = shown.candidates ?? [];
   const current = candidates[Math.min(active, candidates.length - 1)];
+  const imageSrc = current?.openable && current.kind === 'file' ? localImageSrc(current.path) : null;
 
   const reveal = (path: string) => {
     void fetch('/api/reveal-path', {
@@ -206,7 +210,7 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
     <div
       ref={cardRef}
       className={styles.card}
-      style={{ ...pos, width }}
+      style={{ ...pos, width, maxHeight }}
       role="dialog"
       aria-label={`File ${shown.raw}`}
       onMouseEnter={() => { if (hideTimer.current) { window.clearTimeout(hideTimer.current); hideTimer.current = null; } }}
@@ -247,7 +251,16 @@ export function FilePathPopover({ cwd, platform = 'darwin', onOpen }: Props) {
               </span>
             </div>
           )}
-          {current.preview !== undefined && (
+          {imageSrc ? (
+            <img
+              key={imageSrc}
+              className={styles.image}
+              src={imageSrc}
+              alt={current.path}
+              decoding="async"
+              onError={e => { e.currentTarget.hidden = true; }}
+            />
+          ) : current.preview !== undefined && (
             <pre className={styles.preview}>{current.preview || <span className={styles.empty}>(empty file)</span>}</pre>
           )}
           <div className={styles.actions}>

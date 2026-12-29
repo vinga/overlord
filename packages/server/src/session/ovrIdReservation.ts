@@ -32,6 +32,10 @@ export class OvrIdReservation {
     this.byMarker.set(marker, { ovrId, ts: Date.now() });
   }
 
+  hasMarker(marker: string): boolean {
+    return this.byMarker.has(marker);
+  }
+
   consumeByMarker(marker: string): string | undefined {
     const e = this.byMarker.get(marker);
     if (!e) return undefined;

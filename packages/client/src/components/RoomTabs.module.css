@@ -456,6 +456,8 @@
 /* The group "+" shows only while its own head row is hovered, not the whole room. */
 .tab:hover .groupNewBtn, .tab:focus-within .groupNewBtn { opacity: 0; }
 .tab .groupHeadRow:hover .groupNewBtn, .tab .groupNewBtn:focus-visible { opacity: 1; }
+.tab .groupMenuBtn[aria-expanded='true'] { opacity: 1; }
+.groupMenuBtn:hover, .groupMenuBtn:focus-visible, .groupMenuBtn[aria-expanded='true'] { color: #fff; background: rgba(255, 255, 255, 0.1); }
 .groupHead {
   display: flex;
   min-width: 0;

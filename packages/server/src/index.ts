@@ -809,6 +809,8 @@ const stateManager = new StateManager(() => {
 // Room cwds are the main allowed root for the file endpoints, and they change
 // as sessions come and go — pathGuard reads them live rather than snapshotting.
 setRoomCwdProvider(() => stateManager.listKnownRoomCwds());
+// The pid tells which PTY a session file belongs to before its name is written.
+stateManager.setPtyPidLookup((pid) => ptyManager.findByPid(pid));
 // Inject ovrToPty-backed liveness probe so snapshots carry `ptyAlive` for embedded sessions.
 stateManager.setHasLivePtyFn((ovrId) => {
   const ptyId = ovrToPty.get(ovrId);

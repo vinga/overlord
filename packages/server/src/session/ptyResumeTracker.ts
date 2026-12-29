@@ -25,11 +25,11 @@ export class PtyResumeTracker {
   private pendingResumesByMarker = new Map<string, ResumeEntry>();
   private pendingPtySpawns = new Map<string, number>();
   /**
-   * cwd → ptyId for the most-recently-tracked fresh PTY spawn in that directory.
-   * Allows resolving the reserved ovrId when the session file first appears without
-   * its --name field (Claude writes {pid}.json before populating `name`).
+   * cwd → ptyIds of the recent fresh PTY spawns in that directory (→ spawn time).
+   * Last-resort link for a session file that first appears without its --name
+   * field, when its pid is not a known PTY pid either.
    */
-  private pendingPtySpawnId = new Map<string, string>();
+  private pendingPtySpawnIds = new Map<string, Map<string, number>>();
   /**
    * ptyIds spawned as FRESH sessions (terminal:start, not terminal:resume),
    * mapped to insertion timestamp for TTL cleanup. Used by addOrUpdate to
@@ -109,7 +109,10 @@ export class PtyResumeTracker {
     this.pendingPtySpawns.set(key, now);
     if (!ptySessionId) return {};
     this.freshPtySpawns.set(ptySessionId, now);
-    this.pendingPtySpawnId.set(key, ptySessionId);
+    const ids = this.pendingPtySpawnIds.get(key) ?? new Map<string, number>();
+    for (const [id, ts] of ids) if (now - ts > FRESH_PTY_TTL_MS) ids.delete(id);
+    ids.set(ptySessionId, now);
+    this.pendingPtySpawnIds.set(key, ids);
     for (const [k, ts] of this.freshPtySpawns) {
       if (now - ts > FRESH_PTY_TTL_MS) this.freshPtySpawns.delete(k);
     }
@@ -127,15 +130,15 @@ export class PtyResumeTracker {
     return this.pendingPtySpawns.get(normalizePath(cwd));
   }
 
-  /** Returns the ptyId registered for a pending spawn in this cwd, if any. */
-  getPtyIdForCwd(cwd: string): string | undefined {
-    return this.pendingPtySpawnId.get(normalizePath(cwd));
+  /** The ptyId of the ONE spawn in this cwd still waiting for its session.
+   *  Several waiting → undefined: picking one would swap their names. */
+  getSolePtyIdForCwd(cwd: string, isWaiting: (ptyId: string) => boolean): string | undefined {
+    const waiting = [...(this.pendingPtySpawnIds.get(normalizePath(cwd))?.keys() ?? [])].filter(isWaiting);
+    return waiting.length === 1 ? waiting[0] : undefined;
   }
 
   consumePtySpawn(cwd: string): void {
-    const key = normalizePath(cwd);
-    this.pendingPtySpawns.delete(key);
-    this.pendingPtySpawnId.delete(key);
+    this.pendingPtySpawns.delete(normalizePath(cwd));
   }
 
   isFreshSpawn(ptyId: string): boolean {

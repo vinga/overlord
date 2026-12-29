@@ -184,6 +184,28 @@ describe('session menu on a row', () => {
     expect(a.onDelete).toHaveBeenCalledWith('a');
   });
 
+  it('deletes every session in Inactive after a confirm, and none filed under a group', () => {
+    const a = actions();
+    render([s('a', 'Astra'), s('x', 'Xeno', { state: 'closed' }), s('y', 'Yara', { state: 'closed', group: 'Infra' }), s('z', 'Zed', { state: 'closed' })], a);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Options for group Inactive"]')!.click());
+    act(() => items()[0].click());
+    expect(a.onDelete).not.toHaveBeenCalled();
+    expect([...document.querySelectorAll('[role="menu"] li')].map(n => n.textContent)).toEqual(['Xeno', 'Zed']);
+    act(() => item('Delete 2 sessions for good')!.click());
+    expect(a.onDelete.mock.calls).toEqual([['x'], ['z']]);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it('spares a session that left Inactive while the confirm was open', () => {
+    const a = actions();
+    render([s('x', 'Xeno', { state: 'closed' }), s('z', 'Zed', { state: 'closed' })], a);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Options for group Inactive"]')!.click());
+    act(() => items()[0].click());
+    render([s('x', 'Xeno'), s('z', 'Zed', { state: 'closed' })], a);
+    act(() => item('Delete 2 sessions for good')!.click());
+    expect(a.onDelete.mock.calls).toEqual([['z']]);
+  });
+
   it('leaves out Close for a closed session and Archive for a shell', () => {
     render([s('a', 'Astra', { state: 'closed' }), s('b', 'Bolt', { sessionType: 'raw' })], actions());
     act(() => more('Astra').click());

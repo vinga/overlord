@@ -378,7 +378,7 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
                 <div className={styles.rowLabel}>How to start</div>
                 <div className={styles.rowHint}>
                   {voice.activation === 'push'
-                    ? <>Press <kbd>Alt</kbd>+<kbd>V</kbd> or the 🎙 button in the composer, speak, then press <kbd>Enter</kbd> (or <kbd>Alt</kbd>+<kbd>V</kbd> again) to send — or say the stop word and pause. <kbd>Esc</kbd> cancels. The microphone is only on while you dictate.</>
+                    ? <>Press <kbd>Alt</kbd>+<kbd>V</kbd> or the 🎙 button in the composer, speak, then press <kbd>Enter</kbd> or the send arrow — or say the stop word and pause. <kbd>Alt</kbd>+<kbd>V</kbd> or 🎙 again turns the mic off and keeps the text unsent. <kbd>Esc</kbd> cancels. The microphone is only on while you dictate.</>
                     : <>Always listening. Say the start word, speak, then the stop word. Nothing is sent until the stop word — silence never commits.</>}
                 </div>
               </div>

@@ -90,7 +90,7 @@ interface SessionActions {
   onOpenBridged?: (sessionId: string, cwd: string) => void;
   onFocusBridge?: (sessionId: string) => void;
   /** Quick spawn in the given room and switch to it (header "Fast session"). */
-  onFastSession?: (room: Room) => void;
+  onFastSession?: (room: Room, group?: string) => void;
 }
 
 interface DetailPanelProps {
@@ -131,9 +131,11 @@ interface DetailPanelProps {
   showStickyUserMessage?: boolean;
   /** Global voice settings. Absent or disabled hides the per-worker override. */
   voiceInput?: Partial<VoiceInputConfig>;
-  /** Starts dictation, or sends it when already dictating. Absent hides the
+  /** Switches dictation on or off; never sends. Absent hides the
    *  composer mic button (voice disabled or unsupported). */
   onVoiceToggle?: () => void;
+  /** Set while dictating into this session: the send arrow sends through it. */
+  onVoiceSend?: () => void;
   /** Drives the mic button's look and tooltip. */
   voiceMic?: 'ready' | 'live' | 'muted' | 'blocked';
   /** Recognizer language in use, the switchable ones, and whether it is this
@@ -176,6 +178,7 @@ export function DetailPanel({
   showStickyUserMessage = true,
   voiceInput,
   onVoiceToggle,
+  onVoiceSend,
   voiceMic = 'ready',
   voiceLang,
   voiceLangs,
@@ -1379,7 +1382,7 @@ const currentDisplayName =
                         onClose={onCloseSession && selectedSession.state !== 'closed' ? () => onCloseSession(selectedSession.sessionId) : undefined}
                         onArchive={onArchiveSession ? () => { const busy = isBusy(selectedSession.state); onArchiveSession(selectedSession.sessionId); if (!busy) onClose(); } : undefined}
                         // "New session here" lives in the header toolbar (Fast session), not here.
-                        onNewSession={!contextPanel && onFastSession && room ? () => onFastSession(room) : undefined}
+                        onNewSession={!contextPanel && onFastSession && room ? () => onFastSession(room, selectedSession.group) : undefined}
                         getConversationText={() => conversationText(mergedFeed)}
                         onPresent={() => { setActiveTab('conversation'); setPresenting(true); }}
                       />
@@ -2233,7 +2236,7 @@ const currentDisplayName =
                               }}
                               // Keep focus in the textarea so Enter still reaches the send path.
                               onMouseDown={(e) => e.preventDefault()}
-                              title={voiceMic === 'live' ? 'Send dictation (Enter)'
+                              title={voiceMic === 'live' ? 'Stop dictating — text stays in the box (Alt+V)'
                                 : voiceMic === 'blocked' ? 'Microphone blocked by Chrome — click to ask again, or allow it in site settings'
                                 : voiceMic === 'muted' ? 'Microphone muted — click to unmute (Alt+M)'
                                 : needsResume ? 'Session exited — click to resume & dictate'
@@ -2443,7 +2446,8 @@ const currentDisplayName =
                                 return;
                               }
                               if (!connected) return;
-                              handleSend();
+                              if (onVoiceSend) onVoiceSend();
+                              else handleSend();
                             }}
                             disabled={!connected || (!sendInput2.trim() && !pastedImage)}
                             title="Send (Enter)"

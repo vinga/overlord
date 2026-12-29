@@ -9,7 +9,7 @@ import type { SpawnContext } from '../pty/spawnSession.js';
 const mocks = vi.hoisted(() => ({
   resolveTranscriptPath: vi.fn(), spawnClaudeSession: vi.fn(), scheduleCodexTranscriptCapture: vi.fn(), scheduleAntigravityTranscriptCapture: vi.fn(),
   resolveProviderBinary: vi.fn((): string | null => '/bin/agent'),
-  store: { getBySessionId: vi.fn(() => ({ notes: 'session notes' })), patch: vi.fn(), removeBySessionId: vi.fn() },
+  store: { getBySessionId: vi.fn((): object | undefined => ({ notes: 'session notes', group: 'Work', roomCwd: '/other-room' })), patch: vi.fn(), removeBySessionId: vi.fn() },
 }));
 vi.mock('../session/stateManager.js', () => ({ resolveTranscriptPath: mocks.resolveTranscriptPath }));
 vi.mock('../session/sessionStore.js', () => ({ sessionStore: mocks.store }));
@@ -37,7 +37,7 @@ beforeEach(async () => {
     return { ovrId: 'ovr-new', ptySessionId: 'pty-new' };
   });
   const source = { sessionId: 'source', overlordId: 'ovr-source', cwd: directory,
-    proposedName: 'Task', sessionType: 'embedded', provider: 'claude', group: 'Work' };
+    proposedName: 'Task', sessionType: 'embedded', provider: 'claude' };
   ctx = {
     stateManager: { getSession: vi.fn(() => source), addManagedProviderSession: vi.fn(),
       setPid: vi.fn(), setSessionGroup: vi.fn(), setSessionIcon: vi.fn(), moveSessionToRoom: vi.fn(), remove: vi.fn() },
@@ -65,7 +65,7 @@ describe('session continuation API', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, sessionId: 'ovr-new' });
     expect(mocks.spawnClaudeSession).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      cwd: directory, metadata: expect.objectContaining({ claudeAuthMode, continuedFrom: 'ovr-source', group: 'Work' }),
+      cwd: directory, metadata: expect.objectContaining({ claudeAuthMode, continuedFrom: 'ovr-source', group: 'Work', roomCwd: '/other-room' }),
     }));
     expect(ctx.ptyManager.kill).not.toHaveBeenCalled();
     expect(ctx.stateManager.remove).not.toHaveBeenCalled();
@@ -94,6 +94,9 @@ describe('session continuation API', () => {
     const contextPath = JSON.parse(spawn[4]![1].match(/file at (".*?")\./)![1]);
     handoffDir = path.dirname(contextPath);
     expect(ctx.ovrToPty.get(sessionId)).toBe(sessionId);
+    // From the record: the in-memory source has no group or room move.
+    expect(ctx.stateManager.setSessionGroup).toHaveBeenCalledWith(sessionId, 'Work');
+    expect(ctx.stateManager.moveSessionToRoom).toHaveBeenCalledWith(sessionId, '/other-room');
     expect(mocks.scheduleCodexTranscriptCapture).toHaveBeenCalledWith(ctx.stateManager, sessionId, directory, expect.any(Number));
   });
 

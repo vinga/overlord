@@ -92,7 +92,7 @@ export interface UseVoiceAgentResult extends VoiceSnapshot {
   begin: () => boolean;
   /** Sends the open capture. */
   commit: () => void;
-  /** begin() when idle, commit() when capturing — the single-key / single-button flow. */
+  /** Mic on / off: begin() when idle, stop() when capturing. Never sends. */
   toggleCapture: () => void;
   /** Forces Chrome's microphone prompt, then starts recognition on success. */
   requestPermission: () => void;
@@ -229,7 +229,7 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions): UseVoiceAgentResult {
   const toggleCapture = useCallback(() => {
     const agent = agentRef.current;
     if (!agent) return;
-    if (agent.snapshot().state === 'listening') agent.commit();
+    if (agent.snapshot().state === 'listening') agent.stop();
     else agent.begin();
   }, []);
 

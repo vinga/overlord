@@ -497,12 +497,13 @@ room without touching its process — the move is **logical**.
 
 ## Session admin from ovr
 
-`bin/ovr session ls|archive|unarchive|delete` lets an agent archive and delete sessions (`api/sessionAdminRoutes.ts`).
+`bin/ovr session ls|open|archive|unarchive|delete` lets an agent open, archive and delete sessions (`api/sessionAdminRoutes.ts`).
 
 - **Resolution:** `resolveSessionRef` matches an overlordId or sessionId exactly, else a name, case-insensitively and in full. Live sessions come from the snapshot and archived ones from `archiveManager`, one entry per overlordId. More than one match → 409 with `candidates`. `self` names the calling session (`ptyId`/`overlordId` in the body).
 - **Routes:** `GET /api/sessions/find?q=&archived=1`; `POST /api/sessions/admin/{archive,unarchive,delete}` with `{ ref, yes?, force?, self? }`. They run the same code as the UI. Archive uses `archiveSession` (extracted from `POST /api/archive/:id`), unarchive uses `unarchiveSession`. A live delete goes through `deleteSession`, an archived one through `deleteArchivedSession`. The log line names the caller: `via ovr, by <ovrId>`.
+- **Open:** `POST /api/sessions/admin/open` `{ ref }` resumes a closed session (an archived one is unarchived first) through `openClosedSession` in `autoResumeBootstrap.ts`, the boot auto-resume path for one session. A running session → `alreadyOpen`; no transcript or no provider CLI → 409.
 - **Guards (server):** `delete` without `yes` is a dry run. A `working` session needs `force` (423). The caller's own session must be named `self` (403).
-- **Consent** is an agent rule, not a server switch (the default instructions' "Archiving and deleting sessions" section): use `--yes` only with the user's approval of this deletion, or a "delete without asking" given in the same conversation.
+- **Consent** is an agent rule, not a server switch (the default instructions' "Opening, archiving and deleting sessions" section): use `--yes` only with the user's approval of this deletion, or a "delete without asking" given in the same conversation.
 
 ## Shared agent config
 

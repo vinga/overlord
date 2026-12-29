@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import styles from './FileEditorOverlay.module.css';
 import { languageForPath, highlightToLines } from '../lib/highlightLines';
 import { renderMarkdown } from '../lib/renderMarkdown';
+import { REVEAL_LABEL, isBrowserFile, revealInOs } from '../lib/revealPath';
 import { FileDiff } from './DiffViewer';
 import { useMarkdownEditor, MarkdownToolbar, MarkdownEditorContent } from './MarkdownEditor';
 import 'highlight.js/styles/github-dark.css';
@@ -333,6 +334,11 @@ export function FileEditorView({ path, line, cwd, source, onClose, onDirtyChange
   }, [viewMode, diff, original]);
 
   const ideTarget = src.absolutePath(effective.path);
+  const [osError, setOsError] = useState('');
+  useEffect(() => { setOsError(''); }, [ideTarget]);
+  const showInOs = (open: boolean) => {
+    if (ideTarget) void revealInOs(ideTarget, open).then(err => setOsError(err ? `Can't open: ${err}` : ''));
+  };
 
   useEffect(() => () => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -396,6 +402,13 @@ export function FileEditorView({ path, line, cwd, source, onClose, onDirtyChange
           {saveError && !saveFlash && <span className={styles.saveError}>{saveError}</span>}
           {/* Edits autosave once typing pauses — no Save button, just the state. */}
           {!isImage && !missing && saving && <span className={styles.saveFlash}>Saving…</span>}
+          {osError && <span className={styles.saveError}>{osError}</span>}
+          {ideTarget && !missing && isBrowserFile(ideTarget) && (
+            <button className={styles.osBtn} onClick={() => showInOs(true)} title="Open in the system browser">Open in browser</button>
+          )}
+          {ideTarget && !missing && (
+            <button className={styles.osBtn} onClick={() => showInOs(false)} title={ideTarget}>{REVEAL_LABEL}</button>
+          )}
           {onClose && (
             <button className={styles.closeBtn} onClick={onClose} title="Close (Esc)">✕</button>
           )}

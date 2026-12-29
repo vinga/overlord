@@ -60,6 +60,9 @@ export function deleteSession(
   const ovrId = existing?.overlordId;
   const ptyId = ovrId ? ovrToPty.get(ovrId) : undefined;
   const wasBridge = stateManager.isBridge(sessionId);
+  // A closed session's process is gone and the OS may have given its pid to
+  // another program — never signal it.
+  const pidIsStale = existing?.state === 'closed' && !ptyId;
 
   // FAST PATH — in-memory state updates that drive the snapshot broadcast.
   // Sweep every Session sharing this ovrId — predecessors from
@@ -94,7 +97,7 @@ export function deleteSession(
   // SLOW PATH — process kill + file I/O deferred so the snapshot broadcast
   // (queued by stateManager.remove via setImmediate) fires first.
   setImmediate(() => {
-    if (effectivePid) {
+    if (effectivePid && !pidIsStale) {
       // Whole subtree, not just direct children — MCP servers hang 2–3 levels
       // below Claude (claude → `npm exec <pkg>` → <pkg> → node) and the old
       // one-level `pkill -P` left the actual server running as an orphan.

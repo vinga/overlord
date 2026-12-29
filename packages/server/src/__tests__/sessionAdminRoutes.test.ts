@@ -9,7 +9,7 @@ const live = (overlordId: string, name: string, state = 'waiting'): SessionRef =
 const archived = (overlordId: string, name: string): SessionRef =>
   ({ kind: 'archived', sessionId: `sid-${overlordId}`, overlordId, name, state: 'archived', room: 'C:/projekty/x' });
 
-const LIVE = [live('ovr-a', 'Kaldris'), live('ovr-b', 'Twin'), live('ovr-c', 'twin'), live('ovr-w', 'Busy', 'working'), live('ovr-me', 'Me')];
+const LIVE = [live('ovr-a', 'Kaldris'), live('ovr-b', 'Twin'), live('ovr-c', 'twin'), live('ovr-w', 'Busy', 'working'), live('ovr-me', 'Me'), live('ovr-x', 'Shut', 'closed')];
 const ARCHIVED = [archived('ovr-old', 'Old one')];
 
 describe('resolveSessionRef', () => {
@@ -38,6 +38,7 @@ describe('session admin routes', () => {
       callerOvrId: vi.fn((src: Record<string, unknown>) => (src.ptyId === 'pty-me' ? 'ovr-me' : undefined)),
       archive: vi.fn(async (sessionId: string) => ({ status: 200, body: { ok: true, pending: true, sessionId } })),
       unarchive: vi.fn((sessionId: string) => ({ status: 200, body: { ok: true, sessionId } })),
+      open: vi.fn(async (sessionId: string) => ({ status: 200, body: { ok: true, sessionId } })),
       deleteLive: vi.fn(),
       deleteArchived: vi.fn((sessionId: string) => ({ status: 200, body: { ok: true, sessionId } })),
     };
@@ -93,6 +94,19 @@ describe('session admin routes', () => {
     expect((await post('archive', { ref: 'self', ptyId: 'pty-me' })).body).toMatchObject({ ok: true, session: { overlordId: 'ovr-me' } });
     expect(deps.archive).toHaveBeenCalledWith('sid-ovr-me');
     expect((await post('archive', { ref: 'self' })).status).toBe(400);
+  });
+
+  it('open resumes a closed session, unarchives an archived one first, leaves a running one alone', async () => {
+    expect((await post('open', { ref: 'Kaldris' })).body).toMatchObject({ alreadyOpen: true });
+    expect(deps.open).not.toHaveBeenCalled();
+    expect((await post('open', { ref: 'Shut' })).status).toBe(200);
+    expect(deps.open).toHaveBeenLastCalledWith('sid-ovr-x');
+    expect(deps.unarchive).not.toHaveBeenCalled();
+    expect((await post('open', { ref: 'Old one' })).status).toBe(200);
+    expect(deps.unarchive).toHaveBeenCalledWith('sid-ovr-old');
+    expect(deps.open).toHaveBeenLastCalledWith('sid-ovr-old');
+    deps.open.mockResolvedValueOnce({ status: 409, body: { error: 'no transcript' } });
+    expect((await post('open', { ref: 'Shut' })).status).toBe(409);
   });
 
   it('archive / unarchive call the shared handlers; archiving an archived one is a no-op', async () => {

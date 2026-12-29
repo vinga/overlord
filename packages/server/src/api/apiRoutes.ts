@@ -55,7 +55,7 @@ import type { Pin } from '../types.js';
 import { log } from '../logger.js';
 import { artifactStore } from '../artifacts/artifactStore.js';
 import type { Artifact, ArtifactChangedEvent, ArtifactKind, ArtifactStatus } from '../artifacts/types.js';
-import { WORKER_ICONS, isWorkerIcon, isDeskSpan } from '../types.js';
+import { WORKER_ICONS, isWorkerIcon, isDeskSpan, isManagedProvider } from '../types.js';
 import { killProcessTree } from '../pty/processTree.js';
 import { closeSessionNow } from './closeSession.js';
 import { isPendingStopAction, stepPendingStop, PENDING_STOP_CHECK_MS } from '../session/pendingStop.js';
@@ -65,7 +65,9 @@ import { getProgressCards, getProgressHistory, ingestPushed } from '../session/p
 import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityRules } from '../session/agentInstructions.js';
 import { ensureFolderSharedConfig, isSharedAgentConfigEnabled, sharedAgentStatus, unlinkFolder } from '../session/sharedAgentConfig.js';
 import { registerPinRoutes, type PinTarget } from './pinRoutes.js';
-import { getProviderAvailability } from '../pty/providerAvailability.js';
+import { getProviderAvailability, resolveProviderBinary } from '../pty/providerAvailability.js';
+import { openClosedSession, hasLivePty } from '../session/autoResumeBootstrap.js';
+import { findExistingClaudeResumePid } from './wsHandler.js';
 import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
 
 const BTW_MAX_CHARS = 4000;
@@ -2542,7 +2544,32 @@ export function registerApiRoutes(
     res.status(r.status).json(r.body);
   });
 
-  // `ovr session ls|archive|unarchive|delete` — see sessionAdminRoutes.ts.
+  // Resume a closed session without a client (`ovr session open`).
+  const openSession = async (sessionId: string): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const session = stateManager.getSession(sessionId);
+    if (!session) return { status: 404, body: { error: 'session not found' } };
+    if (session.sessionType === 'note' || session.sessionType === 'raw') {
+      return { status: 400, body: { error: 'a note or a plain shell has no agent session to open' } };
+    }
+    if (hasLivePty(sessionId, { ovrToPty, ptyManager })) return { status: 200, body: { ok: true, alreadyOpen: true } };
+    const provider = session.provider;
+    if (isManagedProvider(provider) && !resolveProviderBinary(provider)) {
+      return { status: 409, body: { error: `${provider} CLI is not installed` } };
+    }
+    if (!isManagedProvider(provider)) {
+      const holder = await findExistingClaudeResumePid(sessionId);
+      if (holder) return { status: 409, body: { error: `a claude process (pid ${holder.pid}) already has this session open` } };
+    }
+    const ptyId = await openClosedSession(
+      { sessionId, cwd: session.cwd, provider, providerSessionId: session.providerSessionId },
+      { stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, broadcastRaw },
+    );
+    if (!ptyId) return { status: 409, body: { error: 'could not open the session: its transcript is missing or the CLI failed to start (see the server log)' } };
+    log('session:resumed', 'Session opened via ovr', { sessionId, sessionName: session.proposedName ?? sessionId.slice(0, 8) });
+    return { status: 200, body: { ok: true, sessionId } };
+  };
+
+  // `ovr session ls|open|archive|unarchive|delete` — see sessionAdminRoutes.ts.
   registerSessionAdminRoutes(app, {
     listLive: () => stateManager.getSnapshot().rooms.flatMap(r => r.sessions
       .filter(s => !s.isWorker)
@@ -2554,6 +2581,7 @@ export function registerApiRoutes(
     },
     archive: archiveSession,
     unarchive: unarchiveSession,
+    open: openSession,
     deleteLive: (sessionId, reason) => deleteSession(sessionId, stateManager.getSession(sessionId)?.pid, reason),
     deleteArchived: deleteArchivedSession,
   });

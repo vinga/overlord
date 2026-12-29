@@ -15,6 +15,7 @@ import { renderMarkdown } from '../lib/renderMarkdown';
 import styles from './RoomTabs.module.css';
 import { MarqueeText } from './MarqueeText';
 import { DeskMenu } from './DeskMenu';
+import { InactiveMenu, type InactiveMenuItem } from './InactiveMenu';
 import { formatSessionRef, sessionDisplayName } from '../lib/sessionRef';
 
 /** What a row's session menu can do beyond what the menu does by itself. */
@@ -392,6 +393,23 @@ export const RoomTabs = React.memo(function RoomTabs({
   const menuOrphaned = !!menu && !menuTarget;
   useEffect(() => { if (menuOrphaned) setMenu(null); }, [menuOrphaned]);
 
+  // "⋯" or right-click on the Inactive head. The rows are frozen when it opens,
+  // so the names shown for confirmation are exactly what gets deleted.
+  const [inactiveMenu, setInactiveMenu] = useState<{ x: number; y: number; roomId: string; items: InactiveMenuItem[] } | null>(null);
+  const openInactiveMenu = (x: number, y: number, roomId: string, dots: SessionDot[]) => {
+    endPeek();
+    setMenu(null);
+    setInactiveMenu({ x, y, roomId, items: dots.map(d => ({ id: d.id, name: d.name, starred: d.starred })) });
+  };
+  const deleteInactive = (roomId: string, ids: string[]) => {
+    const live = (allRoomsRef.current?.find(r => r.id === roomId) ?? roomsRef.current.find(r => r.id === roomId))?.sessions ?? [];
+    for (const id of ids) {
+      const s = live.find(x => dotId(x) === id);
+      // Resumed or filed under a group since the menu opened: no longer in Inactive.
+      if (s && s.state === 'closed' && !s.group) sessionActions?.onDelete?.(s.sessionId);
+    }
+  };
+
   // Double-click on a group head renames it — every session in it moves along.
   const [renaming, setRenaming] = useState<string | null>(null);
   const renameGroupAt = (roomId: string, dots: SessionDot[], from: string, to: string) => {
@@ -686,7 +704,12 @@ export const RoomTabs = React.memo(function RoomTabs({
                 return (
                   <span key={`g:${g}`} className={`${styles.group} ${builtIn ? styles.groupInactive : ''}`} data-group={builtIn ? 'inactive' : g}>
                     {/* Head and "+" share a row, so the "+" sits right after the group name. */}
-                    <span className={styles.groupHeadRow}>
+                    <span className={styles.groupHeadRow}
+                      onContextMenu={builtIn && sessionActions?.onDelete ? e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openInactiveMenu(e.clientX, e.clientY, t.id, dots);
+                      } : undefined}>
                     {!builtIn && renaming === key ? (
                       <input className={styles.groupRename} autoFocus defaultValue={g} maxLength={40}
                         aria-label={`Rename group ${g}`}
@@ -710,6 +733,23 @@ export const RoomTabs = React.memo(function RoomTabs({
                         <span className={styles.groupName}>{label}</span>
                         <span className={styles.groupCount}>{dots.length}</span>
                         {gFolded && waiting && <span className={styles.groupWaiting} aria-label="waiting for input" />}
+                      </button>
+                    )}
+                    {builtIn && sessionActions?.onDelete && (
+                      <button type="button" className={`${styles.newBtn} ${styles.groupNewBtn} ${styles.groupMenuBtn}`}
+                        title="Delete all inactive sessions (or right-click)" aria-label="Options for group Inactive" draggable={false}
+                        aria-haspopup="menu" aria-expanded={inactiveMenu?.roomId === t.id}
+                        // Keeps the open menu's outside-click handler from closing it just before this click toggles it.
+                        onMouseDown={e => { if (inactiveMenu?.roomId === t.id) e.nativeEvent.stopPropagation(); }}
+                        onClick={e => {
+                          e.stopPropagation();
+                          if (inactiveMenu?.roomId === t.id) { setInactiveMenu(null); return; }
+                          const r = e.currentTarget.getBoundingClientRect();
+                          openInactiveMenu(r.left, r.bottom + 4, t.id, dots);
+                        }}>
+                        <svg width="12" height="4" viewBox="0 0 12 4" fill="currentColor" aria-hidden="true">
+                          <circle cx="2" cy="2" r="1.3" /><circle cx="6" cy="2" r="1.3" /><circle cx="10" cy="2" r="1.3" />
+                        </svg>
                       </button>
                     )}
                     {!builtIn && onNewSession && renaming !== key && (
@@ -739,6 +779,15 @@ export const RoomTabs = React.memo(function RoomTabs({
         </div>
         );
       })}
+      {inactiveMenu && (
+        <InactiveMenu
+          key={`${inactiveMenu.roomId}:${inactiveMenu.x}:${inactiveMenu.y}`}
+          at={{ x: inactiveMenu.x, y: inactiveMenu.y }}
+          items={inactiveMenu.items}
+          onDelete={ids => deleteInactive(inactiveMenu.roomId, ids)}
+          onDismiss={() => setInactiveMenu(null)}
+        />
+      )}
       {menu && menuTarget && (() => {
         const { session, room } = menuTarget;
         const id = session.sessionId;

@@ -148,7 +148,9 @@ export class PtyManager extends EventEmitter {
   resize(sessionId: string, cols: number, rows: number): void {
     const p = this.sessions.get(sessionId);
     if (!p) return;
-    p.resize(cols, rows);
+    // ConPTY repaints the whole screen even when the size stays the same (a
+    // POSIX pty sends no SIGWINCH then), and clients re-send their size often.
+    if (p.cols !== cols || p.rows !== rows) p.resize(cols, rows);
     this.emit('size', sessionId, cols, rows);
   }
 

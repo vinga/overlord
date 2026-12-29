@@ -270,11 +270,25 @@ export function waitForQuiet(
   });
 }
 
-function hasLivePty(sessionId: string, deps: AutoResumeDeps): boolean {
+export function hasLivePty(sessionId: string, deps: Pick<AutoResumeDeps, 'ovrToPty' | 'ptyManager'>): boolean {
   const ovr = sessionStore.resolveOverlordId(sessionId) ?? sessionId;
   const ptyId = deps.ovrToPty.get(ovr) ?? deps.ovrToPty.get(sessionId);
   const pm = deps.ptyManager as unknown as { has?: (id: string) => boolean };
   return !!ptyId && typeof pm.has === 'function' && pm.has(ptyId);
+}
+
+/** Open one closed session on request (`ovr session open`), outside the boot
+ *  queue. Links the PTY and revives the session at once, like the UI's resume. */
+export async function openClosedSession(item: ResumeItem, deps: Omit<AutoResumeDeps, 'liveAtShutdown'>): Promise<string | null> {
+  const full: AutoResumeDeps = { ...deps, liveAtShutdown: null };
+  const ptyId = await resumeOne(item, full);
+  if (!ptyId || isManagedProvider(item.provider)) return ptyId;
+  const ovrId = sessionStore.resolveOverlordId(item.sessionId) ?? item.sessionId;
+  deps.ovrToPty.set(ovrId, ptyId);
+  deps.ptyToOvr.set(ptyId, ovrId);
+  deps.stateManager.reviveClosedSession(item.sessionId);
+  deps.broadcastRaw?.({ type: 'terminal:linked', ovrId, ptySessionId: ptyId, claudeSessionId: item.sessionId, replay: true });
+  return ptyId;
 }
 
 /** Resume one session (provider-specific). Returns the spawned PTY id, or

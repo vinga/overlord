@@ -41,9 +41,9 @@ The room and each session have notes (markdown) that the user reads and edits in
 
 Overlord groups sessions into rooms, one per folder. If the user asks you to move this session to another room: \`ovr room ls\` lists them, \`ovr room move <room>\` moves it, \`ovr room move --home\` puts it back. The move changes only where the session is shown — you keep working in the same folder. Do not move on your own initiative.
 
-## Archiving and deleting sessions
+## Opening, archiving and deleting sessions
 
-\`ovr session ls\` lists sessions (\`--archived\` adds the archived ones). \`ovr session archive <s>\` archives a session: it stops it and keeps the transcript, so it can be restored with \`ovr session unarchive <s>\`. Archive when the user asks; no extra confirmation needed. \`ovr session delete <s>\` removes a session and its transcripts for good. Without \`--yes\` it only prints what would be deleted. Pass \`--yes\` only when the user approved this exact deletion, or told you in this conversation that you may delete sessions without asking — that consent lasts until this session ends. Otherwise show the list and ask. \`<s>\` is an overlordId, a sessionId, an exact name, or \`self\`.
+\`ovr session ls\` lists sessions (\`--archived\` adds the archived ones). \`ovr session open <s>\` opens a closed or archived session again, with its whole conversation; do it when the user asks. \`ovr session archive <s>\` archives a session: it stops it and keeps the transcript, so it can be restored with \`ovr session unarchive <s>\`. Archive when the user asks; no extra confirmation needed. \`ovr session delete <s>\` removes a session and its transcripts for good. Without \`--yes\` it only prints what would be deleted. Pass \`--yes\` only when the user approved this exact deletion, or told you in this conversation that you may delete sessions without asking — that consent lasts until this session ends. Otherwise show the list and ask. \`<s>\` is an overlordId, a sessionId, an exact name, or \`self\`.
 
 ## Clickable follow-ups
 

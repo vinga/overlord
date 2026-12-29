@@ -109,7 +109,8 @@ export function linkifyPaths(html: string, wrapFences = true): string {
     // `[name](file:///abs/path#L19-L49)` (Antigravity's style): the browser
     // blocks file:// from an http page, so make it a file-path span instead,
     // which opens in the file viewer like a bare path does.
-    const fileUrl = /^file:\/\/(\/[^#?]*)(?:#L(\d+))?/.exec(href);
+    // Codex also emits bare drive paths in Markdown links (C:/... or C:\...).
+    const fileUrl = /^(?:file:\/\/(?=\/)|(?=[A-Za-z]:[\\/]))([^#?]+)(?:#L(\d+))?/i.exec(href);
     if (fileUrl) {
       let path = fileUrl[1];
       try { path = decodeURIComponent(path); } catch { /* keep raw */ }

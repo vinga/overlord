@@ -390,6 +390,10 @@ export class StateManager {
     sessionStore.remove(ovrId);
   }
 
+  /** OS pid → ptyId of the live PTY we spawned with it. Set once at boot. */
+  private ptyIdForPid: (pid: number) => string | undefined = () => undefined;
+  setPtyPidLookup(lookup: (pid: number) => string | undefined): void { this.ptyIdForPid = lookup; }
+
   constructor(onChange: () => void) {
     this.bridgePath = getBridgePath();
     this.onChangeCallback = onChange;
@@ -788,7 +792,10 @@ export class StateManager {
     // stale resume entry from the same cwd. The marker is NOT consumed —
     // a single PTY can trigger multiple addOrUpdate calls (initial add plus
     // subsequent changed events) and all of them must see the flag.
-    const markerMatch = raw.name?.includes('___OVR:') ? raw.name.split('___OVR:')[1] : undefined;
+    // Claude writes {pid}.json before it fills in `name`; until then the pid says
+    // which PTY this is. Never guess by cwd while several spawns are in flight.
+    const pidMarker = raw.pid > 0 && !raw.name?.includes('___OVR:') ? this.ptyIdForPid(raw.pid) : undefined;
+    const markerMatch = raw.name?.includes('___OVR:') ? raw.name.split('___OVR:')[1] : pidMarker;
     const isFreshSpawn = markerMatch !== undefined && this.resumeTracker.isFreshSpawn(markerMatch);
 
     // Check for a pending resume: if this session was just resumed from another, link them.
@@ -859,7 +866,7 @@ export class StateManager {
     // the spawn site (see mintReservedOvrId). The marker may be a legacy pty-XXX
     // (still emitted by un-migrated spawn paths) or a fresh ovr-XXX (post-refactor).
     const ovrMarker = (() => {
-      if (!raw.name?.includes('___OVR:')) return undefined;
+      if (!raw.name?.includes('___OVR:')) return pidMarker;
       const after = raw.name.split('___OVR:')[1] ?? '';
       return after.split('___BRG:')[0] || undefined;
     })();
@@ -884,10 +891,11 @@ export class StateManager {
       // reservation key. Consume on first match so subsequent matches mint fresh.
       ?? (ovrMarker ? this.consumeReservedOvrIdForMarker(ovrMarker) : undefined)
       // cwd-based fallback: session file arrived before --name was written
-      // (Claude writes {pid}.json without name first, then updates). Look up
-      // the ptyId registered for this cwd and consume its reserved ovrId.
+      // and the pid is not a known PTY pid (a wrapper process). Only when a
+      // single spawn in this cwd is still waiting for its session.
       ?? (() => {
-        const ptyId = this.resumeTracker.getPtyIdForCwd(cwd);
+        if (ovrMarker) return undefined;
+        const ptyId = this.resumeTracker.getSolePtyIdForCwd(cwd, id => this.ovrIdReservation.hasMarker(id));
         return ptyId ? this.consumeReservedOvrIdForMarker(ptyId) : undefined;
       })()
       ?? (resumedFrom
@@ -2706,6 +2714,11 @@ export class StateManager {
         }
       }
       if (!pids.has(session.pid) && session.state !== 'closed') {
+        // The PTY we hold is the truth about its process; `pids` can be older
+        // than the spawn (Windows `tasklist` takes 2-4 s), and a resumed
+        // session's transcript is still as old as its last turn, so neither
+        // freshness check below would save it. onExit closes it when it ends.
+        if (session.overlordId && this.hasLivePtyFn(session.overlordId)) continue;
         // Don't override transcript-based state if the session was recently active.
         // This prevents process-checker from fighting refreshTranscript when the PID
         // in the session file belongs to a shell/wrapper (e.g. IntelliJ terminal)

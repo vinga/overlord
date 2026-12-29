@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ovr-watch — polling wrapper that emits Overlord ::progress markers.
-# Works on macOS bash 3.2 and Linux bash. Needs python3 (state/message parsing).
+# Works on macOS bash 3.2, Linux bash and Git Bash on Windows. Needs Python 3.
 
 # Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
 case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
@@ -27,7 +27,7 @@ Options:
   --plain         Force marker output even on a terminal
   --watch-id ID   Watch id sent with pushes (default: <id>-<epoch>-<pid>)
   --no-push       Do not POST markers to Overlord
-  --detach        Run in the background (nohup), print one line, exit 0.
+  --detach        Run in the background, print one line, exit 0 on launch.
                   Output goes to \${TMPDIR:-/tmp}/ovr-watch-<watch-id>.log
   -h, --help      Show this help
 
@@ -120,12 +120,29 @@ if [ "$DETACH" = 1 ]; then
   # A new session, not just nohup: Codex kills the whole process group when the
   # command returns, which a nohup'd child is still in. macOS has no setsid(1),
   # hence python3 (already required). The child is reparented to launchd/init.
-  python3 - "$LOG" "$0" --watch-id "$WID" --plain ${OPTS[@]+"${OPTS[@]}"} -- "$@" <<'PY'
+  # Windows CreateProcess needs a real executable. Use this Bash, never WSL.
+  launcher=("$0")
+  case ${OSTYPE:-} in
+    msys*|cygwin*)
+      bash_exe=$(cygpath -am "$BASH") || die "cannot resolve Bash"
+      LOG=$(cygpath -am "$LOG") || die "cannot resolve log path"
+      launcher=("$bash_exe" "$0")
+      ;;
+  esac
+  # Keep Git Bash from converting paths or regexes in the forwarded arguments.
+  MSYS2_ARG_CONV_EXCL='*' python3 - "${MSYS2_ARG_CONV_EXCL+x}" "${MSYS2_ARG_CONV_EXCL:-}" "$LOG" "${launcher[@]}" --watch-id "$WID" --plain ${OPTS[@]+"${OPTS[@]}"} -- "$@" <<'PY' || exit 1
 import os, subprocess, sys
-log = open(sys.argv[1], "ab")
-subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                 start_new_session=True, close_fds=True,
-                 env={**os.environ, "OVR_WATCH_DETACHED": "1"})
+env = {**os.environ, "OVR_WATCH_DETACHED": "1"}
+had_excl, original_excl, log_path, *command = sys.argv[1:]
+if had_excl:
+    env["MSYS2_ARG_CONV_EXCL"] = original_excl
+else:
+    env.pop("MSYS2_ARG_CONV_EXCL", None)
+flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+log = open(log_path, "ab")
+subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                 start_new_session=os.name != "nt", creationflags=flags,
+                 close_fds=True, env=env)
 PY
   printf 'watching in background: %s (id %s, log %s)\n' "$LABEL" "$WID" "$LOG"
   exit 0

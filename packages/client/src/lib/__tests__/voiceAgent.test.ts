@@ -532,6 +532,50 @@ describe('push-to-talk', () => {
     expect(provider.stopped).toBeGreaterThan(0);
   });
 
+  it('stop() closes the mic without sending, after the last words land', () => {
+    const { agent, provider, dispatched } = push();
+    agent.begin();
+    provider.say('fix the flaky');
+    agent.stop();
+    provider.say('test go');
+    expect(agent.snapshot().captured).toBe('fix the flaky test go');
+    vi.advanceTimersByTime(COMMIT_SETTLE_MS);
+    pause();
+    expect(dispatched).toHaveLength(0);
+    expect(agent.snapshot().state).toBe('idle');
+    expect(provider.stopped).toBeGreaterThan(0);
+  });
+
+  it('stop() beats a pending stop word', () => {
+    const { agent, provider, dispatched } = push();
+    agent.begin();
+    provider.say('fix it go');
+    agent.stop();
+    pause();
+    expect(dispatched).toHaveLength(0);
+    expect(agent.snapshot().state).toBe('idle');
+  });
+
+  it('commit() right after stop() still sends, once', () => {
+    const { agent, provider, dispatched } = push();
+    agent.begin();
+    provider.say('fix it');
+    agent.stop();
+    agent.commit();
+    vi.advanceTimersByTime(COMMIT_SETTLE_MS * 2);
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it('stop() ends a stay-on session without sending', () => {
+    const { agent, provider, dispatched } = push({ stayOnAfterSend: true });
+    agent.begin();
+    provider.say('fix it');
+    agent.stop();
+    vi.advanceTimersByTime(COMMIT_SETTLE_MS);
+    expect(dispatched).toHaveLength(0);
+    expect(agent.snapshot()).toMatchObject({ state: 'idle', session: false });
+  });
+
   it('commit() with nothing heard sends nothing', () => {
     const { agent, dispatched } = push();
     agent.begin();

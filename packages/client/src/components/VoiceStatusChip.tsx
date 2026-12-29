@@ -159,7 +159,7 @@ export function VoiceStatusChip({
           <dl className={styles.table}>
             {push ? (
               <>
-                <dt><kbd>Alt</kbd><kbd>V</kbd> or 🎙</dt><dd>Start dictating</dd>
+                <dt><kbd>Alt</kbd><kbd>V</kbd> or 🎙</dt><dd>Mic on / off, without sending</dd>
                 <dt><kbd>Enter</kbd> or “{firstWord(cfg.stopWord)}” + pause</dt><dd>Send</dd>
                 {cfg.stayOnAfterSend && <><dt>Stay on</dt><dd>Mic reopens after each send; <kbd>Esc</kbd> stops</dd></>}
               </>
@@ -167,7 +167,7 @@ export function VoiceStatusChip({
               <>
                 <dt>“{firstWord(cfg.startWord)}”</dt><dd>Start</dd>
                 <dt>“{firstWord(cfg.stopWord)}” + pause</dt><dd>Send</dd>
-                <dt><kbd>Alt</kbd><kbd>V</kbd></dt><dd>Start / send without words</dd>
+                <dt><kbd>Alt</kbd><kbd>V</kbd></dt><dd>Start / stop without sending</dd>
               </>
             )}
             <dt><kbd>Esc</kbd> or “{firstWord(cfg.cancelWord)}”</dt><dd>Cancel</dd>
@@ -181,7 +181,7 @@ export function VoiceStatusChip({
           <div className={styles.footer}>
             {!blocked && !muted && (
               <button className={styles.action} onClick={() => { onToggleCapture(); setOpen(false); }}>
-                {listening ? 'Send' : 'Start dictating'}
+                {listening ? 'Stop dictating' : 'Start dictating'}
               </button>
             )}
             {push && (

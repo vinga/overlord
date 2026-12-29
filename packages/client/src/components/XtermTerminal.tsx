@@ -139,28 +139,38 @@ export function XtermTerminal({
     // switching to the terminal tab shows the full history.
     const hasContent = { current: false };
     setBridgeDisconnected(false);
-    let fitted = false;
-    const makeHandler = (cols?: number, rows?: number) => registerOutputHandler(sessionId, (data) => {
+    const fit = () => {
+      const el = containerRef.current;
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return false;
+      fitAddon.fit();
+      return true;
+    };
+    let fitted = fit();
+    // The size goes along only once it is real: a terminal mounted in a hidden
+    // tab is 80×24, and sending that would shrink the PTY and redraw its TUI.
+    const makeHandler = () => registerOutputHandler(sessionId, (data) => {
       hasContent.current = true;
       setBridgeDisconnected(false);
       term.write(data);
-    }, cols ?? term.cols, rows ?? term.rows);
+    }, fitted ? term.cols : undefined, fitted ? term.rows : undefined);
 
-    // Register immediately with current (possibly 80×24) dimensions so output starts
-    // flowing into the scrollback. After fit, send onResize to update the PTY — but
-    // don't re-register (re-registering sends another replay which duplicates scrollback
-    // content for raw shells that don't use an alt-screen TUI).
+    // Register immediately so output starts flowing into the scrollback.
     let unregister = makeHandler();
 
     // Fit once dimensions are positive (element visible). ResizeObserver handles both:
     //   1. Initial case — container already visible on mount (terminal tab is active)
     //   2. Tab-switch case — container goes display:none → flex, observer fires
     const tryFit = () => {
-      const el = containerRef.current;
-      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
-      fitAddon.fit();
-      if (!fitted) fitted = true;
+      if (!fit()) return;
       onResize(term.cols, term.rows);
+      if (fitted) return;
+      // First time visible: what arrived so far was laid out for another width.
+      // Start over from the server's screen; the reset keeps raw shells, whose
+      // replay is appended, from showing their history twice.
+      fitted = true;
+      term.reset();
+      unregister();
+      unregister = makeHandler();
     };
 
     // Also try immediately in case the container is already visible
@@ -170,7 +180,7 @@ export function XtermTerminal({
     const retryTimer = setTimeout(() => {
       if (!hasContent.current) {
         unregister();
-        unregister = makeHandler(fitted ? term.cols : undefined, fitted ? term.rows : undefined);
+        unregister = makeHandler();
       }
     }, 800);
 

@@ -630,7 +630,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
-  // Alt+V starts / sends, Enter sends a push capture, Esc abandons, Alt+M mutes.
+  // Alt+V switches the mic on / off (never sends), Enter sends a push capture, Esc abandons, Alt+M mutes.
   // Matched on `code`: on macOS Option+V types "√" and Option+M "µ", so `key`
   // never reads "v"/"m". Capture phase, so Enter and Esc during dictation reach
   // the agent before the composer sends its mirrored draft or a panel closes.
@@ -673,6 +673,9 @@ export function App() {
     : voice.muted ? 'muted'
     : voice.state === 'listening' ? 'live'
     : 'ready';
+  // While dictating into the open session, its send arrow commits the capture,
+  // so the last words are included, exactly like Enter.
+  const voiceSendsHere = voiceListening && voice.preview?.kind === 'prompt' && voice.preview.ovrId === selectedSessionId;
   const { requestPermission: requestMic } = voice;
   const handleMicButton = useCallback(() => {
     if (voiceMic === 'blocked') requestMic();
@@ -839,11 +842,14 @@ export function App() {
   }
 
   // Header "Fast session": the room's quick spawn, then switch the panel to it.
-  async function handleFastSession(room: Room) {
+  async function handleFastSession(
+    room: Room,
+    group = selectedSession && room.sessions.includes(selectedSession) ? selectedSession.group : undefined,
+  ) {
     const { prefix, mode, provider } = await resolveQuickSpawn(room.cwd);
     const name = prefix + pickSessionName(room, displayNames);
     setPendingSelect({ cwd: room.cwd, name, startedAt: Date.now() });
-    handleNewFolderSpawn(room.cwd, name, mode, provider);
+    handleNewFolderSpawn(room.cwd, name, mode, provider, group);
   }
 
   async function createNote(cwd: string, name: string) {
@@ -1216,6 +1222,7 @@ export function App() {
         showStickyUserMessage={snapshot?.settings?.showStickyUserMessage !== false}
         voiceInput={snapshot?.settings?.voiceInput}
         onVoiceToggle={voiceCfg.enabled && voice.supported ? handleMicButton : undefined}
+        onVoiceSend={voiceSendsHere ? commitVoice : undefined}
         voiceMic={voiceMic}
         voiceLang={voiceCfg.lang}
         voiceLangs={voiceLangs}

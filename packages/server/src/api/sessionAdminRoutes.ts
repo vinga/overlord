@@ -1,10 +1,11 @@
 import express, { type Express } from 'express';
 
 /**
- * Session admin for agents (`bin/ovr session`): find, archive, unarchive and
+ * Session admin for agents (`bin/ovr session`): find, open, archive, unarchive and
  * delete sessions by overlordId, sessionId or exact name.
  *
  *   GET  /api/sessions/find?q=&archived=1      matches (q empty → every session)
+ *   POST /api/sessions/admin/open              { ref }   closed or archived → running
  *   POST /api/sessions/admin/archive           { ref, caller…, self?, force? }
  *   POST /api/sessions/admin/unarchive         { ref }
  *   POST /api/sessions/admin/delete            { ref, caller…, yes?, self?, force? }
@@ -33,6 +34,8 @@ export interface SessionAdminDeps {
   callerOvrId: (src: Record<string, unknown>) => string | undefined;
   archive: (sessionId: string) => Promise<AdminReply>;
   unarchive: (sessionId: string) => AdminReply;
+  /** Start the process of a closed session again, with its conversation. */
+  open: (sessionId: string) => Promise<AdminReply>;
   deleteLive: (sessionId: string, reason: string) => void;
   deleteArchived: (sessionId: string, via: string) => AdminReply;
 }
@@ -107,6 +110,20 @@ export function registerSessionAdminRoutes(app: Express, deps: SessionAdminDeps)
     if (s.kind === 'live') { res.status(409).json({ error: 'not archived', session: s }); return; }
     const r = deps.unarchive(s.sessionId);
     res.status(r.status).json({ ...r.body, session: s });
+  });
+
+  app.post('/api/sessions/admin/open', express.json(), (req, res) => {
+    const s = pick((req.body ?? {}) as Record<string, unknown>, true);
+    if (isReply(s)) { res.status(s.status).json(s.body); return; }
+    if (s.kind === 'live' && s.state !== 'closed') { res.json({ ok: true, alreadyOpen: true, session: s }); return; }
+    if (s.kind === 'archived') {
+      const r = deps.unarchive(s.sessionId);
+      if (r.status !== 200) { res.status(r.status).json({ ...r.body, session: s }); return; }
+    }
+    deps.open(s.sessionId).then(
+      r => res.status(r.status).json({ ...r.body, session: s }),
+      (err: Error) => res.status(500).json({ error: err.message, session: s }),
+    );
   });
 
   app.post('/api/sessions/admin/delete', express.json(), (req, res) => {

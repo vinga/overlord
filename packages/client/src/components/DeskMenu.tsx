@@ -402,7 +402,7 @@ const svg = (d: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>
 );
 
-const ICONS = {
+export const ICONS = {
   present: svg(<><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></>),
   star: svg(<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />),
   close: svg(<><circle cx="12" cy="12" r="9" /><path d="M15 9l-6 6M9 9l6 6" /></>),
@@ -528,7 +528,7 @@ function MenuInput({ label, placeholder, initial, onSubmit, onCancel }: {
 
 const MENU_TEXT = 'rgba(255,255,255,0.7)';
 
-function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = MENU_TEXT, hover = '#cbd5e1', hoverBg = 'rgba(148,163,184,0.15)' }: {
+export function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = MENU_TEXT, hover = '#cbd5e1', hoverBg = 'rgba(148,163,184,0.15)' }: {
   icon: React.ReactNode; label: string; hint?: string; title?: string; onClick: (e: React.MouseEvent) => void;
   /** Transient success state (after a copy) — green, no hover recolor. */
   done?: boolean; disabled?: boolean; color?: string; hover?: string; hoverBg?: string;
@@ -556,4 +556,4 @@ function MenuItem({ icon, label, hint, title, onClick, done, disabled, color = M
   );
 }
 
-const MenuDivider = () => <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />;
+export const MenuDivider = () => <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />;

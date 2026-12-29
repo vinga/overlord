@@ -55,7 +55,7 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Views:** `bin/ovr view set <id> --component Decisions|Stages|Markdown|Diff < data` or a `<!--ovr:view id-->` block in an agent message → `PUT /api/views` / `syncMessageViews` → a keyed, collapsible panel in the session's right column (`ViewStack`, also home of the built-in step-group and Background cards); decision clicks send a prompt; `Session.viewAttention` → count pill on the session row. `bin/ovr-status-hook` (`~/.claude/PLANS/.hooks/status-changed`) turns a script's status block into the `delivery` + `for-you` views and one line in the conversation. See `docs/architecture.md#views`.
 
-**Session admin:** `bin/ovr session ls|archive|unarchive|delete <id|name|self>` → `/api/sessions/find`, `/api/sessions/admin/*` (`api/sessionAdminRoutes.ts`); delete is a dry run without `--yes`, which agents pass only with the user's consent in that conversation. See `docs/architecture.md#session-admin-from-ovr`.
+**Session admin:** `bin/ovr session ls|open|archive|unarchive|delete <id|name|self>` → `/api/sessions/find`, `/api/sessions/admin/*` (`api/sessionAdminRoutes.ts`); delete is a dry run without `--yes`, which agents pass only with the user's consent in that conversation. See `docs/architecture.md#session-admin-from-ovr`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 
@@ -102,7 +102,7 @@ Source: `packages/speech-mac/main.swift` (Swift). Binary: `packages/speech-mac/o
 
 **NEVER use CWD-based matching** — multiple sessions share the same CWD. Instead:
 - **Name markers** in `--name` flags (e.g. `___OVR:ptyId`, `___BRG:marker`)
-- **PID matching** when spawner knows child PID
+- **PID matching** when spawner knows child PID — also the first `{pid}.json`, written before `name` (`stateManager.setPtyPidLookup`)
 - **sessionId matching** (e.g. `pendingPtyByResumeId`) when target sessionId is known
 
 **Pending resume is marker-keyed**, not cwd-keyed (`stateManager.trackPendingResumeByMarker(ptyId, resumeSessionId)`). Cwd-keyed loses the target on the second concurrent resume. Both keys still exist — marker first, cwd fallback.

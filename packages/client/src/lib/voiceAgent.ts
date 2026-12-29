@@ -14,7 +14,8 @@
  * text — the composer keeps it (see the dictation mirror in App).
  *
  * Push-to-talk ('push' activation) skips the start word: `begin()` opens
- * capture and starts recognition, `commit()` sends, `discard()` drops. The
+ * capture and starts recognition, `commit()` sends, `stop()` closes the mic and
+ * leaves the text in the composer unsent, `discard()` drops. The
  * microphone is released whenever capture closes, so nothing streams while
  * idle. Stop and cancel words still work inside a push capture.
  *
@@ -22,7 +23,7 @@
  * follow-up capture instead of closing the mic. While it waits it plays a
  * reminder cue every REMINDER_INTERVAL_MS and closes after FOLLOW_UP_IDLE_MS
  * of silence (held while the last target works). Esc, the cancel word, Alt+V
- * on an empty capture, a refused send or the utterance cap end the session.
+ * or the mic button, a refused send or the utterance cap end the session.
  */
 
 import { resolveVoiceTarget, type VoiceDispatch, type VoiceWorker } from './resolveVoiceTarget';
@@ -108,6 +109,8 @@ export class VoiceAgent {
   /** True while a push-to-talk capture is open. */
   private manual = false;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The settle timer belongs to `stop()`: close without sending. */
+  private stopping = false;
   /** Fires the send/cancel once the speaker has paused after the word. */
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   private pending: PendingCommit | null = null;
@@ -250,9 +253,11 @@ export class VoiceAgent {
   /** Sends the open capture. In push mode it first waits COMMIT_SETTLE_MS for
    *  the engine's trailing words; in wake mode it sends what is captured. */
   commit(): void {
-    if (this.state !== 'listening' || this.settleTimer) return;
+    if (this.state !== 'listening' || (this.settleTimer && !this.stopping)) return;
+    // Sending right after switching the mic off still sends.
+    this.clearSettle();
     this.clearPause();
-    // Alt+V on an empty follow-up is how a stay-on session is switched off.
+    // An empty follow-up has nothing to send; end the stay-on session.
     if (this.followUp) { this.cancelWithCue(); return; }
     // Enter right after saying "go" must not send the word itself.
     const final = () => matchTrailingPhrase(this.captured, this.deps.getConfig().stopWord).stripped;
@@ -260,6 +265,23 @@ export class VoiceAgent {
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
       if (this.state === 'listening') this.send(final());
+    }, COMMIT_SETTLE_MS);
+  }
+
+  /**
+   * Switches the microphone off without sending: the text stays in the
+   * composer. In push mode it first waits COMMIT_SETTLE_MS, so the last words
+   * still land there. Ends a stay-on session.
+   */
+  stop(): void {
+    if (this.state !== 'listening' || this.settleTimer) return;
+    this.clearPause();
+    if (!this.manual || this.followUp) { this.cancelWithCue(); return; }
+    this.stopping = true;
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null;
+      this.stopping = false;
+      if (this.state === 'listening') this.cancelWithCue();
     }, COMMIT_SETTLE_MS);
   }
 
@@ -313,6 +335,7 @@ export class VoiceAgent {
 
   private clearSettle(): void {
     if (this.settleTimer) { clearTimeout(this.settleTimer); this.settleTimer = null; }
+    this.stopping = false;
   }
 
   private toIdle(): void {
@@ -500,6 +523,8 @@ export class VoiceAgent {
     // Every result event is speech activity, so whatever was pending is
     // re-decided from the current transcript and the pause starts over.
     this.clearPause();
+    // The user is switching the mic off: a late stop word must not send.
+    if (this.stopping) return;
 
     const kind: PendingCommit | null = matchTrailingPhrase(this.captured, cfg.cancelWord).hit ? 'cancel'
       : matchTrailingPhrase(this.captured, cfg.stopWord).hit ? 'send'

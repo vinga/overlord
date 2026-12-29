@@ -1,4 +1,6 @@
 .card {
+  box-sizing: border-box;
+  overflow-y: auto;
   position: fixed;
   z-index: 10000;
   max-width: calc(100vw - 16px);
@@ -13,6 +15,16 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.image {
+  object-fit: scale-down;
+  height: 190px;
+  min-height: 64px;
+  min-width: 0;
+  margin: 4px 5px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
 }
 
 .header {
