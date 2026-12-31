@@ -48,3 +48,6 @@ packages/server/data/
 
 # PowerShell module cache dropped into the cwd of WMI-started shells
 Microsoft/
+
+# Cygwin/MSYS crash dumps
+*.stackdump
