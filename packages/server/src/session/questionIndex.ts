@@ -244,41 +244,104 @@ const cache = new Map<string, CacheEntry>();
 const MAX_CACHED_FILES = 50;
 const CHUNK = 4 * 1024 * 1024;
 
-/** All conversation entries of a transcript. Re-reads only the bytes appended
- *  since the last call; a shrunk or replaced file is read from scratch. */
-export function readConversation(filePath: string): ConversationEntry[] {
+/** Longest stretch of parsing before the event loop gets a turn. */
+const SLICE_MS = 10;
+
+/** The cached state to continue from (a copy: a sync and an async read may overlap),
+ *  or the finished entries when nothing changed. */
+function beginRead(filePath: string): { st: fs.Stats; next: CacheEntry } | { entries: ConversationEntry[] } {
   let st: fs.Stats;
-  try { st = fs.statSync(filePath); } catch { cache.delete(filePath); return []; }
-  let c = cache.get(filePath);
-  if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) return c.entries;
-  if (!c || st.size < c.offset) c = { size: 0, mtimeMs: 0, offset: 0, entries: [] };
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const buf = Buffer.alloc(CHUNK);
-    while (c.offset < st.size) {
-      const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, st.size - c.offset), c.offset);
-      if (n <= 0) break;
-      // Consume whole lines only: an unfinished last line (still being
-      // written, or a multi-byte char cut by the chunk) is read next time.
-      const end = buf.subarray(0, n).lastIndexOf(0x0a);
-      if (end === -1) break;   // one line longer than CHUNK, or no newline yet
-      c.offset += end + 1;
-      for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
-        if (!line.includes('"user"') && !line.includes('"assistant"') && !line.includes('queued_command')
-          && !line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
-        const e = parseEntry(line);
-        if (e) c.entries.push(e);
-      }
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  try { st = fs.statSync(filePath); } catch { cache.delete(filePath); return { entries: [] }; }
+  const c = cache.get(filePath);
+  if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) return { entries: c.entries };
+  if (!c || st.size < c.offset) return { st, next: { size: 0, mtimeMs: 0, offset: 0, entries: [] } };
+  return { st, next: { ...c, entries: [...c.entries] } };
+}
+
+function finishRead(filePath: string, st: fs.Stats, c: CacheEntry): ConversationEntry[] {
   c.size = st.size;
   c.mtimeMs = st.mtimeMs;
   cache.delete(filePath);
   cache.set(filePath, c);
   if (cache.size > MAX_CACHED_FILES) cache.delete(cache.keys().next().value as string);
   return c.entries;
+}
+
+/** The whole lines of a chunk that can hold an entry. Null when it has no line end:
+ *  an unfinished last line (still being written, or a multi-byte char cut by the
+ *  chunk) is read next time. */
+function wholeLines(chunk: Buffer, c: CacheEntry): string[] | null {
+  const end = chunk.lastIndexOf(0x0a);
+  if (end === -1) return null;
+  c.offset += end + 1;
+  return chunk.subarray(0, end).toString('utf8').split('\n');
+}
+
+function addLine(line: string, c: CacheEntry): void {
+  if (!line.includes('"user"') && !line.includes('"assistant"') && !line.includes('queued_command')
+    && !line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) return;
+  const e = parseEntry(line);
+  if (e) c.entries.push(e);
+}
+
+/** All conversation entries of a transcript. Re-reads only the bytes appended
+ *  since the last call; a shrunk or replaced file is read from scratch.
+ *  Blocks for the whole read: seconds on a long transcript. For a file of unknown
+ *  length use `readConversationAsync`. */
+export function readConversation(filePath: string): ConversationEntry[] {
+  const start = beginRead(filePath);
+  if ('entries' in start) return start.entries;
+  const { st, next } = start;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(CHUNK);
+    while (next.offset < st.size) {
+      const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, st.size - next.offset), next.offset);
+      const lines = n > 0 ? wholeLines(buf.subarray(0, n), next) : null;
+      if (!lines) break;
+      for (const line of lines) addLine(line, next);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return finishRead(filePath, st, next);
+}
+
+const reading = new Map<string, Promise<ConversationEntry[]>>();
+
+/** `readConversation` in slices: a 444 MB transcript held every terminal for 4.8 s.
+ *  Callers asking for the same file meanwhile share one read. */
+export function readConversationAsync(filePath: string): Promise<ConversationEntry[]> {
+  const running = reading.get(filePath);
+  if (running) return running;
+  const p = readInSlices(filePath).finally(() => { reading.delete(filePath); });
+  reading.set(filePath, p);
+  return p;
+}
+
+async function readInSlices(filePath: string): Promise<ConversationEntry[]> {
+  const start = beginRead(filePath);
+  if ('entries' in start) return start.entries;
+  const { st, next } = start;
+  const fh = await fs.promises.open(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(CHUNK, st.size - next.offset));
+    while (next.offset < st.size) {
+      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, st.size - next.offset), next.offset);
+      let sliceStart = performance.now();
+      const lines = bytesRead > 0 ? wholeLines(buf.subarray(0, bytesRead), next) : null;
+      if (!lines) break;
+      for (const line of lines) {
+        addLine(line, next);
+        if (performance.now() - sliceStart < SLICE_MS) continue;
+        await new Promise<void>(r => setImmediate(r));
+        sliceStart = performance.now();
+      }
+    }
+  } finally {
+    await fh.close();
+  }
+  return finishRead(filePath, st, next);
 }
 
 export function clearQuestionCache(): void {

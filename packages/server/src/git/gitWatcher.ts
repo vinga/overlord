@@ -4,6 +4,9 @@ import path from 'node:path';
 
 type Listener = (cwd: string, branch: string | undefined) => void;
 
+/** A folder turned into a repo (`git init`) is noticed within this time. */
+const MISS_TTL_MS = 30_000;
+
 interface Entry {
   watcher: FSWatcher;
   headPath: string;
@@ -16,6 +19,8 @@ interface Entry {
  */
 export class GitWatcher {
   private entries = new Map<string, Entry>();
+  /** cwd → when it was last found to be no repo. Every snapshot asks again. */
+  private misses = new Map<string, number>();
   private listener: Listener;
 
   constructor(listener: Listener) {
@@ -27,8 +32,11 @@ export class GitWatcher {
     const existing = this.entries.get(cwd);
     if (existing) return existing.branch;
 
+    const missedAt = this.misses.get(cwd);
+    if (missedAt !== undefined && Date.now() - missedAt < MISS_TTL_MS) return undefined;
     const headPath = resolveHeadPath(cwd);
-    if (!headPath) return undefined;
+    if (!headPath) { this.misses.set(cwd, Date.now()); return undefined; }
+    this.misses.delete(cwd);
 
     const branch = readBranchFromHead(headPath);
     const watcher = chokidar.watch(headPath, { persistent: true, ignoreInitial: true });

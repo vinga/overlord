@@ -32,7 +32,7 @@ Original startup time: **~20 seconds**. After optimizations: **~3 seconds**.
    - Session files are cleaned up on exit, but `.jsonl` transcripts in `~/.claude/projects/{slug}/` are never deleted
    - Accumulated ~3,000 files (~28MB) that slow down directory scans
 
-   **Fix:** `cleanupOldWorkerTranscripts()` in `claudeQuery.ts` — runs on startup, deletes `.jsonl` files older than 15 minutes from any `projects/` subdirectory containing "haiku-worker".
+   **Fix:** queries run with `--no-session-persistence` (`claudeQuery.ts`), so they leave no transcript; `loadClosedSessionsFromTranscripts()` skips the worker folders (`isWorkerProjectSlug()`), and `cleanupStaleTranscripts()` deletes leftovers there older than 1 day at startup. In December 2026, 4,982 such files made the scan take 20 s.
 
 ## Key Architecture Decisions
 
@@ -58,7 +58,7 @@ Original startup time: **~20 seconds**. After optimizations: **~3 seconds**.
 | `stateManager.ts` | `detectIdeFromProcessChain()` | Walks 6 hops in snapshot | Called per session |
 | `transcriptReader.ts` | `readSubagents()` | Reads subagent transcripts | Skips old files |
 | `transcriptReader.ts` | `readTranscriptState()` | Reads transcript tail | Cached by mtime |
-| `claudeQuery.ts` | `cleanupOldWorkerTranscripts()` | Deletes old haiku files | Runs once at startup |
+| `stateManager.ts` | `cleanupStaleTranscripts()` | Deletes unlisted transcripts: worker >1 day, others >7 days | Runs once at startup |
 
 ## How to Profile Startup
 
@@ -72,7 +72,7 @@ const _trace = (label: string) => console.log(`[startup:trace] +${Date.now() - _
 Then add `_trace('label')` before/after each phase. Key phases to time:
 - `new StateManager()` — includes process snapshot + loadKnownSessions
 - `sessionWatcher.start()` — reads session files, calls addOrUpdate for each
-- `cleanupOldWorkerTranscripts()` — file system cleanup
+- `cleanupStaleTranscripts()` — file system cleanup
 - `loadClosedSessionsFromTranscripts()` — reads closed session transcripts
 - `httpServer.listen()` — should be instant
 
@@ -94,6 +94,8 @@ Long-running tools (`Bash`, `Agent`, `WebFetch`, `WebSearch`, `execute_command`,
 
 - **NEVER spawn individual PowerShell/shell calls per PID** during startup. Always use the batch snapshot.
 - **NEVER read subagent transcripts without checking mtime first.** The 10-minute threshold is the same as the display filter.
-- **NEVER skip haiku worker cleanup.** Without it, thousands of files accumulate within days.
+- **NEVER drop `--no-session-persistence` from background queries.** Without it, thousands of files accumulate within days.
+- **NEVER read a whole transcript in one go on a request.** They reach 444 MB: `readConversation` held every terminal for 4.8 s. Use `readConversationAsync` (10 ms slices).
+- **NEVER touch the disk per session in `getSnapshot`.** It covers closed sessions too (172 here) and runs several times a second; cache per folder, misses included.
 - **NEVER use CWD-based matching** to link sessions or detect /clear. Always use PID, sessionId, or name markers.
 - Cross-platform: every OS-level optimization must work on both Windows and macOS.

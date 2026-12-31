@@ -33,6 +33,7 @@ import { PtyResumeTracker } from './ptyResumeTracker.js';
 import { OvrIdReservation } from './ovrIdReservation.js';
 import { PendingSpawnIcons, PendingSpawnNames, PendingSpawnValues } from './pendingSpawnIcons.js';
 import { normalizePath } from './pathNormalize.js';
+import { isWorkerProjectSlug } from './workerProjects.js';
 import { log } from '../logger.js';
 
 const QUERY_WORKER_CWD = path.join(os.homedir(), '.claude', 'overlord', 'query-worker');
@@ -4035,7 +4036,9 @@ export class StateManager {
 
     const slugDirs = fs.readdirSync(projectsDir, { withFileTypes: true })
       .filter(d => d.isDirectory())
-      .map(d => d.name);
+      .map(d => d.name)
+      // Overlord's own queries are never shown; thousands of them once took 20 s here.
+      .filter(name => !isWorkerProjectSlug(name));
     let scanned = 0, skippedAge = 0, loaded = 0;
 
     for (const slug of slugDirs) {
@@ -4165,7 +4168,7 @@ export class StateManager {
   }
 
   /** Delete transcript files not modified in 7+ days and not used by any active session.
-   *  Worker transcripts (overlord-query-worker, overlord-haiku-worker) use a 1-day TTL. */
+   *  Worker transcripts (see isWorkerProjectSlug) use a 1-day TTL. */
   async cleanupStaleTranscripts(): Promise<void> {
     const projectsDir = path.join(os.homedir(), '.claude', 'projects');
     if (!fs.existsSync(projectsDir)) return;
@@ -4182,7 +4185,7 @@ export class StateManager {
       .map(d => d.name);
 
     for (const slug of slugDirs) {
-      const isWorkerSlug = /worker/i.test(slug);
+      const isWorkerSlug = isWorkerProjectSlug(slug);
       const cutoff = now - (isWorkerSlug ? WORKER_STALE_MS : STALE_MS);
       const slugDir = path.join(projectsDir, slug);
       let files: string[];

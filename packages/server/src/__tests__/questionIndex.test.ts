@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  isQuestion, firstQuestionSentence, answerPreview, extractQuestions, parseEntry, readConversation, clearQuestionCache,
+  isQuestion, firstQuestionSentence, answerPreview, extractQuestions, parseEntry, readConversation, readConversationAsync, clearQuestionCache,
   type ConversationEntry,
 } from '../session/questionIndex.js';
 import { readStars, setStar, deleteStars } from '../session/questionStars.js';
@@ -184,6 +184,26 @@ describe('readConversation', () => {
     fs.writeFileSync(f, `${JSON.stringify({ type: 'user', timestamp: 't9', message: { content: 'b?' } })}\n`);
     expect(readConversation(f).map(e => e.timestamp)).toEqual(['t9']);
   });
+  it('in slices: same entries, other work runs meanwhile, callers share one read', async () => {
+    const f = path.join(HOME, 'big.jsonl');
+    const line = (i: number) => JSON.stringify({ type: i % 2 ? 'assistant' : 'user', timestamp: `t${i}`, message: { content: `żółć ${i} ${'x'.repeat(2000)}` } });
+    fs.writeFileSync(f, Array.from({ length: 6000 }, (_, i) => line(i)).join('\n') + '\n');
+    let turns = 0;
+    let on = true;
+    const tick = () => { turns++; if (on) setImmediate(tick); };
+    setImmediate(tick);
+    const first = readConversationAsync(f);
+    expect(readConversationAsync(f)).toBe(first);
+    const entries = await first;
+    on = false;
+    expect(turns).toBeGreaterThan(3);
+    expect(entries).toHaveLength(6000);
+    clearQuestionCache();
+    expect(readConversation(f)).toEqual(entries);
+    fs.appendFileSync(f, `${line(6000)}\n`);
+    expect((await readConversationAsync(f)).at(-1)?.timestamp).toBe('t6000');
+    expect(await readConversationAsync(path.join(HOME, 'missing.jsonl'))).toEqual([]);
+  });
 });
 
 describe('question stars', () => {
@@ -203,7 +223,7 @@ describe('question stars', () => {
 });
 
 describe('sessionQuestions', () => {
-  it('indexes older Codex questions and retrieves the final answer through the same API as Claude', () => {
+  it('indexes older Codex questions and retrieves the final answer through the same API as Claude', async () => {
     const file = path.join(HOME, 'codex.jsonl');
     const message = (role: string, text: string, timestamp: string, phase?: string) => ({
       type: 'response_item', timestamp,
@@ -221,14 +241,14 @@ describe('sessionQuestions', () => {
       stateManager: { getSession: () => ({ sessionId: 'codex-test', overlordId: 'ovr-codex' }), getActiveClaudeByOvr: () => undefined } as never,
       transcriptPathFor: () => file,
     };
-    expect(sessionQuestions(deps, 'codex-test').questions).toEqual([
+    expect((await sessionQuestions(deps, 'codex-test')).questions).toEqual([
       { id: 't1', question, isQuestion: true, answerAt: 't3', answer: 'Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.' },
     ]);
-    expect(answerText(deps, 'codex-test', 't3')).toBe('Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.');
+    expect(await answerText(deps, 'codex-test', 't3')).toBe('Moved to docs/private/diagrams/ and added docs/private/ to .gitignore.');
     fs.appendFileSync(file, JSON.stringify(message('user', 'And the existing session?', 't4')) + '\n');
-    expect(sessionQuestions(deps, 'codex-test').questions.map(q => q.id)).toEqual(['t1', 't4']);
+    expect((await sessionQuestions(deps, 'codex-test')).questions.map(q => q.id)).toEqual(['t1', 't4']);
   });
-  it('merges transcript questions with stars; unknown session → empty', () => {
+  it('merges transcript questions with stars; unknown session → empty', async () => {
     const f = path.join(HOME, 's.jsonl');
     fs.writeFileSync(f, [
       { type: 'user', timestamp: 't1', message: { content: 'pin me' } },
@@ -243,15 +263,15 @@ describe('sessionQuestions', () => {
       transcriptPathFor: (sid: string) => (sid === 's1' ? f : null),
     };
     setStar('ovr-s', 't1', true);
-    const out = sessionQuestions(deps, 's1');
+    const out = await sessionQuestions(deps, 's1');
     expect(out.starred).toEqual(['t1']);
     expect(out.questions.map(q => [q.id, q.isQuestion])).toEqual([['t1', false], ['t3', true]]);
-    expect(sessionQuestions(deps, 'nope')).toEqual({ questions: [], starred: [] });
+    expect(await sessionQuestions(deps, 'nope')).toEqual({ questions: [], starred: [] });
   });
 });
 
 describe('answerText', () => {
-  it('returns the full assistant text at a timestamp; user text or unknown → null', () => {
+  it('returns the full assistant text at a timestamp; user text or unknown → null', async () => {
     const f = path.join(HOME, 'a.jsonl');
     const long = `## Answer\n\n${'word '.repeat(100)}`;
     fs.writeFileSync(f, [
@@ -262,15 +282,15 @@ describe('answerText', () => {
       stateManager: { getSession: () => undefined, getActiveClaudeByOvr: () => undefined } as never,
       transcriptPathFor: (sid: string) => (sid === 's1' ? f : null),
     };
-    expect(answerText(deps, 's1', 't2')).toBe(long);
-    expect(answerText(deps, 's1', 't1')).toBeNull();
-    expect(answerText(deps, 's1', 'nope')).toBeNull();
-    expect(answerText(deps, 'other', 't2')).toBeNull();
+    expect(await answerText(deps, 's1', 't2')).toBe(long);
+    expect(await answerText(deps, 's1', 't1')).toBeNull();
+    expect(await answerText(deps, 's1', 'nope')).toBeNull();
+    expect(await answerText(deps, 'other', 't2')).toBeNull();
   });
 });
 
 describe('parseEntry (Antigravity)', () => {
-  it('reads your message and the text reply from agy steps', () => {
+  it('reads your message and the text reply from agy steps', async () => {
     const user = JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-04T12:00:00Z', content: '<USER_REQUEST>\nCzy to działa?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>' });
     const reply = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:00:05Z', content: 'Tak.' });
     const toolOnly = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T12:00:06Z', tool_calls: [{ name: 'list_dir', args: {} }] });

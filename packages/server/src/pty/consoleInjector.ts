@@ -65,7 +65,14 @@ function startDaemon(): void {
   rl.on('line', (line) => {
     let msg: Record<string, unknown>;
     try { msg = JSON.parse(line) as Record<string, unknown>; }
-    catch { return; }
+    catch {
+      // An answer that does not parse is still an answer: dropping it left its
+      // request waiting for the deadline, which then killed everything queued.
+      if (proc === self && line.startsWith('{')) {
+        pending.shift()?.reject(new Error('Injector sent an unreadable answer'));
+      }
+      return;
+    }
 
     if (proc !== self) return; // a replaced daemon's late output
 

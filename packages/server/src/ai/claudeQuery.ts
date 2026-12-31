@@ -69,7 +69,8 @@ function processNext(): void {
 
   console.log(`[worker] new query — queue remaining: ${queue.length}`);
 
-  const args = ['-p', item.prompt];
+  // Nobody resumes these; saved, each left a transcript of ~250 KB behind.
+  const args = ['-p', item.prompt, '--no-session-persistence'];
   if (item.model) args.push('--model', item.model);
   args.push(...item.extraArgs);
   const child = spawn(bin, args, {

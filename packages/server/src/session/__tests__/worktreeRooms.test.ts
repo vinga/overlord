@@ -43,6 +43,16 @@ describe('rooms of worktree sessions', () => {
     expect(homeRoomCwd({ cwd: wt, worktreeBase: repo })).toBe(wt);
   });
 
+  it('asks the disk once per folder, not once per session in every snapshot', () => {
+    const plain = path.join(tmp, 'plain');
+    fs.mkdirSync(plain);
+    expect(worktreeMainFolder(plain)).toBeNull();
+    fs.rmdirSync(plain);
+    expect(worktreeMainFolder(plain)).toBeNull();
+    clearWorktreeCache();
+    expect(worktreeMainFolder(plain)).toBeUndefined();
+  });
+
   it('keeps the session there after the worktree is deleted', () => {
     git(repo, 'worktree', 'remove', '--force', wt);
     clearWorktreeCache();

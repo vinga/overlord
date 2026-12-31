@@ -15,6 +15,8 @@ export interface WorktreeEvent { path: string; added?: boolean }
 export const SESSION_WORKTREES_MAX = 10;
 const USE_EVENTS_MAX = 80;
 const DISK_CACHE_MS = 5_000;
+/** Every snapshot asks for the main folder of every session, closed ones too. */
+const MAIN_FOLDER_CACHE_MS = 30_000;
 const WIN = process.platform === 'win32';
 
 const keyOf = (p: string) => (WIN ? p.toLowerCase() : p);
@@ -223,6 +225,18 @@ export function linkedWorktreeRoot(p: string, repoCwd: string): string | null {
 /** Main folder of the repo when `cwd` is the root of a linked worktree; null for any
  *  other existing folder; undefined when `cwd` is gone and nothing can be said. */
 export function worktreeMainFolder(cwd: string): string | null | undefined {
+  const now = Date.now();
+  const hit = mainFolderCache.get(cwd);
+  if (hit && now - hit.at < MAIN_FOLDER_CACHE_MS) return hit.main;
+  if (mainFolderCache.size > 500) mainFolderCache.clear();
+  const main = readMainFolder(cwd);
+  mainFolderCache.set(cwd, { at: now, main });
+  return main;
+}
+
+const mainFolderCache = new Map<string, { at: number; main: string | null | undefined }>();
+
+function readMainFolder(cwd: string): string | null | undefined {
   const dirs = gitDirs(cwd);
   if (dirs?.linked && sameWorktreePath(dirs.root, cwd)) {
     // A bare or relocated git dir has no folder of its own to group under.
@@ -232,4 +246,4 @@ export function worktreeMainFolder(cwd: string): string | null | undefined {
 }
 
 /** Tests only. */
-export function clearWorktreeCache(): void { dirsCache.clear(); }
+export function clearWorktreeCache(): void { dirsCache.clear(); mainFolderCache.clear(); }
