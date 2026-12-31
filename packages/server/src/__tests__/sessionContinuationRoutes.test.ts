@@ -106,7 +106,7 @@ describe('session continuation API', () => {
     const { sessionId } = await response.json();
     expect(sessionId).toMatch(/^antigravity-/);
     const spawn = vi.mocked(ctx.ptyManager.spawn).mock.calls[0];
-    expect(spawn[5]).toBe('antigravity');
+    expect(spawn[5]).toBe('agy');
     expect(spawn[4]?.[1]).toBe('--prompt-interactive');
     handoffDir = path.dirname(JSON.parse(spawn[4]![2].match(/file at (".*?")\./)![1]));
     expect(mocks.scheduleAntigravityTranscriptCapture).toHaveBeenCalledWith(ctx.stateManager, sessionId);

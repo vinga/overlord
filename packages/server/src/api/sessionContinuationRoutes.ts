@@ -122,7 +122,7 @@ export function registerSessionContinuationRoutes(app: Express, ctx: SpawnContex
         const args = provider === 'antigravity'
           ? [...buildAntigravitySpawnArgs(sessionId), '--prompt-interactive', handoff.prompt]
           : [...buildCodexSpawnArgs(sessionId), handoff.prompt];
-        ptyManager.spawn(sessionId, source.cwd, 80, 24, args, provider);
+        ptyManager.spawn(sessionId, source.cwd, 80, 24, args, provider === 'antigravity' ? 'agy' : provider);
         const pid = ptyManager.getPid(sessionId);
         if (!pid) throw new Error('Agent process could not be started');
         stateManager.setPid(sessionId, pid);
