@@ -282,6 +282,8 @@ export function fileUrlTarget(href: string): { path: string; line?: string } | u
   if (!m) return undefined;
   let path = m[1];
   try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+  // file:///C:/... has a URL separator before the Windows drive letter.
+  if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
   return { path, line: m[2] };
 }
 
