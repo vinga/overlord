@@ -224,3 +224,5 @@
 
 /* The room's cards keep their block layout inside the flex column. */
 .contextCards { min-width: 0; }
+.contextViews { margin: 16px 0; }
+.contextViews:empty { display: none; }

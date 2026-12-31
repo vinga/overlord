@@ -26,7 +26,7 @@
 
 .menu {
   position: fixed;
-  z-index: 1600;
+  z-index: 2100; /* above ReadingDialog */
   box-sizing: border-box;
   width: 240px;
   max-height: 280px;

@@ -732,6 +732,8 @@ export interface Room {
   description?: string;  // free-form per-room notes; first line renders in header
   hidden?: boolean;  // persisted room-config hidden flag; client union-seeds its local store from it
   pins?: Pin[];  // room-config pinned links
+  /** Answers pinned to the room, without their text (`GET /api/views/:id/text`). */
+  answers?: RoomAnswerHead[];
 }
 
 export interface GlobalSettings {
@@ -882,6 +884,20 @@ export type ViewData =
   | { items: DecisionItem[] }
   /** `note`: one line under the stages; `link`: what the stages are about. */
   | { items: StageItem[]; note?: string; link?: { label: string; url: string } };
+/** An answer pinned to a room: kept in the room config with its whole text. */
+export interface RoomAnswer {
+  /** `answer-<timestamp digits>`, the same id it has as a session view. */
+  surfaceId: string;
+  title: string;
+  markdown: string;
+  /** When it was pinned. */
+  updatedAt: number;
+  /** The session it came from, and its name then (the session may be gone). */
+  fromOverlordId?: string;
+  fromName?: string;
+}
+export type RoomAnswerHead = Omit<RoomAnswer, 'markdown'>;
+
 export interface SessionView {
   /** The key: the same id replaces the view. */
   surfaceId: string;

@@ -184,6 +184,8 @@ export function liteSessionDetails(room: Room, session: Session): Record<string,
     pins: session.pins ?? [],
     views: session.views ?? [],
     roomPins: room.pins ?? [],
+    roomCwd: room.cwd,
+    roomAnswers: room.answers ?? [],
   };
   if (session.overlordId) out.overlordId = session.overlordId;
   if (session.provider) out.provider = session.provider;

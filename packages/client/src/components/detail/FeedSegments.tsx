@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, useSyncExternalStore } from 'react';
-import type { WorkerState, ActivityItem, Subagent, PendingQuestionSet, BackgroundProgress } from '../../types';
+import type { WorkerState, ActivityItem, Subagent, PendingQuestionSet, BackgroundProgress, RoomAnswerHead, SessionView } from '../../types';
 import { ProgressCard } from '../ProgressCard';
 import styles from '../DetailPanel.module.css';
 import { QuestionPrompt } from '../QuestionPrompt';
@@ -7,6 +7,7 @@ import { useSessionQuestions, setQuestionStar, isQuestionText } from '../../lib/
 import { speechWasMuted } from '../../lib/sessionSpeechMute';
 import { ToolEntry } from './ToolEntry';
 import { ViewChips } from './ViewChips';
+import { PinAnswerButton } from './PinAnswerButton';
 import { buildSegments } from './feedModel';
 import { renderMarkdown } from './markdown';
 import { FoldedHarnessText, FoldedLongText, UserMessageContent } from './messageParts';
@@ -94,6 +95,11 @@ export interface FeedSegmentsProps {
   /** Main session feed only: your messages get a star toggle (Q&A tab) and
    *  question / starred markers for the questions-only sticky nav. */
   starSessionId?: string;
+  /** Main session feed only: answers get a pin button; `views` tells which are pinned. */
+  pinOverlordId?: string;
+  views?: readonly SessionView[];
+  roomAnswers?: readonly RoomAnswerHead[];
+  roomCwd?: string;
   /** Background-command progress cards by launching toolUseId (top-level feed only). */
   progressCards?: Map<string, BackgroundProgress>;
   progressSessionId?: string;
@@ -144,7 +150,7 @@ export function conversationText(feed: ActivityItem[]): string {
     .join('\n\n---\n\n');
 }
 
-export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, cwd, subagents, onSelectSubagent, scrollTargetTs, questionSessionId, questionStageRef, onQuestionDismissedToChat, questionStale, liveQuestion, markUserMessages, starSessionId, progressCards, progressSessionId }: FeedSegmentsProps) {
+export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, isPty, cwd, subagents, onSelectSubagent, scrollTargetTs, questionSessionId, questionStageRef, onQuestionDismissedToChat, questionStale, liveQuestion, markUserMessages, starSessionId, pinOverlordId, views, roomAnswers, roomCwd, progressCards, progressSessionId }: FeedSegmentsProps) {
   const { starred } = useSessionQuestions(starSessionId);
   const segments = useMemo(() => buildSegments(feed), [feed]);
   // Feed positions shift when older messages or timestamped overlays arrive.
@@ -468,6 +474,9 @@ export function FeedSegments({ feed, roleLabel, ideName, sessionState, styles, i
                         </button>
                       );
                     })()}
+                    {pinOverlordId && seg.item.role === 'assistant' && seg.item.timestamp && !seg.item.pending && (
+                      <PinAnswerButton overlordId={pinOverlordId} timestamp={seg.item.timestamp} markdown={seg.item.content} views={views} roomAnswers={roomAnswers} roomCwd={roomCwd} />
+                    )}
                     <button
                       className={`${styles.rawToggle} ${styles.copyBubbleBtn}`}
                       onClick={() => {

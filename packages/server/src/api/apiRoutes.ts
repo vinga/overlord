@@ -684,8 +684,16 @@ export function registerApiRoutes(
       const rec = sessionStore.getByOverlordId(t.ovrId);
       return { ovrId: t.ovrId, views: rec?.views, closedViews: rec?.closedViews };
     },
-    saveViews: (ovrId, views, removed, closed) => { stateManager.setSessionViews(ovrId, views, removed, closed); },
+    saveViews: (ovrId, views, removed, closed) => stateManager.setSessionViews(ovrId, views, removed, closed),
     findMessageBlock: (ovrId, surfaceId) => stateManager.findMessageViewBlock(ovrId, surfaceId),
+    resolveRoom: (src) => {
+      const t = resolvePinTarget({ cwd: src.cwd, ptyId: src.ptyId, overlordId: src.overlordId, sessionId: src.sessionId, room: true });
+      if ('error' in t) return t;
+      if (t.kind !== 'room') return { status: 400, error: 'cwd, ptyId, overlordId or sessionId required' };
+      return { cwd: t.cwd, answers: readRoomConfig(t.cwd).answers };
+    },
+    saveRoomAnswers: (cwd, answers) => stateManager.setRoomAnswers(cwd, answers),
+    sessionName: (ovrId) => sessionStore.getByOverlordId(ovrId)?.proposedName,
   });
 
   registerPinRoutes(app, { resolve: resolvePinTarget, save: savePins });
@@ -1359,7 +1367,9 @@ export function registerApiRoutes(
     const cwd = typeof req.query.cwd === 'string' ? req.query.cwd : '';
     if (!cwd) { res.status(400).json({ error: 'cwd required' }); return; }
     if (!stateManager.isKnownRoomCwd(cwd)) { res.status(404).json({ error: 'unknown cwd' }); return; }
-    res.json(readRoomConfig(cwd));
+    // The pinned answers' texts have their own route.
+    const { answers: _answers, ...config } = readRoomConfig(cwd);
+    res.json(config);
   });
 
   app.post('/api/notes', express.json(), (req, res) => {

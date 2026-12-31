@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ago } from './roomActions';
 import { PinLevel } from '../components/PinLevel';
 import { ViewStack } from '../components/views/ViewStack';
 import { useProgressCards } from '../hooks/useProgressCards';
-import type { BackgroundProgress, BackgroundTask, SessionView, SessionWorktree } from '../types';
+import type { BackgroundProgress, BackgroundTask, RoomAnswerHead, SessionView, SessionWorktree } from '../types';
 import styles from './mobile.module.css';
 
 /** What `/api/lite/details` returns — loaded when the sheet opens, never streamed. */
@@ -46,6 +46,8 @@ interface Details {
   pins: Pin[];
   roomPins: Pin[];
   views?: SessionView[];
+  roomCwd?: string;
+  roomAnswers?: RoomAnswerHead[];
   backgroundTasks?: BackgroundTask[];
   backgroundProgress?: BackgroundProgress[];
 }
@@ -126,13 +128,15 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
   const hasBackground = progress.some(c => c.status === 'running');
   // Steps tick, views change and commands move while the sheet is open:
   // re-read them. Nothing polls without one of them.
-  const hasCards = hasSteps || !!views?.length || progress.length > 0;
-  const live = hasSteps || !!views?.length || hasBackground;
+  const hasAnswers = !!details?.roomAnswers?.length;
+  const hasCards = hasAnswers || hasSteps || !!views?.length || progress.length > 0;
+  const live = hasAnswers || hasSteps || !!views?.length || hasBackground;
   useEffect(() => {
     if (!live) return;
     const timer = setInterval(() => setAttempt(a => a + 1), 5000);
     return () => clearInterval(timer);
   }, [live]);
+  const refresh = useCallback(() => setAttempt(a => a + 1), []);
   // A click that sends a prompt closes the sheet: the answer shows in the conversation.
   const sendFromView = useMemo(() => onSend && ((text: string) => { const sent = onSend(text); if (sent) onClose(); return sent; }), [onSend, onClose]);
   const pins = details?.pins.filter(p => p.kind !== 'todo') ?? [];
@@ -194,7 +198,8 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
             {hasCards && (
               <section className={styles.detailSection}>
                 <ViewStack views={views} overlordId={details.overlordId} onSend={sendFromView} variant="mobile" headClassName={styles.detailHeading}
-                  pins={details.pins} progress={progress} sessionId={details.sessionId} />
+                  pins={details.pins} progress={progress} sessionId={details.sessionId}
+                  roomAnswers={details.roomAnswers} roomCwd={details.roomCwd} onChanged={refresh} />
               </section>
             )}
 

@@ -4806,6 +4806,33 @@ select.langChip option { color: #111; }
   border-color: rgba(212, 175, 55, 0.4);
 }
 
+/* Answers have no star, so the pin takes its place. */
+.pinBubbleBtn {
+  right: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+}
+.pinBubbleBtn[data-on] {
+  opacity: 1;
+  pointer-events: auto;
+  color: #d4af37;
+  border-color: rgba(212, 175, 55, 0.4);
+}
+.pinError {
+  position: absolute;
+  top: 12px;
+  right: 10px;
+  z-index: 2;
+  padding: 5px 9px;
+  background: #2a1a1e;
+  border: 1px solid rgba(255, 107, 107, 0.45);
+  border-radius: 6px;
+  color: #ffb4b4;
+  font: 500 12px/1.4 'Inter', system-ui, sans-serif;
+}
+
 /* Sticky bar: ↑/↓ walk questions only. */
 .stickyNavModeBtn {
   font: 600 11px/1 'Inter', system-ui, sans-serif;

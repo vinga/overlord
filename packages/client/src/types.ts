@@ -374,6 +374,8 @@ interface Room {
    *  sessions themselves are fetched from `/api/lite/inactive`. */
   inactiveCount?: number;
   pins?: Pin[];           // room-config pinned links
+  /** Answers pinned to the room, without their text. */
+  answers?: RoomAnswerHead[];
 }
 
 interface ArchiveEntry {
@@ -826,6 +828,17 @@ export interface DecisionItem {
   where?: string;
 }
 export interface StageItem { name: string; state: StageState }
+/** An answer pinned to a room; its text is read on open (`GET /api/views/:id/text`). */
+export interface RoomAnswerHead {
+  surfaceId: string;
+  title: string;
+  /** When it was pinned. */
+  updatedAt: number;
+  /** The session it came from, and its name when it was pinned. */
+  fromOverlordId?: string;
+  fromName?: string;
+}
+
 export interface SessionView {
   surfaceId: string;
   component: ViewComponent;

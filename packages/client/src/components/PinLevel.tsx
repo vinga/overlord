@@ -42,11 +42,13 @@ interface Props {
   sessions?: Session[];
   /** After a successful move, for views the snapshot does not refresh. */
   onMoved?: () => void;
+  /** Moves something other than a pin; resolves to an error message, or null. */
+  move?: (to: Level, session: { overlordId?: string; sessionId?: string }) => Promise<string | null>;
 }
 
 /** Always-visible tag saying whether a pin belongs to the room or to one
  *  session. Click moves the pin to the other level. */
-export function PinLevel({ pinId, level, overlordId, sessionId, sessions, onMoved }: Props) {
+export function PinLevel({ pinId, level, overlordId, sessionId, sessions, onMoved, move }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
@@ -79,7 +81,7 @@ export function PinLevel({ pinId, level, overlordId, sessionId, sessions, onMove
     setMenu(null);
     setError(null);
     setBusy(true);
-    const err = await movePin(pinId, to, session);
+    const err = await (move ? move(to, session) : movePin(pinId, to, session));
     if (!err) onMoved?.();
     if (!alive.current) return;
     setBusy(false);

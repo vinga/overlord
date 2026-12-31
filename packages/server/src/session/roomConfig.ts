@@ -2,8 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import chokidar, { type FSWatcher } from 'chokidar';
-import type { Pin } from '../types.js';
+import type { Pin, RoomAnswer } from '../types.js';
 import { sanitizePins } from './pins.js';
+import { sanitizeAnswers } from './roomAnswers.js';
 import { globalSettingsStore } from './globalSettingsStore.js';
 import { worktreeMainFolder } from '../git/worktrees.js';
 
@@ -19,6 +20,8 @@ export interface RoomConfig {
   hidden?: boolean;
   /** Links pinned to the room. */
   pins?: Pin[];
+  /** Answers pinned to the room, with their text. */
+  answers?: RoomAnswer[];
 }
 
 const DEFAULT_CONFIG: RoomConfig = { prefix: '', description: '' };
@@ -98,6 +101,7 @@ function loadFromDisk(cwd: string): RoomConfig {
         : undefined,
       hidden: parsed.hidden === true ? true : undefined,
       pins: sanitizePins(parsed.pins),
+      answers: sanitizeAnswers(parsed.answers),
     };
   } catch {
     return { ...DEFAULT_CONFIG };

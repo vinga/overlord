@@ -396,6 +396,13 @@ click           ─► POST /api/views/action { surfaceId, name: answer|explain|
   Desktop: under Branch in the session context column. Phone: a section of the details
   sheet (`/api/lite/details` returns `views`, `backgroundTasks`, `backgroundProgress`; the
   sheet re-reads every 5 s while a view, a step group or a running command is shown).
+- **Pinned answers.** The pin on an answer's bubble (`PinAnswerButton`, desktop) copies its text to
+  the room as `answer-<timestamp digits>` (`PUT /api/views` with `level: 'room'`; room config
+  `answers`, max 20, `session/roomAnswers.ts`). Every session of the room and the room view show it.
+  Its Room / Session tag (`PinLevel`, `POST /api/views/:id/move`, target written first) turns it into
+  a Markdown view of one session (max 5) and back. `Room.answers` in the snapshot has no text:
+  the card reads `GET /api/views/:id/text` when it is unfolded. Agent views stay session-only.
+- **Window.** ⤢ on a Markdown card opens its text in `ReadingDialog`, the folded card stays as it is.
 - **Built-in cards.** `ViewStack` also draws what the client already has, after the
   stored views: one card per step group (`steps:<group>`, from the session's pins) and
   **Background** (`background`, from `backgroundProgress`; open while something runs

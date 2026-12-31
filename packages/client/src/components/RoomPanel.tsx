@@ -10,6 +10,7 @@ import { RoomPlansTab } from './RoomDetailsTab';
 import { PinBar, deletePin, hiddenPinRefs } from './PinBar';
 import { PinLevel } from './PinLevel';
 import { TodoList } from './TodoList';
+import { ViewStack } from './views/ViewStack';
 import { RoomGitInfo } from './RoomGitInfo';
 import { GitSyncStatus } from './GitSyncStatus';
 import { PrChips, RoomPrCard, prRefFromUrl } from './PrChips';
@@ -262,6 +263,10 @@ export function RoomPanel({ room, archivedCount, customNames, onClose, dock = 'r
               <PinBar pins={rest} cwd={room.cwd} sessions={room.sessions} multiline />
             </>;
           })()}
+          <div className={styles.contextViews}>
+            <ViewStack views={undefined} overlordId={undefined} headClassName={styles.contextLabel}
+              roomAnswers={room.answers} roomCwd={room.cwd} roomSessions={room.sessions} />
+          </div>
           <TodoList pins={room.pins} cwd={room.cwd} sessions={room.sessions} headClassName={styles.contextLabel} />
           </div>}
         </aside>

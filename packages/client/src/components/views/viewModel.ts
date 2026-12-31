@@ -1,4 +1,5 @@
 import type { DecisionItem, SessionView, StageItem, StageState } from '../../types';
+import { answerPinTime, isAnswerPin } from '../../lib/answerPin';
 import { diffSummary, parseUnifiedDiff } from '../../lib/unifiedDiff';
 
 export const STAGE_ICON: Record<StageState, string> = { done: '✅', running: '▶️', paused: '⏸️', open: '⬜', skipped: '⏭️' };
@@ -16,6 +17,10 @@ export function optionLayout(d: DecisionItem): 'inline' | 'stacked' {
   return d.options.every(o => o.label.length <= INLINE_LABEL_MAX && !o.result) ? 'inline' : 'stacked';
 }
 
+/** When a pinned answer was written: "31.12, 17:21". */
+export const answerWritten = (surfaceId: string): string =>
+  answerPinTime(surfaceId)?.toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) ?? '';
+
 /** The one line a collapsed view shows. */
 export function viewSummary(v: SessionView): string {
   if (v.component === 'Decisions') {
@@ -30,6 +35,8 @@ export function viewSummary(v: SessionView): string {
     return current ? `${current.name} ${STAGE_ICON[current.state]} · ${closed} of ${items.length}` : `done · ${items.length} of ${items.length}`;
   }
   if (v.component === 'Diff') return diffSummary(parseUnifiedDiff(v.data.diff ?? ''));
+  // Its title already is the first line: say when it was written instead.
+  if (isAnswerPin(v.surfaceId)) return answerWritten(v.surfaceId);
   // A table's header row says nothing on its own: the title carries such a view.
   const first = (v.data.markdown ?? '').split('\n').find(l => l.trim()) ?? '';
   if (first.trim().startsWith('|')) return '';

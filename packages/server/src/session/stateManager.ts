@@ -3,7 +3,7 @@ import type { PendingStopAction } from './pendingStop.js';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execSync } from 'child_process';
-import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView, SessionWorktree } from '../types.js';
+import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView, RoomAnswer, SessionWorktree } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
 import { PrCache } from '../git/prCache.js';
@@ -20,6 +20,7 @@ import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
 import { withOlderWorktrees } from './worktreeBackfill.js';
+import { answerHeads } from './roomAnswers.js';
 import { homeRoomCwd, sessionRoomCwd, readRoomConfig, writeRoomConfig, listConfiguredRoomSlugs, slugForCwd, matchRoom, type RoomRef } from './roomConfig.js';
 import { sessionStore, scrubReplacedBy } from './sessionStore.js';
 import { migrateKnownSessions } from './migrateKnownSessions.js';
@@ -3037,6 +3038,7 @@ export class StateManager {
       if (cfg.description) room.description = cfg.description;
       if (cfg.hidden) room.hidden = true;
       if (cfg.pins) room.pins = cfg.pins;
+      if (cfg.answers) room.answers = answerHeads(cfg.answers);
       for (const s of room.sessions) for (const w of s.worktrees ?? []) activeCwds.add(w.path);
     }
     this.gitWatcher.retain(activeCwds);
@@ -3706,6 +3708,15 @@ export class StateManager {
   setRoomPins(cwd: string, pins: Pin[]): void {
     writeRoomConfig(cwd, { ...readRoomConfig(cwd), pins: pins.length ? pins : undefined });
     this.onChange();
+  }
+
+  /** False when the write did not reach the disk (writeRoomConfig swallows errors). */
+  setRoomAnswers(cwd: string, answers: RoomAnswer[]): boolean {
+    const next = answers.length ? answers : undefined;
+    writeRoomConfig(cwd, { ...readRoomConfig(cwd), answers: next });
+    if (readRoomConfig(cwd).answers !== next) return false;
+    this.onChange();
+    return true;
   }
 
   setSessionIcon(sessionId: string, icon: WorkerIcon): boolean {

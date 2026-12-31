@@ -2082,6 +2082,10 @@ const currentDisplayName =
                                     liveQuestion={liveQuestion}
                                     markUserMessages
                                     starSessionId={selectedSession.sessionId}
+                                    pinOverlordId={selectedSession.isArchived ? undefined : selectedSession.overlordId}
+                                    views={selectedSession.views}
+                                    roomAnswers={room?.answers}
+                                    roomCwd={room?.cwd}
                                     progressCards={progressCards}
                                     progressSessionId={selectedSession.sessionId}
                                   />
@@ -2602,7 +2606,8 @@ const currentDisplayName =
                     <div className={styles.contextViews}>
                       {!selectedSession?.isArchived && (
                         <ViewStack views={selectedSession?.views} overlordId={selectedSession?.overlordId} onSend={sendViewPrompt} headClassName={styles.contextLabel}
-                          pins={selectedSession?.pins} progress={dockProgressCards} sessionId={selectedSession?.sessionId} />
+                          pins={selectedSession?.pins} progress={dockProgressCards} sessionId={selectedSession?.sessionId}
+                          roomAnswers={room?.answers} roomCwd={room?.cwd} roomSessions={room?.sessions} />
                       )}
                     </div>
                     {contextPanel}

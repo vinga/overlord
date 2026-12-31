@@ -176,6 +176,17 @@
 .stagesNote { margin-top: 7px; font-size: 12.5px; line-height: 1.45; color: rgba(255, 255, 255, 0.8); }
 
 /* Markdown */
+/* Its title is the text's first line: one line is enough, the body repeats it. */
+.card[data-answer] .toggle { flex-wrap: nowrap; }
+.card[data-answer] .title { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The tag, the window icon and × leave no room for the date; the body has it. */
+.card[data-answer] .summary { display: none; }
+.level { display: flex; align-items: center; flex: none; padding: 0 2px; }
+.loading { padding-top: 8px; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); }
+.retry { all: unset; color: #93c5fd; cursor: pointer; text-decoration: underline; }
+.retry:focus-visible { outline: 2px solid #60a5fa; }
+/* A pinned answer: the conversation's own text style (.markdownContent). */
+.answer { padding-top: 8px; overflow-x: auto; color: rgba(255, 255, 255, 0.92); }
 .markdown { padding-top: 6px; font-size: 13px; line-height: 1.5; color: rgba(255, 255, 255, 0.9); overflow-x: auto; }
 .markdown :global(p) { margin: 0 0 6px; }
 .markdown :global(ul), .markdown :global(ol) { margin: 0 0 6px; padding-left: 18px; }
