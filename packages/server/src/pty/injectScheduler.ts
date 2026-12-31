@@ -26,6 +26,10 @@ export function computeFirstEnterDelay(text: string, extraEnter: boolean, autoSe
 
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
+
+export function bracketedPaste(text: string): string {
+  return PASTE_START + text.split(PASTE_END).join('') + PASTE_END;
+}
 /** Above this many bytes, unbracketed text can straddle a tty read. */
 const BRACKET_MIN_BYTES = 512;
 
@@ -41,7 +45,7 @@ const BRACKET_MIN_BYTES = 512;
 export function bracketForPty(text: string, extraEnter: boolean): string {
   if (extraEnter) return text;
   if (!text.includes('\n') && Buffer.byteLength(text) <= BRACKET_MIN_BYTES) return text;
-  return PASTE_START + text.split(PASTE_END).join('') + PASTE_END;
+  return bracketedPaste(text);
 }
 
 /**

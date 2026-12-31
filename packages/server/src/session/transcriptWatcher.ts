@@ -12,6 +12,7 @@ import { closeOrRemoveReplaced, linkPtyToOvr } from './sessionEventHandlers.js';
 import { log } from '../logger.js';
 import { flushProgressNotifications } from './progressNotify.js';
 import { scheduleInject, shouldUseExtraEnter } from '../pty/injectScheduler.js';
+import { deliverToCodex } from '../pty/codexDelivery.js';
 import { readGridText } from '../pty/screenGrid.js';
 
 export interface TranscriptWatcherContext {
@@ -347,6 +348,11 @@ export function startTranscriptWatcher(ctx: TranscriptWatcherContext): void {
       inject: (session, text) => {
         const ptyId = ctx.sessionCtx.ovrToPty.get(session.overlordId ?? session.sessionId);
         if (!ptyId || !ctx.ptyManager.has(ptyId)) return false;
+        if (session.provider === 'codex') {
+          deliverToCodex({ stateManager: ctx.stateManager, ptyManager: ctx.ptyManager, ovrToPty: ctx.sessionCtx.ovrToPty },
+            session, ptyId, text, ctx.broadcastRaw);
+          return true;
+        }
         scheduleInject(
           (data) => { try { return ctx.ptyManager.write(ptyId, data); } catch { return false; } },
           () => ctx.ptyManager.has(ptyId),

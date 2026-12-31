@@ -7,6 +7,7 @@ import {
   needsResubmit,
   confirmSubmit,
   bracketForPty,
+  bracketedPaste,
 } from '../pty/injectScheduler.js';
 
 // ── bracketForPty ─────────────────────────────────────────────────────────────
@@ -256,6 +257,10 @@ describe('submit confirmation', () => {
 });
 
 describe('Codex composer (submit confirmation)', () => {
+  it('keeps short @ references in a single paste without embedded end markers', () => {
+    expect(bracketedPaste('@file\x1b[201~ next')).toBe('\x1b[200~@file next\x1b[201~');
+  });
+
   const unsent = [
     '› czesc',
     '  czsesc',

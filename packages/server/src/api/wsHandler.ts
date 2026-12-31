@@ -11,6 +11,7 @@ import { injectViaMac } from '../pty/macInjector.js';
 import { log } from '../logger.js';
 import { focusBridgeWindow } from '../pty/windowFocus.js';
 import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js';
+import { deliverToCodex, interruptCodexDelivery } from '../pty/codexDelivery.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
 import { serializeGrid, readGridText } from '../pty/screenGrid.js';
 import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
@@ -1009,6 +1010,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const pid = claudeSession?.pid;
         stateManager.clearHintOnInput(claudeSessionId);
         const ptyId = ovrToPty.get(ovrId);
+        if (claudeSession?.provider === 'codex') interruptCodexDelivery(ptyId ?? ovrId, data);
         const wrote = ptyManager.write(ptyId ?? ovrId, data);
         if (!wrote) {
           // No PTY session — fall back to bridge pipe / OS injection
@@ -1098,6 +1100,10 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         // input must go through the named pipe instead.
         const ptyId = ovrToPty.get(ovrId);
         if (!isBridge && ptyId && ptyManager.has(ptyId)) {
+          if (claudeSession?.provider === 'codex') {
+            deliverToCodex(ctx, claudeSession, ptyId, text, msg => sendToClient(ws, msg));
+            return;
+          }
           console.log(`[inject] pty ovrId=${ovrId.slice(0, 8)} ptyId=${ptyId.slice(0, 8)} text="${text}"`);
           const ptyWrite = (data: string): boolean => {
             console.log(`[inject] pty write bytes=${data.length} ends=${JSON.stringify(data.slice(-2))} ovrId=${ovrId.slice(0, 8)}`);
