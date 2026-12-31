@@ -1,4 +1,5 @@
-import { execSync } from 'child_process';
+import { execFile, execSync } from 'child_process';
+import { promisify } from 'util';
 
 /**
  * Whole-subtree process termination.
@@ -120,6 +121,60 @@ export function startedBefore(pid: number, refPid: number): boolean {
   const b = started.get(refPid);
   if (a === undefined || b === undefined) return false;
   return a < b;
+}
+
+/** What Windows tells about a process. Times are epoch ms. */
+export interface WindowsProcess {
+  startedAt: number;
+  commandLine: string;
+  /** Start time of the process that spawned it; null when that one is gone. */
+  parentStartedAt: number | null;
+}
+
+/** Look up several pids in one PowerShell run. Pids that are gone are left out;
+ *  rejects when Windows cannot be asked. */
+export async function queryWindowsProcesses(pids: number[]): Promise<Map<number, WindowsProcess>> {
+  const wanted = pids.filter(p => Number.isInteger(p) && p > 1);
+  if (wanted.length === 0) return new Map();
+  const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
+$ms={param($d) if($d){([DateTimeOffset]$d).ToUnixTimeMilliseconds()}else{0}}
+$all=@{}; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine | ForEach-Object { $all[[int]$_.ProcessId]=$_ }
+foreach($id in @(${wanted.join(',')})){ $p=$all[$id]; if($p){ $q=$all[[int]$p.ParentProcessId]; $pt=0; if($q){$pt=& $ms $q.CreationDate}
+$c=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$p.CommandLine)); [Console]::Out.WriteLine("$id|$(& $ms $p.CreationDate)|$pt|$c") } }`;
+  const { stdout } = await promisify(execFile)(
+    'powershell',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { encoding: 'utf8', timeout: 15_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+  );
+  const out = new Map<number, WindowsProcess>();
+  for (const line of stdout.split('\n')) {
+    const [pid, started, parent, cmd] = line.trim().split('|');
+    if (cmd === undefined || !Number(pid)) continue;
+    out.set(Number(pid), {
+      startedAt: Number(started),
+      parentStartedAt: Number(parent) || null,
+      commandLine: Buffer.from(cmd, 'base64').toString('utf8'),
+    });
+  }
+  return out;
+}
+
+export type OrphanVerdict = 'kill' | 'recycled' | 'owned' | 'wait';
+
+/**
+ * What to do with a live pid of the previous server's heartbeat, last written at
+ * `writtenAtMs` (the server was alive then, so its PTYs had started by then).
+ * - `recycled`: started after that, so the number belongs to another program now.
+ * - `owned`: the process that spawned it still runs. A second server was started by
+ *   mistake; its sessions are not orphans.
+ * - `kill`: carries our marker.
+ * - `wait`: ours by the record, but unmarked (Codex, Antigravity) or unreadable.
+ */
+export function judgeWindowsOrphan(p: WindowsProcess, writtenAtMs: number): OrphanVerdict {
+  if (!p.startedAt) return 'wait';
+  if (p.startedAt > writtenAtMs + 2_000) return 'recycled';
+  if (p.parentStartedAt !== null && p.parentStartedAt <= p.startedAt) return 'owned';
+  return p.commandLine.includes(OVR_MARKER) ? 'kill' : 'wait';
 }
 
 function signal(pid: number, sig: NodeJS.Signals): void {

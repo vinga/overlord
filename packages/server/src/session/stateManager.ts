@@ -870,7 +870,11 @@ export class StateManager {
     const transcript = transcriptPath ? readTranscriptState(transcriptPath) : undefined;
     const slug = transcriptPath ? readSlug(transcriptPath) : undefined;
 
-    let transcriptState = transcript?.state ?? existingSession?.state ?? 'waiting';
+    // No transcript yet (nothing typed so far): a record loaded as closed says
+    // nothing about the process that now reports in under its sid.
+    const knownState = existingSession?.state === 'closed' && pid > 0 && existingSession.pid !== pid
+      ? undefined : existingSession?.state;
+    let transcriptState = transcript?.state ?? knownState ?? 'waiting';
     // An open turn belongs to the process that was running it. One killed
     // mid-turn (a restart) leaves the turn open in the transcript for good; the
     // resumed process starts idle and must not show as working.

@@ -3,7 +3,8 @@
 # macOS / Linux: bash 3.2+, python3 (to detach) and lsof.
 # Windows (Git Bash): powershell (to detach), netstat and taskkill. Windows has
 # no signals, so the old server is force-killed and auto-resume works from the
-# live-pty.json heartbeat, as after a crash.
+# live-pty.json heartbeat, as after a crash. With "Keep sessions running across
+# server restarts" on, sessions live in the PTY host, which is not in that tree.
 #
 # The one way to restart. Safe to run from a session embedded in Overlord:
 # stopping the server kills every embedded PTY and its whole process tree, so

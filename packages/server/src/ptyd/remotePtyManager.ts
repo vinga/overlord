@@ -5,9 +5,22 @@ import { PtyManager, prepareSharedAgentFolder } from '../pty/ptyManager.js';
 import type { ClaudeAuthMode } from '../pty/claudeAuth.js';
 import { sessionStore } from '../session/sessionStore.js';
 import {
-  codeVersion, hostEntry, hostLogPath, onMessages, send, socketPath,
+  codeVersion, hostEntry, hostLogPath, onMessages, pipeKey, send, socketPath,
   type FromHost, type HostPty, type ToHost,
 } from './protocol.js';
+import { startWindowsHost } from './windowsHost.js';
+
+const WINDOWS = process.platform === 'win32';
+/** How long a started host gets to answer. */
+const START_WAIT_MS = WINDOWS ? 20_000 : 5_000;
+
+/** Connect and, on Windows, show the key. */
+function dial(): net.Socket {
+  const key = pipeKey();
+  const sock = net.connect(socketPath());
+  if (key !== null) sock.once('connect', () => send(sock, { t: 'auth', key }));
+  return sock;
+}
 
 /**
  * PtyManager whose terminals live in the PTY host (ptyd), not in this process.
@@ -33,11 +46,17 @@ export class RemotePtyManager extends PtyManager {
     try {
       await m.open();
     } catch {
-      startHost();
+      const envFile = await startHost();
       let lastErr: unknown;
-      for (let i = 0; i < 50; i++) {
-        await new Promise(r => setTimeout(r, 100));
-        try { await m.open(); return m; } catch (err) { lastErr = err; }
+      const end = Date.now() + START_WAIT_MS;
+      try {
+        while (Date.now() < end) {
+          await new Promise(r => setTimeout(r, 100));
+          try { await m.open(); return m; } catch (err) { lastErr = err; }
+        }
+      } finally {
+        // The host deletes it on start; this is for one that never got there.
+        if (envFile) fs.rmSync(envFile, { force: true });
       }
       throw new Error(`PTY host did not start: ${(lastErr as Error)?.message ?? 'unknown'} (log: ${hostLogPath()})`);
     }
@@ -46,9 +65,11 @@ export class RemotePtyManager extends PtyManager {
 
   private open(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const sock = net.connect(socketPath());
+      const sock = dial();
       let settled = false;
-      sock.once('error', (err) => { if (!settled) { settled = true; reject(err); } });
+      const fail = (err: Error) => { if (!settled) { settled = true; reject(err); } };
+      sock.on('error', fail);
+      sock.once('close', () => fail(new Error('the PTY host closed the connection')));
       onMessages<FromHost>(sock, (msg) => {
         if (msg.t === 'hello' && !settled) {
           settled = true;
@@ -91,6 +112,7 @@ export class RemotePtyManager extends PtyManager {
     this.sock = null;
     if (this.closing) return;
     console.warn('[ptyd] connection to the PTY host lost — its sessions have ended');
+    this.emit('host-lost'); // before the exits: the live set is still known
     for (const id of [...this.live.keys()]) {
       this.live.delete(id);
       this.emit('exit', id, 1);
@@ -107,7 +129,7 @@ export class RemotePtyManager extends PtyManager {
 
   override spawn(sessionId: string, cwd: string, cols: number, rows: number, args: string[] = [], executable?: string, _retryCount = 0, authMode?: ClaudeAuthMode): void {
     if (!this.sock) {
-      this.emit('error', sessionId, 'PTY host is not connected');
+      this.emit('error', sessionId, 'The PTY host has stopped. Restart the Overlord server to start it again.');
       return;
     }
     // Resolved here: the host has no session store.
@@ -174,13 +196,20 @@ export class RemotePtyManager extends PtyManager {
   }
 }
 
-/** Start the host detached, with this server's node and tsx flags. */
-function startHost(): void {
+/** Start the host detached, with this server's node and tsx flags. Windows:
+ *  returns the environment file to clean up. */
+async function startHost(): Promise<string | undefined> {
   const log = fs.openSync(hostLogPath(), 'a');
   fs.writeSync(log, `==== ptyd start ${new Date().toISOString()} ====\n`);
   const env = { ...process.env };
   // A server started inside a Claude session must not pass its markers on.
   delete env.CLAUDE_CODE_CHILD_SESSION; delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
+  if (WINDOWS) {
+    fs.closeSync(log);
+    const { pid, envFile } = await startWindowsHost(env, hostLogPath());
+    console.log(`[ptyd] started PTY host pid ${pid}`);
+    return envFile;
+  }
   const child = spawnProcess(process.execPath, [...process.execArgv, hostEntry()], {
     detached: true,
     stdio: ['ignore', log, log],
@@ -190,19 +219,26 @@ function startHost(): void {
   child.unref();
   fs.closeSync(log);
   console.log(`[ptyd] started PTY host pid ${child.pid}`);
+  return undefined;
 }
 
 /** Setting off but a host is still running (it was on before): end it, so its
  *  sessions do not run on unseen. Auto-resume brings them back in-process. */
 export async function stopStrayHost(): Promise<boolean> {
-  if (!fs.existsSync(socketPath())) return false;
+  // Windows: no file to look for, the connection attempt fails at once instead.
+  if (!WINDOWS && !fs.existsSync(socketPath())) return false;
   return new Promise((resolve) => {
-    const sock = net.connect(socketPath());
-    sock.once('error', () => resolve(false));
+    const sock = dial();
+    let stopping = false;
+    sock.on('error', () => resolve(stopping));
+    sock.once('close', () => resolve(stopping));
     onMessages<FromHost>(sock, (msg) => {
       if (msg.t !== 'hello') return;
+      stopping = true;
       send(sock, { t: 'stop' });
-      setTimeout(() => { sock.destroy(); resolve(true); }, 300);
+      // Windows: wait for the sessions' processes to be gone (the host exits
+      // then), or the resume that follows takes them for live ones.
+      setTimeout(() => { sock.destroy(); resolve(true); }, WINDOWS ? 20_000 : 300).unref();
     });
   });
 }

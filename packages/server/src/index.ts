@@ -33,7 +33,7 @@ import { sessionStore } from './session/sessionStore.js';
 import { globalSettingsStore } from './session/globalSettingsStore.js';
 import { installStopSpeechOnMute } from './speech/stopAgentSpeech.js';
 import { writeLiveAtShutdown, mergeForShutdown, readLiveAtShutdown, clearLiveAtShutdown, writeLivePtyHeartbeat, touchLivePtyHeartbeat, clearLivePtyHeartbeat, consumeLivePtyFallback, type LiveAtShutdownEntry, type LivePtyEntry } from './session/liveAtShutdownStore.js';
-import { reapPreviousInstance } from './session/bootReaper.js';
+import { reapPreviousInstance, reapPreviousInstanceWindows } from './session/bootReaper.js';
 import { clearJiraTitleCache } from './session/jiraTitleCache.js';
 import { artifactStore } from './artifacts/artifactStore.js';
 import { ArtifactWatcher } from './artifacts/artifactWatcher.js';
@@ -111,8 +111,8 @@ app.use(express.static(clientDist));
 // PTY session manager. With `persistentPtys` the terminals live in the PTY
 // host (ptyd) and survive this process; otherwise in-process, as always.
 // `OVERLORD_PTYD=1|0` overrides the setting.
-const wantPtyd = process.platform !== 'win32' && (process.env.OVERLORD_PTYD === '1'
-  || (process.env.OVERLORD_PTYD !== '0' && !!globalSettingsStore.get().persistentPtys));
+const wantPtyd = process.env.OVERLORD_PTYD === '1'
+  || (process.env.OVERLORD_PTYD !== '0' && !!globalSettingsStore.get().persistentPtys);
 let ptyManager: PtyManager;
 if (wantPtyd) {
   try {
@@ -178,6 +178,18 @@ for (const p of remotePty?.adopted ?? []) {
   // A full-screen TUI repaints on SIGWINCH; same size twice would not send one.
   const { id, cols, rows } = p;
   setTimeout(() => { ptyManager.resize(id, cols, Math.max(2, rows - 1)); ptyManager.resize(id, cols, rows); }, 1500).unref();
+}
+
+// Windows: clear what a crashed server left behind before anything looks at the
+// sessions — an orphan still closing would pass for a live session, and the
+// resume set would be dropped with it.
+let recycledPids: ReadonlySet<number> = new Set();
+if (process.platform === 'win32') {
+  try {
+    recycledPids = (await reapPreviousInstanceWindows({ keepPids: adoptedPids })).recycled;
+  } catch (err) {
+    console.warn('[boot-reap] failed:', (err as Error).message);
+  }
 }
 
 // PTY host status (Settings, `ovr ptyd status`) and an explicit stop.
@@ -944,7 +956,7 @@ try {
 // dead, consumeLivePtyFallback's "every recorded pid is dead" guard holds and
 // those sessions auto-resume instead of being abandoned alongside a leaked
 // process tree. Reads the heartbeat without consuming it.
-// Codex / OpenCode sessions the PTY host kept running: the server learns
+// Codex / OpenCode sessions and shells the PTY host kept running: the server learns
 // they are live from the spawn path (reviveManagedProviderSession), which an
 // adopted PTY never went through — without this they show as closed.
 for (const p of remotePty?.adopted ?? []) {
@@ -953,6 +965,8 @@ for (const p of remotePty?.adopted ?? []) {
   if (s && isManagedProvider(s.provider) && s.state === 'closed') {
     stateManager.reviveManagedProviderSession(s.sessionId, p.pid);
   }
+  // A plain shell was just revived from its history log as an ended one.
+  if (s?.sessionType === 'raw') stateManager.reviveRawToWorking(s.sessionId, p.pid);
   if (s?.provider === 'antigravity' && !s.transcriptPath) {
     scheduleAntigravityTranscriptCapture(stateManager, s.sessionId);
   }
@@ -983,7 +997,8 @@ try {
 const autoResumeOn = (): boolean =>
   globalSettingsStore.get().autoResumeOnRestart || process.env.OVERLORD_AUTO_RESUME === '1';
 const fromCapture = readLiveAtShutdown();
-const fromHeartbeat = consumeLivePtyFallback();
+// A session the PTY host kept is alive on purpose: it must not void the rest.
+const fromHeartbeat = consumeLivePtyFallback(new Set([...recycledPids, ...adoptedPids]));
 const liveAtShutdown: LiveAtShutdownEntry[] | null = fromCapture === null && fromHeartbeat === null
   ? null
   // Sessions still running in the PTY host need no resume.
@@ -1056,6 +1071,15 @@ function flushLivePtyHeartbeat(): void {
   }
 }
 setInterval(flushLivePtyHeartbeat, 15_000).unref();
+
+// The PTY host died or was stopped: every session ends at once, and the next
+// heartbeat would record an empty set. Keep the list for the next start.
+remotePty?.on('host-lost', () => {
+  const live = buildLivePtyEntries().map(({ ovrId, sessionId }) => ({ ovrId, sessionId }));
+  const all = mergeForShutdown(live, autoResumeOn() ? pendingResumeEntries(liveAtShutdown) : []);
+  if (all.length > 0) writeLiveAtShutdown(all);
+  console.log(`[ptyd] saved ${all.length} session(s) for auto-resume on the next start`);
+});
 
 // Delete overlord-session files whose transcripts are missing or untouched
 // for >2 days. Protected: every record hydrated into stateManager on boot

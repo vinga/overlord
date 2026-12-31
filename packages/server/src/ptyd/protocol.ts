@@ -6,7 +6,8 @@ import { fileURLToPath } from 'url';
 import type { Socket } from 'net';
 
 /**
- * PTY host ("ptyd") wire protocol: one JSON object per line over a unix socket.
+ * PTY host ("ptyd") wire protocol: one JSON object per line over a unix socket
+ * (a named pipe on Windows).
  * The host owns the sessions' terminals so a server restart does not end them
  * (see docs/session-lifecycle.md, "PTY host").
  */
@@ -23,6 +24,8 @@ export interface HostPty {
 }
 
 export type ToHost =
+  /** Windows: must come first, the host says nothing before it. */
+  | { t: 'auth'; key: string }
   | { t: 'hello'; version: string }
   | { t: 'spawn'; id: string; cwd: string; cols: number; rows: number; args: string[]; executable?: string; authMode?: string }
   | { t: 'write'; id: string; data: string }
@@ -42,22 +45,48 @@ export type FromHost =
 /** Output kept per PTY for replay after a server restart. */
 export const HOST_BUFFER_MAX = 512 * 1024;
 
+const WINDOWS = process.platform === 'win32';
+
 export function overlordDir(): string {
-  return path.join(process.env.HOME ?? os.homedir(), '.claude', 'overlord');
+  // Windows: HOME is there only when started from Git Bash; the address below
+  // must not depend on that.
+  const home = (WINDOWS ? process.env.USERPROFILE : process.env.HOME) ?? os.homedir();
+  return path.join(home, '.claude', 'overlord');
 }
 export function socketPath(): string {
-  return process.env.OVERLORD_PTYD_SOCKET ?? path.join(overlordDir(), 'ptyd.sock');
+  if (process.env.OVERLORD_PTYD_SOCKET) return process.env.OVERLORD_PTYD_SOCKET;
+  if (!WINDOWS) return path.join(overlordDir(), 'ptyd.sock');
+  // Pipe names are machine-wide: one per user profile.
+  const id = crypto.createHash('sha1').update(path.resolve(overlordDir()).toLowerCase()).digest('hex').slice(0, 12);
+  return `\\\\.\\pipe\\overlord-ptyd-${id}`;
 }
 export function hostLogPath(): string {
-  return '/tmp/overlord-ptyd.log';
+  return WINDOWS ? path.join(os.tmpdir(), 'overlord-ptyd.log') : '/tmp/overlord-ptyd.log';
+}
+
+/** Windows: secret both sides read from the user's profile. A pipe has no file
+ *  mode to keep other accounts out. Null elsewhere: the socket file is 0600. */
+export function pipeKey(): string | null {
+  if (!WINDOWS) return null;
+  const file = path.join(overlordDir(), 'ptyd.key');
+  try {
+    fs.mkdirSync(overlordDir(), { recursive: true });
+    fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+  return fs.readFileSync(file, 'utf8').trim();
 }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const entry = (name: string): string => {
+  const ts = path.join(HERE, `${name}.ts`);
+  return fs.existsSync(ts) ? ts : path.join(HERE, `${name}.js`);
+};
 /** The host's entry file (run with the server's own node + tsx flags). */
-export function hostEntry(): string {
-  const ts = path.join(HERE, 'host.ts');
-  return fs.existsSync(ts) ? ts : path.join(HERE, 'host.js');
-}
+export const hostEntry = (): string => entry('host');
+/** Its entry on Windows, see hostMain.ts. */
+export const hostMainEntry = (): string => entry('hostMain');
 
 /** Hash of the code the host runs. A server newer than its host says so in
  *  Settings: only a host restart (which ends the sessions) picks it up. */

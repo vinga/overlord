@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
+import { judgeWindowsOrphan, type WindowsProcess } from '../pty/processTree.js';
 
 // liveAtShutdownStore resolves its paths from os.homedir() at module load, so
 // each test gets an isolated fake home (via $HOME) and a fresh import. Without
@@ -58,7 +59,7 @@ afterEach(() => {
 });
 
 describe('reapPreviousInstance', () => {
-  // Windows: isOverlordPtyProcess asks `ps`, which is not there, so nothing is reaped.
+  // Windows has its own reaper, tested below.
   it.skipIf(process.platform === 'win32')('kills an orphan whose cmdline carries the marker and sid', async () => {
     const { reapPreviousInstance } = await loadReaper();
     const sid = 'aaaaaaaa-1111-2222-3333-444444444444';
@@ -121,5 +122,86 @@ describe('reapPreviousInstance', () => {
     writeHeartbeat([{ ovrId: 'ovr-self', sessionId: 'self', pid: process.pid }]);
     expect(reapPreviousInstance()).toBe(0);
     expect(alive(process.pid)).toBe(true);
+  });
+});
+
+describe('judgeWindowsOrphan', () => {
+  const at = 1_800_000_000_000;
+  const p = (over: Partial<WindowsProcess> = {}): WindowsProcess => ({
+    startedAt: at - 60_000, parentStartedAt: null, commandLine: 'claude.exe --resume sid --name ___OVR:pty-1', ...over,
+  });
+  it('kills only a marked process whose server is gone', () => {
+    expect(judgeWindowsOrphan(p(), at)).toBe('kill');
+    expect(judgeWindowsOrphan(p({ commandLine: 'codex.exe resume x' }), at)).toBe('wait');
+    expect(judgeWindowsOrphan(p({ commandLine: '' }), at)).toBe('wait');
+    expect(judgeWindowsOrphan(p({ startedAt: 0 }), at)).toBe('wait');
+  });
+  it('leaves a process whose server still runs, and a number taken over later', () => {
+    expect(judgeWindowsOrphan(p({ parentStartedAt: at - 90_000 }), at)).toBe('owned');
+    // The parent's number was reused after the session started: the parent is gone.
+    expect(judgeWindowsOrphan(p({ parentStartedAt: at - 1_000 }), at)).toBe('kill');
+    expect(judgeWindowsOrphan(p({ startedAt: at + 60_000 }), at)).toBe('recycled');
+  });
+});
+
+// Real processes. A session is started by a stand-in server that then exits.
+describe.runIf(process.platform === 'win32')('reapPreviousInstanceWindows', () => {
+  const orphans: number[] = [];
+  afterEach(() => { for (const pid of orphans.splice(0)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } });
+
+  async function spawnOrphan(marker: string, lifeMs = 60_000): Promise<{ pid: number; child: number }> {
+    const session = `const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},${lifeMs})'],{stdio:'ignore'});`
+      + `require('fs').writeFileSync(process.argv[1],process.pid+' '+c.pid);setTimeout(()=>{},${lifeMs})`;
+    const file = path.join(HOME, `pids-${orphans.length}`);
+    const server = `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(session)},${JSON.stringify(file)},${JSON.stringify(marker)}],{stdio:'ignore',detached:true}).unref()`;
+    await new Promise(r => spawn(process.execPath, ['-e', server], { stdio: 'ignore' }).on('exit', r));
+    while (!fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(' ')) await settle(50);
+    const [pid, child] = fs.readFileSync(file, 'utf8').split(' ').map(Number);
+    orphans.push(pid, child);
+    return { pid, child };
+  }
+
+  it('kills an orphan with its child, leaves the rest, and the set can be resumed', async () => {
+    const { reapPreviousInstanceWindows } = await loadReaper();
+    const { consumeLivePtyFallback } = await import('../session/liveAtShutdownStore.js');
+    const ours = await spawnOrphan('--name ___OVR:pty-test');
+    writeHeartbeat([{ ovrId: 'ovr-a', sessionId: 'sid-a', pid: ours.pid }]);
+    expect((await reapPreviousInstanceWindows()).reaped).toBe(1);
+    expect(alive(ours.pid)).toBe(false);
+    expect(alive(ours.child)).toBe(false);
+    expect(consumeLivePtyFallback()).toEqual([{ ovrId: 'ovr-a', sessionId: 'sid-a' }]);
+  });
+
+  it('never kills an unmarked process, and waits for one that closes by itself', async () => {
+    const { reapPreviousInstanceWindows } = await loadReaper();
+    const stays = await spawnOrphan('codex');
+    writeHeartbeat([{ ovrId: 'ovr-a', sessionId: 'sid-a', pid: stays.pid }]);
+    expect((await reapPreviousInstanceWindows({ waitMs: 300 })).reaped).toBe(0);
+    expect(alive(stays.pid)).toBe(true);
+    setTimeout(() => process.kill(stays.pid, 'SIGKILL'), 1000);
+    await reapPreviousInstanceWindows({ waitMs: 60_000, query: () => Promise.reject(new Error('no answer')) });
+    expect(alive(stays.pid)).toBe(false);
+  });
+
+  it('leaves a session of a server that still runs, and a number taken over later', async () => {
+    const { reapPreviousInstanceWindows } = await loadReaper();
+    const p = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)', '--', '___OVR:pty-test'], { stdio: 'ignore' });
+    spawned.push(p);
+    await settle(300);
+    const entry = [{ ovrId: 'ovr-a', sessionId: 'sid-a', pid: p.pid! }];
+    writeHeartbeat(entry);
+    expect(await reapPreviousInstanceWindows({ waitMs: 100 })).toEqual({ reaped: 0, recycled: new Set() });
+    const before = new Date(Date.now() - 60_000);
+    fs.utimesSync(heartbeatFile(), before, before);
+    expect(await reapPreviousInstanceWindows({ waitMs: 100 })).toEqual({ reaped: 0, recycled: new Set([p.pid]) });
+    expect(alive(p.pid!)).toBe(true);
+  });
+
+  it('asks Windows nothing when no recorded process is alive', async () => {
+    const { reapPreviousInstanceWindows } = await loadReaper();
+    const query = vi.fn();
+    writeHeartbeat([{ ovrId: 'ovr-a', sessionId: 'sid-a', pid: 2_147_483_646 }]);
+    expect((await reapPreviousInstanceWindows({ query })).reaped).toBe(0);
+    expect(query).not.toHaveBeenCalled();
   });
 });

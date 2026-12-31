@@ -185,6 +185,12 @@ describe('live-pty heartbeat', () => {
     expect(fs.existsSync(heartbeatFile())).toBe(false);
   });
 
+  it('counts a pid another program has taken over as dead', async () => {
+    const { writeLivePtyHeartbeat, consumeLivePtyFallback } = await loadStore();
+    writeLivePtyHeartbeat([{ ovrId: 'ovr-b', sessionId: 'sid-b', pid: process.pid }]);
+    expect(consumeLivePtyFallback(new Set([process.pid]))).toEqual([{ ovrId: 'ovr-b', sessionId: 'sid-b' }]);
+  });
+
   it('accepts a same-boot heartbeat when every recorded pid is dead', async () => {
     const { writeLivePtyHeartbeat, consumeLivePtyFallback } = await loadStore();
     writeLivePtyHeartbeat([{ ovrId: 'ovr-a', sessionId: 'sid-a', pid: DEAD_PID }]);

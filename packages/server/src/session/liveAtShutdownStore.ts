@@ -163,6 +163,11 @@ export function readLivePtyEntries(): LivePtyEntry[] {
   }
 }
 
+/** When the previous server was last known alive (the heartbeat's mtime), or null. */
+export function livePtyHeartbeatAt(): number | null {
+  try { return fs.statSync(HEARTBEAT_FILE).mtimeMs; } catch { return null; }
+}
+
 export function isPidAlive(pid: number): boolean {
   if (!pid || pid <= 0) return false;
   try {
@@ -183,8 +188,10 @@ export function isPidAlive(pid: number): boolean {
  *     child is dead) OR every recorded pid is dead (kill -9 on this boot).
  *     Either way no orphaned PTY child is still running, so resuming cannot
  *     duplicate a live session.
+ *
+ * `recycledPids`: alive, but proven to be another program by now; counted as dead.
  */
-export function consumeLivePtyFallback(): LiveAtShutdownEntry[] | null {
+export function consumeLivePtyFallback(recycledPids: ReadonlySet<number> = new Set()): LiveAtShutdownEntry[] | null {
   let raw: { updatedAt?: unknown; entries?: unknown };
   let writtenAtMs: number;
   try {
@@ -211,7 +218,7 @@ export function consumeLivePtyFallback(): LiveAtShutdownEntry[] | null {
   const bootedAtMs = Date.now() - os.uptime() * 1000;
   const preBoot = writtenAtMs < bootedAtMs;
   if (!preBoot) {
-    const alive = entries.filter(e => isPidAlive(e.pid));
+    const alive = entries.filter(e => isPidAlive(e.pid) && !recycledPids.has(e.pid));
     if (alive.length > 0) {
       console.log(`[live-pty] ignoring heartbeat: ${alive.length} recorded PTY child(ren) still alive — server died but sessions did not`);
       return null;

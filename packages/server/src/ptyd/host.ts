@@ -1,10 +1,12 @@
+import { execFileSync } from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
 import { PtyManager } from '../pty/ptyManager.js';
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
 import type { ClaudeAuthMode } from '../pty/claudeAuth.js';
 import {
-  HOST_BUFFER_MAX, codeVersion, onMessages, send, socketPath,
+  HOST_BUFFER_MAX, codeVersion, onMessages, pipeKey, send, socketPath,
   type FromHost, type HostPty, type ToHost,
 } from './protocol.js';
 
@@ -15,6 +17,8 @@ import {
  */
 
 const VERSION = codeVersion();
+const WINDOWS = process.platform === 'win32';
+const KEY = pipeKey();
 const manager = new PtyManager();
 const ptys = new Map<string, HostPty>();
 let client: net.Socket | null = null;
@@ -76,7 +80,7 @@ function handle(msg: ToHost): void {
     }
     case 'stop':
       console.log('[ptyd] stop requested — ending every session');
-      manager.killAll();
+      endAll();
       ptys.clear();
       exit();
       break;
@@ -86,28 +90,66 @@ function handle(msg: ToHost): void {
   }
 }
 
+/** End every session. Windows: closing the terminal leaves the processes below
+ *  it (MCP servers) running, so their trees are killed first, in one call. */
+function endAll(): void {
+  const pids = [...ptys.values()].map(p => p.pid).filter(Boolean);
+  if (WINDOWS && pids.length > 0) {
+    try {
+      execFileSync('taskkill', ['/F', '/T', ...pids.flatMap(p => ['/PID', String(p)])], { stdio: 'ignore', windowsHide: true, timeout: 20_000 });
+    } catch { /* some were already gone */ }
+  }
+  manager.killAll();
+}
+
+function isKey(given: unknown): boolean {
+  if (KEY === null) return true;
+  const a = Buffer.from(String(given)), b = Buffer.from(KEY);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 const server = net.createServer((sock) => {
+  let admitted = KEY === null;
+  if (admitted) admit(sock);
+  onMessages<ToHost>(sock, (msg) => {
+    if (admitted) { handle(msg); return; }
+    if (msg.t !== 'auth' || !isKey(msg.key)) {
+      console.warn('[ptyd] refused a connection without the right key');
+      sock.destroy();
+      return;
+    }
+    admitted = true;
+    admit(sock);
+  });
+  sock.on('close', () => { if (client === sock) client = null; });
+  sock.on('error', () => { /* close follows */ });
+});
+
+function admit(sock: net.Socket): void {
   if (client) {
     console.log('[ptyd] a newer server connected — dropping the old connection');
     client.destroy();
   }
   client = sock;
   send(sock, { t: 'hello', version: VERSION, pid: process.pid, ptys: [...ptys.values()] });
-  onMessages<ToHost>(sock, handle);
-  sock.on('close', () => { if (client === sock) client = null; });
-  sock.on('error', () => { /* close follows */ });
-});
+}
 
 function exit(): void {
   try { server.close(); } catch { /* closing */ }
-  try { fs.unlinkSync(socketPath()); } catch { /* gone */ }
+  if (!WINDOWS) try { fs.unlinkSync(socketPath()); } catch { /* gone */ }
   process.exit(0);
 }
 
-// A stale socket file from a host that died would make listen() fail.
-try { fs.unlinkSync(socketPath()); } catch { /* none */ }
+server.on('error', (err: NodeJS.ErrnoException) => {
+  // Windows: the pipe name is taken, so a host already runs. Leave it to that one.
+  console.warn(`[ptyd] cannot listen on ${socketPath()}: ${err.code ?? err.message} — exiting`);
+  process.exit(1);
+});
+// A stale socket file from a host that died would make listen() fail. A Windows
+// pipe goes away with its process.
+if (!WINDOWS) try { fs.unlinkSync(socketPath()); } catch { /* none */ }
 server.listen(socketPath(), () => {
-  try { fs.chmodSync(socketPath(), 0o600); } catch { /* best effort */ }
+  if (!WINDOWS) try { fs.chmodSync(socketPath(), 0o600); } catch { /* best effort */ }
   console.log(`[ptyd] pid ${process.pid} listening on ${socketPath()} (code ${VERSION})`);
 });
 
