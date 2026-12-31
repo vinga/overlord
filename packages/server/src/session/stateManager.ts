@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import type { PendingStopAction } from './pendingStop.js';
 import * as path from 'path';
 import * as os from 'os';
-import { execSync } from 'child_process';
+import { exec, execSync } from 'child_process';
 import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
@@ -52,6 +52,28 @@ function sweepOrphanQueryWorkerFiles(): void {
   } catch { /* ignore */ }
 }
 
+const WINDOWS_PROCESS_LIST_CMD = `powershell -NoProfile -EncodedCommand ${Buffer.from(
+  `Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name -EA SilentlyContinue | ForEach-Object { Write-Host "$($_.ProcessId)|$($_.ParentProcessId)|$($_.Name)" }`,
+  'utf16le',
+).toString('base64')}`;
+
+/** `pid|parentPid|name` lines → lookup map. */
+export function parseWindowsProcessList(out: string): Map<number, { parentPid: number; name: string }> {
+  const procMap = new Map<number, { parentPid: number; name: string }>();
+  for (const line of out.split('\n')) {
+    const parts = line.trim().split('|');
+    if (parts.length < 3) continue;
+    const pid = parseInt(parts[0], 10);
+    const parentPid = parseInt(parts[1], 10);
+    if (!isNaN(pid) && !isNaN(parentPid)) procMap.set(pid, { parentPid, name: parts[2].toLowerCase().trim() });
+  }
+  return procMap;
+}
+
+/** Background snapshots on Windows run at most this often: each costs seconds of
+ *  CPU on a busy machine, and new claude pids can arrive in bursts. */
+const PROCESS_SNAPSHOT_MIN_GAP_MS = 15_000;
+
 /**
  * Batch-query all process parent/name info in one OS call, then walk chains in JS.
  * Windows: single `Get-CimInstance Win32_Process` call.
@@ -62,18 +84,7 @@ function getAllProcessInfo(): Map<number, { parentPid: number; name: string }> {
   const procMap = new Map<number, { parentPid: number; name: string }>();
   try {
     if (process.platform === 'win32') {
-      const script = `Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name -EA SilentlyContinue | ForEach-Object { Write-Host "$($_.ProcessId)|$($_.ParentProcessId)|$($_.Name)" }`;
-      const encoded = Buffer.from(script, 'utf16le').toString('base64');
-      const out = execSync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: 'utf-8', timeout: 10000 }).trim();
-      for (const line of out.split('\n')) {
-        const parts = line.trim().split('|');
-        if (parts.length >= 3) {
-          const pid = parseInt(parts[0], 10);
-          const parentPid = parseInt(parts[1], 10);
-          const name = parts[2].toLowerCase().trim();
-          if (!isNaN(pid) && !isNaN(parentPid)) procMap.set(pid, { parentPid, name });
-        }
-      }
+      return parseWindowsProcessList(execSync(WINDOWS_PROCESS_LIST_CMD, { encoding: 'utf-8', timeout: 10000 }));
     } else {
       // macOS/Linux: ps is fast and universally available
       const out = execSync('ps -eo pid,ppid,comm', { encoding: 'utf-8', timeout: 5000 }).trim();
@@ -292,6 +303,9 @@ export class StateManager {
    *  chain of a live pid never changes, so this is resolved at most once per pid
    *  instead of on every addOrUpdate tick. Dropped with the process snapshot. */
   private ideNameByPid = new Map<number, string | null>();
+  /** Windows: session pids whose parent chain is not in the snapshot yet. */
+  private ancestryPendingPids = new Set<number>();
+  private processSnapshotScheduled = false;
   private gitAheadInFlight = false;
   /** Per session: timestamp of the newest message already scanned for view markers. */
   private viewMarkerSeen = new Map<string, number>();
@@ -955,6 +969,8 @@ export class StateManager {
     // Color resolution deferred until after overlordId is computed below
     let color = this.sessionColor(sessionId);
     const ideInfo = this.readIdeInfo(cwd);
+    const ancestryPending = raw.pid > 0 && this.isAncestryPending(raw.pid);
+    if (ancestryPending) this.requestProcessSnapshot(raw.pid);
     // Only tag as IDE if the session process is actually a child of the IDE process
     const isIdeSession = ideInfo != null && raw.pid > 0 && this.isChildOfIde(raw.pid, ideInfo.idePid);
     const ideName = isIdeSession
@@ -1013,7 +1029,8 @@ export class StateManager {
         // But never downgrade while a live PTY is still linked — the PTY link is the
         // authoritative signal that this is an embedded session.
         const hasLivePty = ovrIdForSession ? this.hasLivePtyFn(ovrIdForSession) : false;
-        const stillOverlord = hasLivePty || (raw.pid > 0 && this.isSpawnedByOverlord(raw.pid));
+        // Unknown ancestry keeps the label; applyProcessSnapshot re-checks it.
+        const stillOverlord = hasLivePty || ancestryPending || (raw.pid > 0 && this.isSpawnedByOverlord(raw.pid));
         if (!stillOverlord) {
           sessionType = isIdeSession ? 'ide' : 'plain';
         } else {
@@ -4201,6 +4218,7 @@ export class StateManager {
     const memo = this.ideNameByPid.get(pid);
     if (memo !== undefined) return memo ?? undefined;
     const resolved = this.detectIdeFromProcessChainUncached(pid);
+    if (resolved === undefined && this.ancestryPendingPids.has(pid)) return undefined; // not known yet
     this.ideNameByPid.set(pid, resolved ?? null);
     return resolved;
   }
@@ -4232,6 +4250,85 @@ export class StateManager {
     return false;
   }
 
+  /** Windows only: is a link of this pid's parent chain missing from the snapshot
+   *  and not known to be a dead process? */
+  private isAncestryPending(pid: number): boolean {
+    if (process.platform !== 'win32') return false;
+    let current = pid;
+    for (let i = 0; i < 6 && current > 0; i++) {
+      const info = this.processSnapshot.get(current);
+      if (!info) {
+        const missAt = this.processInfoMisses.get(current);
+        return missAt === undefined || Date.now() - missAt >= 60_000;
+      }
+      if (StateManager.IDE_PROCESS_NAMES[info.name]) return false;
+      current = info.parentPid;
+    }
+    return false;
+  }
+
+  /** Re-read the process list off the main thread and then settle `pid`.
+   *  Single-flight, at most one run per PROCESS_SNAPSHOT_MIN_GAP_MS. */
+  private requestProcessSnapshot(pid: number): void {
+    this.ancestryPendingPids.add(pid);
+    if (this.processSnapshotScheduled) return;
+    this.processSnapshotScheduled = true;
+    const wait = Math.max(0, this.processSnapshotAge + PROCESS_SNAPSHOT_MIN_GAP_MS - Date.now());
+    const timer = setTimeout(() => {
+      // Pids that arrive while the list is being read may be missing from it.
+      const batch = [...this.ancestryPendingPids];
+      exec(WINDOWS_PROCESS_LIST_CMD, { encoding: 'utf-8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+        this.processSnapshotScheduled = false;
+        this.processSnapshotAge = Date.now();
+        const map = err ? undefined : parseWindowsProcessList(stdout);
+        if (map && map.size > 0) this.applyProcessSnapshot(map, batch);
+        const next = this.ancestryPendingPids.values().next().value;
+        if (next !== undefined) this.requestProcessSnapshot(next);
+      });
+    }, wait);
+    timer.unref?.();
+  }
+
+  /** Take over a fresh process list and settle the sessions that waited for it. */
+  private applyProcessSnapshot(map: Map<number, { parentPid: number; name: string }>, batch: number[]): void {
+    this.processSnapshot = map;
+    const now = Date.now();
+    for (const [pid, at] of this.processInfoMisses) {
+      if (now - at >= 60_000) this.processInfoMisses.delete(pid);
+    }
+    for (const pid of this.ideNameByPid.keys()) {
+      if (!map.has(pid)) this.ideNameByPid.delete(pid);
+    }
+    const settled = new Set(batch);
+    for (const pid of batch) {
+      this.ancestryPendingPids.delete(pid);
+      // The link the walk stops at is a process that is gone: remember that.
+      let current = pid;
+      for (let i = 0; i < 6 && current > 0; i++) {
+        const info = map.get(current);
+        if (!info) { this.processInfoMisses.set(current, now); break; }
+        current = info.parentPid;
+      }
+    }
+    let changed = false;
+    for (const session of this.sessions.values()) {
+      if (session.state === 'closed' || !settled.has(session.pid)) continue;
+      const ideInfo = this.readIdeInfo(session.cwd);
+      const isIde = ideInfo != null && this.isChildOfIde(session.pid, ideInfo.idePid);
+      const ideName = isIde ? ideInfo.name : this.detectIdeFromProcessChain(session.pid);
+      let sessionType = session.sessionType;
+      if (sessionType === 'plain' && isIde) sessionType = 'ide';
+      else if (sessionType === 'embedded' && map.has(session.pid)
+          && !(session.overlordId && this.hasLivePtyFn(session.overlordId))
+          && !this.isSpawnedByOverlord(session.pid)) sessionType = isIde ? 'ide' : 'plain';
+      if (session.ideName === ideName && session.sessionType === sessionType) continue;
+      session.ideName = ideName;
+      session.sessionType = sessionType;
+      changed = true;
+    }
+    if (changed) this.onChange();
+  }
+
   /** Fallback: query a single PID if it's not in the snapshot (process started after snapshot).
    *  Caches the result in the snapshot to avoid repeated lookups.
    *
@@ -4245,20 +4342,16 @@ export class StateManager {
     if (this.processSnapshot.has(pid)) return this.processSnapshot.get(pid)!;
     const missAt = this.processInfoMisses.get(pid);
     if (missAt !== undefined && Date.now() - missAt < 60_000) return null;
+    // One PowerShell per pid costs 1-3 s and freezes every terminal meanwhile;
+    // the background snapshot (requestProcessSnapshot) answers instead.
+    if (process.platform === 'win32') return null;
     try {
       let out: string;
-      if (process.platform === 'win32') {
-        out = execSync(
-          `powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -EA SilentlyContinue; if ($p) { Write-Host \\"$($p.ParentProcessId)|$($p.Name)\\" }"`,
-          { encoding: 'utf-8', timeout: 3000 }
-        ).trim();
-      } else {
-        out = execSync(`ps -p ${pid} -o ppid=,comm=`, { encoding: 'utf-8', timeout: 2000 }).trim();
-        if (out) {
-          const match = out.match(/^\s*(\d+)\s+(.+)$/);
-          if (match) out = `${match[1]}|${path.basename(match[2])}`;
-          else out = '';
-        }
+      out = execSync(`ps -p ${pid} -o ppid=,comm=`, { encoding: 'utf-8', timeout: 2000 }).trim();
+      if (out) {
+        const match = out.match(/^\s*(\d+)\s+(.+)$/);
+        if (match) out = `${match[1]}|${path.basename(match[2])}`;
+        else out = '';
       }
       if (out) {
         const parts = out.split('|');

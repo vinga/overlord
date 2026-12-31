@@ -75,6 +75,8 @@ function processNext(): void {
   const child = spawn(bin, args, {
     encoding: 'utf-8',
     cwd: WORKER_CWD,
+    // An open stdin pipe makes `claude -p` wait 3 s for input.
+    stdio: ['ignore', 'pipe', 'pipe'],
   } as Parameters<typeof spawn>[2]);
   activeChild = child;
 
@@ -110,7 +112,7 @@ function processNext(): void {
     // Delete the session file by PID — prevents accumulation in the UI
     if (child.pid) deleteWorkerSessionFile(child.pid);
     finish(() => {
-      if (code !== 0) item.reject(new Error(stderr.trim() || `claude exited with code ${String(code)}`));
+      if (code !== 0) item.reject(new Error([stdout.trim(), stderr.trim()].filter(Boolean).join(' | ') || `claude exited with code ${String(code)}`));
       else item.resolve(stdout.trim());
     });
   });

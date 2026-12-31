@@ -21,6 +21,13 @@ const TOTAL_CHAR_CAP = 3_000;
 const OUTPUT_CHAR_CAP = 60;
 const HAIKU_TIMEOUT_MS = 20_000;
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+const BACKOFF_MIN_MS = 60_000;
+const BACKOFF_MAX_MS = 30 * 60_000;
+
+/** Pause after the nth failed query in a row: 1, 2, 4 … 30 min. */
+export function intentBackoffMs(failures: number): number {
+  return failures <= 0 ? 0 : Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** (failures - 1));
+}
 
 const INTENT_PROMPT = `Summarize a Claude Code session for a dashboard card.
 
@@ -42,6 +49,12 @@ User messages (most recent last):
 export class IntentSummarizer {
   private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private inFlight = new Set<string>();
+  /** Shared by all sessions: a usage limit or a broken CLI fails every one, and
+   *  the 3 s poll would otherwise start a new `claude` as soon as one died. */
+  private failures = 0;
+  private retryAt = 0;
+  /** Transcript size at which a session last had too few new turns. */
+  private settledSize = new Map<string, string>();
 
   constructor(private stateManager: StateManager) {}
 
@@ -78,6 +91,7 @@ export class IntentSummarizer {
     }
 
     if (session.state === 'closed') return;
+    if (Date.now() < this.retryAt) return;
 
     const existing = this.debounceTimers.get(sessionId);
     if (existing) clearTimeout(existing);
@@ -99,17 +113,25 @@ export class IntentSummarizer {
     const session = this.stateManager.getSession(sessionId);
     if (!session) return null;
     if (!force && session.state === 'closed') return null;
+    if (!force && Date.now() < this.retryAt) return null;
 
     const transcriptPath = session.transcriptPath ?? findTranscriptPathAnywhere(sessionId);
     if (!transcriptPath) return null;
 
+    // An unchanged transcript has no new turns: skip re-reading its tail.
+    const sizeKey = `${transcriptPath}|${fileSize(transcriptPath)}`;
+    if (!force && this.settledSize.get(sessionId) === sizeKey) return null;
+
     const turns = readLastUserTurns(transcriptPath, TURN_MAX);
-    if (turns.length < 1) return null;
+    if (turns.length < 1) { this.settledSize.set(sessionId, sizeKey); return null; }
 
     const turnCount = turns.length;
     const storeRec = sessionStore.getBySessionId(sessionId);
     if (!force && storeRec && typeof storeRec.intentTurnCount === 'number'
-        && turnCount - storeRec.intentTurnCount < REFRESH_THRESHOLD) return null;
+        && turnCount - storeRec.intentTurnCount < REFRESH_THRESHOLD) {
+      this.settledSize.set(sessionId, sizeKey);
+      return null;
+    }
 
     const trimmed = turns
       .slice(-TURN_MAX)
@@ -133,6 +155,8 @@ export class IntentSummarizer {
         if (fresher && typeof fresher.intentTurnCount === 'number' && fresher.intentTurnCount >= turnCount) return false;
         return true;
       });
+      this.failures = 0;
+      this.retryAt = 0;
       const cleaned = raw.trim().replace(/^["']|["']$/g, '').replace(/\.$/, '');
       if (!cleaned || cleaned.length > OUTPUT_CHAR_CAP || /[\r\n]/.test(cleaned)) {
         console.warn(`[intent] ${sessionId.slice(0, 8)} rejected output: "${cleaned.slice(0, 80)}"`);
@@ -147,7 +171,11 @@ export class IntentSummarizer {
       return cleaned;
     } catch (err) {
       const msg = (err as Error).message;
-      if (msg !== 'invalidated') console.warn(`[intent] ${sessionId.slice(0, 8)} failed:`, msg);
+      if (msg !== 'invalidated') {
+        const pause = intentBackoffMs(++this.failures);
+        this.retryAt = Date.now() + pause;
+        console.warn(`[intent] ${sessionId.slice(0, 8)} failed, next try in ${Math.round(pause / 60_000)} min:`, msg);
+      }
       return null;
     } finally {
       this.inFlight.delete(sessionId);
@@ -184,6 +212,10 @@ export class IntentSummarizer {
 export type RefreshResult =
   | { ok: true; intent: string }
   | { ok: false; reason: 'disabled' | 'busy' | 'no-session' | 'no-transcript' | 'failed' };
+
+function fileSize(path: string): number {
+  try { return fs.statSync(path).size; } catch { return -1; }
+}
 
 function readLastUserTurns(transcriptPath: string, max: number): string[] {
   try {
