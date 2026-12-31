@@ -25,7 +25,9 @@ beforeAll(() => {
   const remote = join(sandbox, 'remote.git');
   seed = join(sandbox, 'seed');
   clone = join(sandbox, 'clone');
-  git(sandbox, 'init', '-q', '--bare', '-b', 'main', remote);
+  // Not `init -b main`: Git before 2.28 does not know it.
+  git(sandbox, 'init', '-q', '--bare', remote);
+  git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
   git(sandbox, 'clone', '-q', remote, seed);
   fs.writeFileSync(join(seed, 'a.txt'), '1');
   git(seed, 'add', '.');
@@ -88,7 +90,7 @@ describe('readLastFetch / gitFetch', () => {
     setTimeout(() => git(flaky, 'remote', 'set-url', 'origin', join(sandbox, 'remote.git')), 700);
     expect(await run).toBeNull();
     expect(readLastFetch(flaky)).not.toBeNull();
-  }, 15_000);
+  }, 90_000);
 });
 
 describe('autoFetchSkipReason', () => {

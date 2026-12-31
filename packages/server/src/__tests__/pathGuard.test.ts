@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { canLinkFiles, isWindows, linkDir, linkFile } from './helpers/platform.js';
 import * as fs from 'fs';
 import * as os from 'os';
 import { join, resolve } from 'path';
@@ -7,6 +8,8 @@ import { resolveAllowedPath, looksSecret, setRoomCwdProvider } from '../api/path
 // Real files on disk: the guard resolves symlinks via realpath, which cannot be
 // exercised against a virtual fs. Everything lives under one temp sandbox that
 // doubles as a fake $HOME, so no real dotfile is touched.
+// os.tmpdir() reads TEMP on Windows, TMPDIR elsewhere.
+const TMP_VAR = isWindows ? 'TEMP' : 'TMPDIR';
 let sandbox: string;
 let roomCwd: string;
 let outsideDir: string;
@@ -16,12 +19,12 @@ let realTmp: string | undefined;
 beforeAll(() => {
   sandbox = fs.realpathSync(fs.mkdtempSync(join(os.tmpdir(), 'ovr-pathguard-')));
   realHome = process.env.HOME;
-  realTmp = process.env.TMPDIR;
+  realTmp = process.env[TMP_VAR];
   process.env.HOME = join(sandbox, 'home');
   // os.tmpdir() is itself an allowed root, and the sandbox lives inside the real
   // one — point it at a subdir so "outside every root" is actually reachable.
   fs.mkdirSync(join(sandbox, 'tmp'), { recursive: true });
-  process.env.TMPDIR = join(sandbox, 'tmp');
+  process.env[TMP_VAR] = join(sandbox, 'tmp');
   fs.mkdirSync(join(sandbox, 'home', '.claude', 'overlord'), { recursive: true });
   fs.writeFileSync(join(sandbox, 'home', '.claude', 'overlord', 'note.md'), 'ok');
 
@@ -37,8 +40,8 @@ beforeAll(() => {
 
   // The case a string-only `..` check misses: a link that lives inside an
   // allowed root but resolves outside it.
-  fs.symlinkSync(join(sandbox, 'home', 'id_rsa'), join(roomCwd, 'innocent.txt'));
-  fs.symlinkSync(outsideDir, join(roomCwd, 'linkdir'));
+  linkFile(join(sandbox, 'home', 'id_rsa'), join(roomCwd, 'innocent.txt'));
+  linkDir(outsideDir, join(roomCwd, 'linkdir'));
 
   setRoomCwdProvider(() => [roomCwd]);
 });
@@ -47,8 +50,8 @@ afterAll(() => {
   setRoomCwdProvider(() => []);
   if (realHome === undefined) delete process.env.HOME;
   else process.env.HOME = realHome;
-  if (realTmp === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = realTmp;
+  if (realTmp === undefined) delete process.env[TMP_VAR];
+  else process.env[TMP_VAR] = realTmp;
   fs.rmSync(sandbox, { recursive: true, force: true });
 });
 
@@ -70,7 +73,7 @@ describe('resolveAllowedPath', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('rejects a symlink that escapes the room cwd', () => {
+  it.runIf(canLinkFiles)('rejects a symlink that escapes the room cwd', () => {
     // Name and location both look allowed; only realpath reveals the target.
     const r = resolveAllowedPath(join(roomCwd, 'innocent.txt'));
     expect(r.ok).toBe(false);

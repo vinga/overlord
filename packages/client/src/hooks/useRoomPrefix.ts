@@ -55,3 +55,18 @@ export function selectAfterPrefix(input: HTMLInputElement, prefix: string): void
     input.select();
   }
 }
+
+/** Mousedown on a name editor that one click opens: the second click of a
+ *  double-click lands in the input and would select a single word. Keeps the
+ *  whole name selected until a fresh click (detail 1) starts inside the input.
+ *  Set `clicked` back to false each time the editor opens. */
+export function keepSelectedOnDoubleClick(
+  e: { detail: number; currentTarget: HTMLInputElement; preventDefault(): void },
+  clicked: { current: boolean },
+  prefix: string,
+): void {
+  if (e.detail <= 1) { clicked.current = true; return; }
+  if (clicked.current) return;
+  e.preventDefault();
+  selectAfterPrefix(e.currentTarget, prefix);
+}

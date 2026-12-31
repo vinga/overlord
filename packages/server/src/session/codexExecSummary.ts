@@ -32,6 +32,22 @@ function extractStringArg(args: string, key: string): string | undefined {
   return decodeJsString(m[3], '`');
 }
 
+/** Shell commands inside an `exec` snippet that may touch a worktree. The command is
+ *  often passed to a stored helper (`await eval(load("r"))(\`git …\`)`), so every
+ *  string literal that looks like one counts, not only `cmd`. */
+export function codexExecCommands(input: unknown): Array<{ command: string; workdir?: string }> {
+  const relevant = /\bworktree\s+add\b|\b(?:cd|pushd|sl|Set-Location)\s|\s-C\s/i;
+  if (typeof input !== 'string' || !(relevant.test(input) || input.includes('workdir'))) return [];
+  const workdir = extractStringArg(input, 'workdir');
+  const out: Array<{ command: string; workdir?: string }> = [];
+  for (const m of input.matchAll(/"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|`((?:[^`\\]|\\[\s\S])*)`/g)) {
+    const quote = m[0][0];
+    const command = decodeJsString(m[1] ?? m[2] ?? m[3], quote);
+    if (relevant.test(command)) out.push({ command, workdir });
+  }
+  return out.length > 0 || !workdir ? out : [{ command: `cd '${workdir}'` }];
+}
+
 export function summarizeCodexExec(input: string): CodexExecSummary {
   const calls: Array<{ name: string; desc: string }> = [];
   const re = /tools\.([A-Za-z0-9_]+)\s*\(/g;

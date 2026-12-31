@@ -292,6 +292,7 @@ export function NotePanel({
             session={session}
             roomId={room?.id}
             roomSessions={room?.sessions}
+            name={displayName}
             sessionRef={formatSessionRef({ name: displayName, sessionId: session.sessionId, overlordId: session.overlordId })}
             anchorStyle={{ position: 'relative' }}
             buttonSize={28}

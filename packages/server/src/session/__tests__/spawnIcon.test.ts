@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { WORKER_ICONS, isWorkerIcon } from '../../types.js';
 import { PendingSpawnIcons } from '../pendingSpawnIcons.js';
 import { spawnClaudeSession, type SpawnContext } from '../../pty/spawnSession.js';
@@ -23,7 +24,7 @@ describe('WORKER_ICONS / isWorkerIcon', () => {
   // server would 400 an icon the picker offers (or vice versa).
   it('matches the client-side copy of the list', () => {
     const clientTypes = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname),
+      path.dirname(fileURLToPath(import.meta.url)),
       '../../../../client/src/types.ts',
     );
     const src = fs.readFileSync(clientTypes, 'utf-8');

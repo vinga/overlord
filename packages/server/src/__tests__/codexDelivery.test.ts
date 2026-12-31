@@ -43,10 +43,10 @@ describe('Codex terminal delivery', () => {
       inject: (_, text) => { deliver(text); return true; },
     });
     interruptCodexDelivery('pty', '\x1b[3;4R\x1b[?1;2c');
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(1100); // no screen here: Enter goes by time
     expect(ptyManager.write.mock.calls).toEqual([['pty', bracketedPaste('chat @file')], ['pty', '\r']]);
     session.transcriptPath = 'rollout.jsonl';
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(1250);
     expect(ptyManager.write.mock.calls.slice(2)).toEqual([
       ['pty', bracketedPaste('[ovr-watch] build: done')], ['pty', '\r'],
     ]);

@@ -3,7 +3,8 @@
 # Works on macOS bash 3.2, Linux bash and Git Bash on Windows. Needs Python 3.
 
 # Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
-case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
+# UTF-8 mode: the Windows code page (cp1250, cp1252) cannot encode emoji.
+case ${OSTYPE:-} in msys*|cygwin*) export PYTHONUTF8=1; python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 PROG=${0##*/}
 
 usage() {
@@ -298,7 +299,33 @@ parse() {
 import re, sys
 pat, path = sys.argv[1], sys.argv[2]
 with open(path, "rb") as fh:
-    text = fh.read().decode("utf-8", "replace")
+    raw = fh.read()
+
+def decode(line):
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        if sys.platform != "win32":
+            return line.decode("utf-8", "replace")
+    # Windows PowerShell and cmd write the OEM code page (cp852 on Polish Windows).
+    # PowerShell 5.1 also reads a UTF-8 script without a BOM as ANSI, so each
+    # letter arrives as two or more wrong ones: turn those back first.
+    # Polish only: other letters share bytes with these. Small letters first, as
+    # some capitals have the same bytes (or are lost as "?").
+    for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ":
+        bad = ch.encode("utf-8").decode("mbcs", "replace").encode("oem", "replace")
+        if bad[0] > 127 and b"?" not in bad:
+            line = line.replace(bad, b"\0%d\0" % ord(ch))
+    parts = line.split(b"\0")
+    return "".join(chr(int(p)) if i % 2 else p.decode("oem", "replace") for i, p in enumerate(parts))
+
+# A NUL would be read as a repair mark above.
+text = "\n".join(decode(l) for l in raw.replace(b"\0", b"").split(b"\n"))
+# --until and --fail grep this file, so they see the repaired text too.
+fixed = text.encode("utf-8")
+if fixed != raw:
+    with open(path, "wb") as fh:
+        fh.write(fixed)
 state = ""
 if pat:
     try:

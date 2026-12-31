@@ -20,7 +20,12 @@ export const RESUME_QUIET_MS = 1500;
 /** …or after this long at most (a TUI with a spinner never goes quiet). */
 export const RESUME_CAP_MS = 12_000;
 
-type ResumeItem = { sessionId: string; cwd: string; provider?: string; providerSessionId?: string };
+type ResumeItem = {
+  sessionId: string; cwd: string; provider?: string; providerSessionId?: string;
+  /** First message of the resumed process, passed as a CLI argument: typing it
+   *  would race the TUI's start. Must not start with "-". */
+  prompt?: string;
+};
 
 export interface AutoResumeDeps {
   stateManager: StateManager;
@@ -293,12 +298,12 @@ export async function openClosedSession(item: ResumeItem, deps: Omit<AutoResumeD
 
 /** Resume one session (provider-specific). Returns the spawned PTY id, or
  *  null when skipped or failed. */
-async function resumeOne({ sessionId, cwd, provider, providerSessionId }: ResumeItem, deps: AutoResumeDeps): Promise<string | null> {
+async function resumeOne({ sessionId, cwd, provider, providerSessionId, prompt }: ResumeItem, deps: AutoResumeDeps): Promise<string | null> {
   const { stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker } = deps;
   {
     if (provider === 'opencode') {
       try {
-        ptyManager.spawn(sessionId, cwd, 220, 50, buildOpencodeResumeArgs(providerSessionId), 'opencode');
+        ptyManager.spawn(sessionId, cwd, 220, 50, [...buildOpencodeResumeArgs(providerSessionId), ...(prompt ? ['--prompt', prompt] : [])], 'opencode');
         const pid = ptyManager.getPid(sessionId) ?? 0;
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);
@@ -313,7 +318,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
     }
     if (provider === 'antigravity') {
       try {
-        ptyManager.spawn(sessionId, cwd, 220, 50, buildAntigravityResumeArgs(providerSessionId, sessionId), 'agy');
+        ptyManager.spawn(sessionId, cwd, 220, 50, [...buildAntigravityResumeArgs(providerSessionId, sessionId), ...(prompt ? ['--prompt-interactive', prompt] : [])], 'agy');
         const pid = ptyManager.getPid(sessionId) ?? 0;
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);
@@ -332,7 +337,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
         // `codex resume` continues into a fresh rollout file; only rollouts
         // written after the spawn are candidates for re-linking.
         const startedAfterMs = Date.now() - 2_000;
-        ptyManager.spawn(sessionId, cwd, 220, 50, buildCodexResumeArgs(providerSessionId, sessionId), 'codex');
+        ptyManager.spawn(sessionId, cwd, 220, 50, [...buildCodexResumeArgs(providerSessionId, sessionId), ...(prompt ? [prompt] : [])], 'codex');
         const pid = ptyManager.getPid(sessionId) ?? 0;
         stateManager.reviveManagedProviderSession(sessionId, pid);
         ovrToPty.set(sessionId, sessionId);
@@ -395,7 +400,7 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId }: Resume
       // sid created by claude --resume re-joins instead of splitting off.
       const existingOvrId = sessionStore.resolveOverlordId(sessionId);
       if (existingOvrId) stateManager.reserveOvrIdForMarker(ptySessionId, existingOvrId);
-      ptyManager.spawn(ptySessionId, cwd, 220, 50, ['--resume', effectiveResumeId, '--name', `___OVR:${ptySessionId}`]);
+      ptyManager.spawn(ptySessionId, cwd, 220, 50, ['--resume', effectiveResumeId, '--name', `___OVR:${ptySessionId}`, ...(prompt ? [prompt] : [])]);
       // Also reserve by PID once the child process exists. claude --resume
       // sometimes drops the --name marker from {pid}.json, so the marker
       // reservation can miss; PID always matches.

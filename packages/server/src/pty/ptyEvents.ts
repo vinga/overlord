@@ -65,6 +65,7 @@ function injectArmedPrompt(ctx: PtyEventsContext, ptySessionId: string, reason: 
     undefined,
     undefined,
     () => readGridText(ptySessionId),
+    ptySessionId,
   );
 }
 

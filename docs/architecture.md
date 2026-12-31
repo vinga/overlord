@@ -443,6 +443,26 @@ snapshot), else the newest `<!--ovr:view id-->` block in the loaded feed (`fromM
 left → the chip reads "no longer available" for 2.5 s. The marker stubs' "show" uses the same path.
 The chip shows the latest version of the view, not the one that row pushed.
 
+## Session worktrees
+
+A session that creates a git worktree keeps its process in the room folder and works
+there with `cd ../repo-x && …`, so neither `cwd` nor the room's branch shows it.
+
+```
+transcript: `git worktree add` (Claude, Codex) / EnterWorktree
+   ─► worktreeEventsFromCommand ─► mergeWorktrees ─► record.worktreePaths (last used last, cap 10)
+snapshot: paths still linked to the session's repo on disk ─► Session.worktrees { path, name, branch }
+```
+
+- `git/worktrees.ts` parses commands and confirms each path by reading the `.git` files
+  (cached 5 s, no git process). A refused `add`, or a path only quoted, never shows.
+- `cd`, `git -C` and edited files decide which worktree is current. A removed one drops
+  out of the snapshot; the record keeps the path. The list survives /clear.
+- Subagents' own worktrees are ignored, as are ones another session created.
+- UI: `WorktreeBadge` (context column, header), `SessionFiles` (bar and folder switch
+  over the Files tree), rows in the phone's details sheet.
+- The `/api/room-file*` routes and `pathGuard` accept these folders besides rooms.
+
 ## Branch sync & fetch
 
 The line beside a room's branch (`GitSyncStatus`: to commit · to push · to pull) reads
@@ -786,3 +806,16 @@ Which agent CLIs are installed, and a one-click install of a missing one. Code: 
 ### Codex transcript on Windows
 
 `findCodexRolloutForPid` reads a process's open files with `/proc` or `lsof`; Windows has neither. There `findCodexRolloutForPtyMarkerWin` (`session/codexSession.ts`, `codexRolloutWin.ts`) takes the 12 newest unclaimed rollouts, asks the Restart Manager (PowerShell, ~1–2 s) which processes hold each open, and picks the one whose holder's command line carries this PTY's `OVERLORD_PTY_ID="<ptyId>"` marker (the native `codex.exe` TUI). It runs only when a rollout was written since the spawn, at most every 5 s. A resume of an older thread links by session id.
+
+## Codex message delivery
+
+`pty/codexSubmit.ts` queues messages per PTY and goes by the rendered screen, not by fixed delays. On Windows Codex reads a paste as single keys (measured: 3 characters a second at 100 % CPU), and an Enter too close behind them becomes a new line, which merged messages into one prompt.
+
+1. Paste once (line breaks as Alt+Enter on Windows, where Codex drops a line feed), then press Enter when the composer shows the whole text (or stopped changing for 3 s, for a `[Pasted Content …]` placeholder).
+2. Text still in the composer 1.5 s later: Enter again, at most 5 times. Never when someone added to the draft.
+3. The message has left the composer, or is in the transcript: the next one goes. A busy Codex holds a message in its own queue and writes it to the transcript later, so a missing transcript entry is not a failure.
+4. It gives up after 60 s without any change in the composer, with a warning for each message still waiting.
+
+## Claude message delivery
+
+`scheduleInject` (`pty/injectScheduler.ts`), given `readScreen`, waits until the input box shows the text before Enter, then presses Enter again (at most 5 times) while the text stays there. A blank screen means "not drawn yet", so it waits. With a `queueKey` (the PTY id) texts for one terminal go one after another. The input box caret is `❯`, but `>` in the Windows console: anything that looks for the box must accept both. Sessions without a PTY (started in an outside terminal) still go by time, with no check.

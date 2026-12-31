@@ -58,7 +58,8 @@ afterEach(() => {
 });
 
 describe('reapPreviousInstance', () => {
-  it('kills an orphan whose cmdline carries the marker and sid', async () => {
+  // Windows: isOverlordPtyProcess asks `ps`, which is not there, so nothing is reaped.
+  it.skipIf(process.platform === 'win32')('kills an orphan whose cmdline carries the marker and sid', async () => {
     const { reapPreviousInstance } = await loadReaper();
     const sid = 'aaaaaaaa-1111-2222-3333-444444444444';
     const orphan = spawnFakeSession(sid);

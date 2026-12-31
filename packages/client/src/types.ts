@@ -204,6 +204,14 @@ export interface Pin {
   createdAt: number;
 }
 
+export interface SessionWorktree {
+  path: string;
+  /** Folder name. */
+  name: string;
+  /** Checked-out branch, or a short hash when detached. */
+  branch?: string;
+}
+
 interface Session {
   sessionId: string;
   overlordId?: string;       // stable identity across /clear and compaction
@@ -301,6 +309,8 @@ interface Session {
   summaryHistory?: { content: string; timestamp: string }[];
   /** Branches this session pushed, as `owner/repo:branch`. */
   branches?: string[];
+  /** Git worktrees this session created that still exist, last used first. */
+  worktrees?: SessionWorktree[];
   skillsUsed?: string[];         // skill/command names invoked in this session, accumulated server-side
   /** User-set review marker. 'read' silences the pulsing WAITING bubble and
    *  auto-clears on the next turn. */

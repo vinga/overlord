@@ -167,6 +167,23 @@ async function symlinkEntries(cwd: string, rels: string[]): Promise<string[]> {
   return hits.filter((r): r is string => r !== null);
 }
 
+/** Split git's list into the folder's own files and its links. On Windows git walks
+ *  through a junction as if it were a folder: such files go, their junction is the link. */
+async function splitAtLinks(root: string, rels: string[]): Promise<{ own: string[]; links: string[]; isLinked: (rel: string) => boolean }> {
+  const links = new Set(await symlinkEntries(root, rels));
+  const junctions = new Set<string>();
+  const parents = (rel: string) => rel.split('/').slice(0, -1).map((_, i, segs) => segs.slice(0, i + 1).join('/'));
+  if (process.platform === 'win32') {
+    for (const j of await symlinkEntries(root, [...new Set(rels.flatMap(parents))])) junctions.add(j);
+    for (const rel of junctions.size > 0 ? rels : []) {
+      const outermost = parents(rel).find(p => junctions.has(p));
+      if (outermost) { links.delete(rel); links.add(outermost); }
+    }
+  }
+  const isLinked = (rel: string) => links.has(rel) || (junctions.size > 0 && parents(rel).some(p => junctions.has(p)));
+  return { own: rels.filter(f => !isLinked(f)), links: [...links], isLinked };
+}
+
 /** Files of a followed link, relative to its target. Uses the target's own git
  *  (its .gitignore applies), else the walk. Nested symlinks are dropped: one hop. */
 async function listLinkedTarget(target: string, budget: number): Promise<{ files: string[]; truncated: boolean }> {
@@ -176,8 +193,7 @@ async function listLinkedTarget(target: string, budget: number): Promise<{ files
     return { files: w.files, truncated: w.truncated };
   }
   const all = [...new Set(ls.stdout.split('\0').filter(Boolean))].filter(f => !isDeniedRel(f));
-  const nested = new Set(await symlinkEntries(target, all));
-  const files = all.filter(f => !nested.has(f));
+  const { own: files } = await splitAtLinks(target, all);
   return { files: files.slice(0, budget), truncated: files.length > budget };
 }
 
@@ -319,11 +335,10 @@ export async function listRoomFiles(cwdRaw: string): Promise<RoomFileList> {
     ]);
     const prefix = prefixOut.code === 0 ? prefixOut.stdout.trim() : '';
     const all = [...new Set(ls.stdout.split('\0').filter(Boolean))].filter(f => !isDeniedRel(f));
-    const links = await symlinkEntries(cwd, all);
-    const linkSet = new Set(links);
-    const own = all.filter(f => !linkSet.has(f)).sort();
+    const { own, links, isLinked } = await splitAtLinks(cwd, all);
+    own.sort();
     const changed = status.code === 0 ? parsePorcelain(status.stdout, prefix) : {};
-    for (const k of Object.keys(changed)) if (isDeniedRel(k) || linkSet.has(k)) delete changed[k];
+    for (const k of Object.keys(changed)) if (isDeniedRel(k) || isLinked(k)) delete changed[k];
     const merged = await mergeLinkedFiles(cwd, links, own.slice(0, MAX_LISTED_FILES), MAX_LISTED_FILES);
     value = {
       files: merged.files.sort(),
@@ -338,7 +353,7 @@ export async function listRoomFiles(cwdRaw: string): Promise<RoomFileList> {
         const prChanged = parseNameStatus(diff.stdout);
         // Untracked files are part of the branch's work too, but not in `git diff`.
         for (const [k, code] of Object.entries(changed)) if (code === '?' && !prChanged[k]) prChanged[k] = 'A';
-        for (const k of Object.keys(prChanged)) if (isDeniedRel(k) || linkSet.has(k)) delete prChanged[k];
+        for (const k of Object.keys(prChanged)) if (isDeniedRel(k) || isLinked(k)) delete prChanged[k];
         value.prChanged = prChanged;
         value.base = base.ref;
       }

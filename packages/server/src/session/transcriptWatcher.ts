@@ -362,6 +362,7 @@ export function startTranscriptWatcher(ctx: TranscriptWatcherContext): void {
           undefined,
           undefined,
           () => readGridText(ptyId),
+          ptyId,
         );
         return true;
       },

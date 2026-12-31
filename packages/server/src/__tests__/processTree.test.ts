@@ -28,8 +28,11 @@ afterEach(() => {
 
 const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const isWindows = process.platform === 'win32';
+
 describe('collectDescendants', () => {
-  it('walks past the first level down to the leaf', async () => {
+  // Reads `ps`; on Windows killProcessTree leaves the walk to taskkill.
+  it.skipIf(isWindows)('walks past the first level down to the leaf', async () => {
     const root = spawnTree();
     spawned.push(root);
     await settle(500);
@@ -53,7 +56,20 @@ describe('collectDescendants', () => {
 });
 
 describe('killProcessTree', () => {
-  it('kills the leaf, not just the direct child', async () => {
+  it.runIf(isWindows)('kills the leaf through taskkill on Windows', async () => {
+    const leaf = `console.log(process.pid);setInterval(()=>{},1e3)`;
+    const mid = `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(leaf)}],{stdio:'inherit'});setInterval(()=>{},1e3)`;
+    const root = spawn(process.execPath, ['-e', mid], { stdio: ['ignore', 'pipe', 'ignore'] });
+    spawned.push(root);
+    const leafPid = Number(await new Promise<string>((r) => root.stdout!.once('data', (d) => r(String(d)))));
+    expect(alive(leafPid)).toBe(true);
+    killProcessTree(root.pid!);
+    await settle(500);
+    expect(alive(root.pid!)).toBe(false);
+    expect(alive(leafPid)).toBe(false);
+  });
+
+  it.skipIf(isWindows)('kills the leaf, not just the direct child', async () => {
     const root = spawnTree();
     spawned.push(root);
     await settle(500);

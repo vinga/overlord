@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
+import { isWindows } from './helpers/platform.js';
 import { mergeByTime } from '../session/stateManager.js';
 
 const SHIM = path.resolve(__dirname, '../../../../bin/say');
 
 // bin/say against a stub Overlord: the real `say` is a script that logs its args.
-describe('bin/say shim', () => {
+// macOS only: it wraps /usr/bin/say.
+describe.skipIf(isWindows)('bin/say shim', () => {
   let server: http.Server;
   let base = '';
   let muted = false;

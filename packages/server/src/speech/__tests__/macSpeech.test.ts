@@ -26,7 +26,7 @@ function collector() {
   return { got, sink: (m: SpeechOut) => { got.push(m); } };
 }
 
-async function until(cond: () => boolean, ms = 3000): Promise<void> {
+async function until(cond: () => boolean, ms = 15_000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('timeout');

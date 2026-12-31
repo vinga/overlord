@@ -5,7 +5,6 @@ import {
   computeFirstEnterDelay,
   inputBoxText,
   needsResubmit,
-  confirmSubmit,
   bracketForPty,
   bracketedPaste,
 } from '../pty/injectScheduler.js';
@@ -236,23 +235,89 @@ describe('submit confirmation', () => {
     expect(needsResubmit(box('[Pasted text #1 +40 lines]'), 'short')).toBe(false);
   });
 
-  it('resends Enter while the text stays in the box, at most twice', () => {
-    vi.useFakeTimers();
-    const write = vi.fn(() => true);
-    confirmSubmit(() => box('[Pasted text #1 +3 lines]'), write, () => true, 'a\nb\nc', [10, 20, 30]);
-    vi.advanceTimersByTime(100);
-    expect(write).toHaveBeenCalledTimes(2);
-    expect(write).toHaveBeenCalledWith('\r');
-    vi.useRealTimers();
+  it('reads the box drawn with the Windows caret, not a quoted line', () => {
+    const win = box('hello').replace('❯ ', '>\u00a0');
+    expect(inputBoxText(win)).toBe('hello');
+    expect(inputBoxText(win.replace('some output', '> quoted'))).toBe('hello');
+    expect(inputBoxText(win.replace('hello', 'one\n  > two'))).toBe('one > two');
+    expect(inputBoxText('> quoted\ntext')).toBeNull();
   });
 
-  it('does nothing once the box is empty', () => {
-    vi.useFakeTimers();
-    const write = vi.fn(() => true);
-    confirmSubmit(() => box(''), write, () => true, 'a\nb', [10, 20, 30]);
-    vi.advanceTimersByTime(100);
-    expect(write).not.toHaveBeenCalled();
-    vi.useRealTimers();
+  describe('with a screen', () => {
+    let screen: string;
+    const write = vi.fn((_: string) => true);
+    const send = (text: string) => scheduleInject(write, () => true, vi.fn(), text, false, undefined, undefined, () => screen, 'pty');
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      write.mockClear();
+      screen = box('');
+    });
+    afterEach(() => {
+      vi.runAllTimers();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('holds Enter until the box shows the text', () => {
+      send('hello');
+      vi.advanceTimersByTime(5000);
+      expect(write.mock.calls).toEqual([['hello']]);
+      screen = box('hello');
+      vi.advanceTimersByTime(100);
+      expect(write.mock.calls).toEqual([['hello'], ['\r']]);
+      screen = box('');
+    });
+
+    it('waits only briefly when there is no input box', () => {
+      screen = 'a menu';
+      send('hello');
+      vi.advanceTimersByTime(1300);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    it('waits for a TUI that has drawn nothing yet', () => {
+      screen = '';
+      send('hello');
+      send('second');
+      vi.advanceTimersByTime(20_000);
+      expect(write.mock.calls).toEqual([['hello']]);
+      screen = box('hello');
+      vi.advanceTimersByTime(100);
+      expect(write).toHaveBeenLastCalledWith('\r');
+      screen = box('');
+    });
+
+    it('does not wait for the text to lead the box when a draft is there', () => {
+      screen = box('my draft hello');
+      send('hello');
+      vi.advanceTimersByTime(150);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    it('resends Enter while the text stays, also after a frame without it, and stops at five', () => {
+      screen = box('hello');
+      send('hello');
+      vi.advanceTimersByTime(300);
+      screen = box('');
+      vi.advanceTimersByTime(400);
+      screen = box('hello');
+      vi.advanceTimersByTime(1000);
+      expect(write.mock.calls.filter(([d]) => d === '\r')).toHaveLength(2);
+      vi.runAllTimers();
+      expect(write.mock.calls.filter(([d]) => d === '\r')).toHaveLength(6);
+    });
+
+    it('sends the second text only after the first has left the box', () => {
+      send('first');
+      send('second');
+      screen = box('first');
+      vi.advanceTimersByTime(700);
+      expect(write.mock.calls).toEqual([['first'], ['\r']]);
+      screen = box('');
+      vi.advanceTimersByTime(800);
+      expect(write).toHaveBeenLastCalledWith('second');
+    });
   });
 });
 

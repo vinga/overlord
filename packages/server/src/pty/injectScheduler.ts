@@ -69,6 +69,10 @@ export function bracketForPty(text: string, extraEnter: boolean): string {
  * @param extraEnter   Whether to use the three-step autocomplete sequence.
  * @param autoSelectMs Delay before first '\r' when extraEnter=true. Default 400.
  * @param submitMs     Delay before second '\r' when extraEnter=true. Default 300.
+ * @param readScreen   The rendered screen. With it, Enter waits until the input box
+ *                     shows the text, and is pressed again while the text stays there.
+ * @param queueKey     Terminal id: texts for one terminal then go one after another,
+ *                     so a second one is not pasted behind the first.
  */
 export function scheduleInject(
   write: (data: string) => boolean,
@@ -79,48 +83,114 @@ export function scheduleInject(
   autoSelectMs = 400,
   submitMs = 300,
   readScreen?: () => string | null,
+  queueKey?: string,
 ): void {
-  if (!write(bracketForPty(text, extraEnter))) {
-    onWriteFail(text, true);
-    return;
-  }
-  const firstDelay = computeFirstEnterDelay(text, extraEnter, autoSelectMs);
-  const confirm = (): void => {
-    if (readScreen) confirmSubmit(readScreen, write, isAlive, text);
-  };
-  setTimeout(() => {
-    if (!isAlive()) return;
-    if (!write('\r')) {
-      onWriteFail('\r', false);
+  const run = (done: () => void): void => {
+    if (!write(bracketForPty(text, extraEnter))) {
+      onWriteFail(text, true);
+      done();
       return;
     }
-    if (!extraEnter) { confirm(); return; }
+    const enter = (): boolean => {
+      if (!isAlive()) { done(); return false; }
+      if (write('\r')) return true;
+      onWriteFail('\r', false);
+      done();
+      return false;
+    };
+    const confirm = (): void => {
+      if (readScreen) confirmSubmit(readScreen, write, isAlive, text, done);
+      else done();
+    };
+    const submit = (): void => {
+      if (!enter()) return;
+      if (!extraEnter) { confirm(); return; }
+      setTimeout(() => { if (enter()) confirm(); }, submitMs);
+    };
+    const firstDelay = computeFirstEnterDelay(text, extraEnter, autoSelectMs);
     setTimeout(() => {
-      if (!isAlive()) return;
-      if (!write('\r')) { onWriteFail('\r', false); return; }
-      confirm();
-    }, submitMs);
-  }, firstDelay);
+      if (readScreen) whenShown(readScreen, isAlive, text, submit);
+      else submit();
+    }, firstDelay);
+  };
+  if (queueKey === undefined) run(() => {});
+  else enqueue(queueKey, run);
+}
+
+type Job = (done: () => void) => void;
+const injectQueues = new Map<string, Job[]>();
+
+function enqueue(key: string, job: Job): void {
+  const queue = injectQueues.get(key);
+  if (queue) { queue.push(job); return; }
+  const jobs = [job];
+  injectQueues.set(key, jobs);
+  const next = (): void => {
+    let finished = false;
+    jobs[0](() => {
+      if (finished) return;
+      finished = true;
+      jobs.shift();
+      if (jobs.length) next();
+      else injectQueues.delete(key);
+    });
+  };
+  next();
+}
+
+const SHOWN_POLL_MS = 100;
+/** Longest wait for the text to show; after it Enter goes anyway. */
+const SHOWN_LIMIT_MS = 60_000;
+/** The same when the screen has content but no input box (a menu, another provider). */
+const SHOWN_NO_BOX_MS = 1000;
+
+/** Text in the input box of Claude Code or Codex; null when the screen has none. */
+function boxText(screen: string | null): string | null {
+  return screen ? inputBoxText(screen) ?? codexComposerText(screen) : null;
+}
+
+/** Nothing drawn yet: a TUI that is still starting, or too starved to paint. */
+const isBlank = (screen: string | null): boolean => screen !== null && screen.trim() === '';
+
+/** Calls `then` once the input box shows `text`, also behind a draft already there.
+ *  A loaded machine can take seconds to draw it, and an Enter sent meanwhile is
+ *  read as part of the paste. */
+function whenShown(readScreen: () => string | null, isAlive: () => boolean, text: string, then: () => void): void {
+  const squash = (t: string): string => t.replace(/\s+/g, '');
+  const head = squash(text).slice(0, 40);
+  let waited = 0;
+  let noBox = 0;
+  const look = (): void => {
+    const screen = readScreen();
+    const box = boxText(screen);
+    if (box === null && !isBlank(screen)) noBox += SHOWN_POLL_MS;
+    const shown = box !== null && (needsResubmit(screen!, text) || squash(box).includes(head));
+    if (!isAlive() || shown || screen === null || noBox > SHOWN_NO_BOX_MS || waited >= SHOWN_LIMIT_MS) { then(); return; }
+    waited += SHOWN_POLL_MS;
+    setTimeout(look, SHOWN_POLL_MS);
+  };
+  look();
 }
 
 const RULE_RE = /^\s*─{8,}/;
 
 /**
  * The text in Claude Code's input box on a rendered screen: the last `❯` line
- * and its continuation lines, up to the rule under the box. Null when the
- * screen has no such box (another provider, a menu on screen).
+ * (`>` in the Windows console) and its continuation lines, up to the rule under the
+ * box. Null when the screen has no such box (another provider, a menu on screen).
  */
 export function inputBoxText(screen: string): string | null {
   const lines = screen.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].trimStart().startsWith('❯')) continue;
+    // A quoted `> line` in the output or in the text is no caret: skip it.
+    if (!/^\s*[❯>]/.test(lines[i]) || i === 0 || !RULE_RE.test(lines[i - 1])) continue;
     const box: string[] = [lines[i].trimStart().slice(1)];
     let closed = false;
     for (let j = i + 1; j < lines.length; j++) {
       if (RULE_RE.test(lines[j])) { closed = true; break; }
       box.push(lines[j]);
     }
-    if (!closed || i === 0 || !RULE_RE.test(lines[i - 1])) return null;
+    if (!closed) return null;
     return box.join(' ').replace(/\s+/g, ' ').trim();
   }
   return null;
@@ -160,9 +230,13 @@ export function needsResubmit(screen: string, text: string): boolean {
   return head.length > 0 && box.slice(0, head.length) === head;
 }
 
-/** When the screen is read after the submit, in ms; an Enter is resent at most twice. */
-export const CONFIRM_SUBMIT_DELAYS = [800, 1600, 3000];
-const MAX_RESUBMITS = 2;
+const CONFIRM_POLL_MS = 400;
+/** Text still in the box this long after an Enter: press it again. */
+const RESEND_MS = 800;
+const MAX_RESUBMITS = 5;
+const CONFIRM_LIMIT_MS = 60_000;
+/** No input box on screen for this long (a menu, another provider): stop looking. */
+const NO_BOX_LIMIT_MS = 3000;
 
 /**
  * Checks after an inject's submit that the text really left the input box, and
@@ -175,22 +249,38 @@ export function confirmSubmit(
   write: (data: string) => boolean,
   isAlive: () => boolean,
   text: string,
-  delays: number[] = CONFIRM_SUBMIT_DELAYS,
+  done: () => void = () => {},
 ): void {
+  let elapsed = 0;
+  let enterAt = 0;
   let resent = 0;
-  const check = (k: number): void => {
-    if (k >= delays.length || resent >= MAX_RESUBMITS) return;
-    setTimeout(() => {
-      if (!isAlive()) return;
-      const screen = readScreen();
-      if (!screen || !needsResubmit(screen, text)) return;
-      resent++;
-      console.log(`[inject] text still in the input box after submit, Enter resent (${resent})`);
-      write('\r');
-      check(k + 1);
-    }, delays[k] - (k > 0 ? delays[k - 1] : 0));
+  let gone = 0;
+  let noBox = 0;
+  const check = (): void => {
+    elapsed += CONFIRM_POLL_MS;
+    if (!isAlive() || elapsed > CONFIRM_LIMIT_MS) { done(); return; }
+    const screen = readScreen();
+    if (boxText(screen) === null) {
+      if (!isBlank(screen)) noBox += CONFIRM_POLL_MS;
+      if (noBox >= NO_BOX_LIMIT_MS) { done(); return; }
+    } else if (!needsResubmit(screen!, text)) {
+      noBox = 0;
+      // Two reads in a row: one can fall in the middle of a redraw.
+      if (++gone >= 2) { done(); return; }
+    } else {
+      noBox = 0;
+      gone = 0;
+      if (elapsed - enterAt >= RESEND_MS * (resent + 1)) {
+        if (resent >= MAX_RESUBMITS) { done(); return; }
+        resent++;
+        enterAt = elapsed;
+        console.log(`[inject] text still in the input box after submit, Enter resent (${resent})`);
+        if (!write('\r')) { done(); return; }
+      }
+    }
+    setTimeout(check, CONFIRM_POLL_MS);
   };
-  check(0);
+  setTimeout(check, CONFIRM_POLL_MS);
 }
 
 /**

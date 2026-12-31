@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { ensureFolderTrusted, isAutoTrustEnabled } from '../pty/folderTrust.js';
 
 // Explicit configPath everywhere — never touches the real ~/.claude.json.
@@ -18,26 +18,30 @@ afterEach(() => {
   delete process.env.OVERLORD_AUTO_TRUST_FOLDERS;
 });
 
+// Project keys are resolved paths: `C:\\a` on Windows, `/a` elsewhere.
+const A = resolve('/a');
+const B = resolve('/b');
+
 const read = () => JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
 describe('ensureFolderTrusted', () => {
   it('adds the trust flag and keeps the rest of the config', () => {
-    fs.writeFileSync(configPath, JSON.stringify({ numStartups: 7, projects: { '/a': { foo: 1 } } }));
+    fs.writeFileSync(configPath, JSON.stringify({ numStartups: 7, projects: { [A]: { foo: 1 } } }));
     expect(ensureFolderTrusted('/b', configPath)).toBe(true);
     expect(read()).toEqual({
       numStartups: 7,
-      projects: { '/a': { foo: 1 }, '/b': { hasTrustDialogAccepted: true } },
+      projects: { [A]: { foo: 1 }, [B]: { hasTrustDialogAccepted: true } },
     });
   });
 
   it('keeps existing per-project fields', () => {
-    fs.writeFileSync(configPath, JSON.stringify({ projects: { '/a': { allowedTools: ['x'] } } }));
+    fs.writeFileSync(configPath, JSON.stringify({ projects: { [A]: { allowedTools: ['x'] } } }));
     ensureFolderTrusted('/a', configPath);
-    expect(read().projects['/a']).toEqual({ allowedTools: ['x'], hasTrustDialogAccepted: true });
+    expect(read().projects[A]).toEqual({ allowedTools: ['x'], hasTrustDialogAccepted: true });
   });
 
   it('does not write when already trusted', () => {
-    fs.writeFileSync(configPath, JSON.stringify({ projects: { '/a': { hasTrustDialogAccepted: true } } }));
+    fs.writeFileSync(configPath, JSON.stringify({ projects: { [A]: { hasTrustDialogAccepted: true } } }));
     const before = fs.statSync(configPath).mtimeMs;
     expect(ensureFolderTrusted('/a', configPath)).toBe(false);
     expect(fs.statSync(configPath).mtimeMs).toBe(before);

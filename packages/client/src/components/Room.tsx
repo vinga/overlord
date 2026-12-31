@@ -781,6 +781,7 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
                   session={session}
                   roomId={room.id}
                   roomSessions={room.sessions}
+                  name={sessionDisplayName(session, customNames[session.sessionId])}
                   sessionRef={formatSessionRef({ name: sessionDisplayName(session, customNames[session.sessionId]), sessionId: session.sessionId, overlordId: session.overlordId })}
                 />
               )}

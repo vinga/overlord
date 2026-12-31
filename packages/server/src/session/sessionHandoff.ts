@@ -5,7 +5,7 @@ import type { Session } from '../types.js';
 import { readActivityBefore } from './transcriptReader.js';
 
 /** A private, immutable transcript copy survives deletion or /clear of the source. */
-export function createSessionHandoff(session: Session, transcriptPath: string, notes?: string, root = path.join(os.homedir(), '.claude', 'overlord', 'handoffs')) {
+export function createSessionHandoff(session: Session, transcriptPath: string, notes?: string, root = path.join(os.homedir(), '.claude', 'overlord', 'handoffs'), instructions?: string) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const directory = fs.mkdtempSync(path.join(root, 'handoff-'));
   try {
@@ -15,6 +15,7 @@ export function createSessionHandoff(session: Session, transcriptPath: string, n
     const { items, hasMore } = readActivityBefore(transcript, '9999-12-31T23:59:59.999Z', 100);
     const contextPath = path.join(directory, 'context.json');
     fs.writeFileSync(contextPath, JSON.stringify({
+      instructions,
       sourceSessionId: session.overlordId ?? session.sessionId,
       sourceProvider: session.provider ?? 'claude',
       name: session.proposedName,

@@ -9,11 +9,12 @@ import { groupNames, putGroup, renameGroup } from '../lib/sessionGroups';
 import { putStar } from '../lib/sessionStar';
 import { continueSession } from '../lib/sessionContinuation';
 import { MergeSessionPicker } from './MergeSessionPicker';
+import { TakeOverPicker } from './TakeOverPicker';
 
 /** Session menu — shared by the desk card (Room), the panel headers and the
  *  room list's rows. With `at` it has no button of its own: it is open from the
  *  start at that point, and `onDismiss` tells the owner to unmount it. */
-export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onClose, onNewSession, onPresent, getConversationText, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22, at, onDismiss, confirmDelete = false }: {
+export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onClose, onNewSession, onPresent, getConversationText, name, sessionRef, session, roomId, roomSessions, anchorStyle, buttonSize = 22, at, onDismiss, confirmDelete = false }: {
   onDelete?: () => void; onClone?: () => void; onClear?: () => void; onArchive?: () => void; onClose?: () => void;
   /** Starts the session again after "Clear older than…" stopped it. Without it
    *  the items show for closed sessions only. */
@@ -24,6 +25,8 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   onPresent?: () => void;
   /** Adds a "Copy conversation" item (detail panel only). */
   getConversationText?: () => string;
+  /** Shown at the top of the menu: the row or selection behind it can change while it is open. */
+  name: string;
   sessionRef: string; session: Session;
   /** The session's room — enables the "Group" item (file under / rename a group). */
   roomId?: string; roomSessions?: Session[];
@@ -55,7 +58,8 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
   const isRaw = session.sessionType === 'raw';
   const [continueView, setContinueView] = useState(false);
   const [mergeView, setMergeView] = useState(false);
-  React.useEffect(() => { if (!open) setMergeView(false); }, [open]);
+  const [takeOverView, setTakeOverView] = useState(false);
+  React.useEffect(() => { if (!open) { setMergeView(false); setTakeOverView(false); } }, [open]);
   const [continuing, setContinuing] = useState(false);
   const continuingRef = React.useRef(false);
   const [continueError, setContinueError] = useState<string | null>(null);
@@ -241,12 +245,15 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
         </svg>
       </button>}
       {open && shownPos && ReactDOM.createPortal(
-        <div ref={menuRef} role="menu" onMouseDown={(e) => e.stopPropagation()} style={{
+        <div ref={menuRef} role="menu" aria-label={`Options for ${name}`} onMouseDown={(e) => e.stopPropagation()} style={{
           position: 'fixed', ...shownPos, ...(at ? { maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', boxSizing: 'border-box' } : {}), background: '#1e1e2e',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, padding: 4,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)', zIndex: 10000, minWidth: 140,
         }}>
-          {mergeView ? <MergeSessionPicker sourceId={session.sessionId} onBack={() => setMergeView(false)} onDone={() => setOpen(false)} /> : continueView ? <>
+          <MenuTitle name={name} />
+          {mergeView ? <MergeSessionPicker sourceId={session.sessionId} onBack={() => setMergeView(false)} onDone={() => setOpen(false)} /> : takeOverView ? (
+            <TakeOverPicker targetId={session.sessionId} closed={session.state === 'closed'} onBack={() => setTakeOverView(false)} onDone={() => setOpen(false)} />
+          ) : continueView ? <>
             <MenuItem icon={ICONS.back} label="Continue with…" disabled={continuing} onClick={() => setContinueView(false)} />
             <MenuDivider />
             <div style={{ padding: '6px 12px', maxWidth: 230, fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>
@@ -327,6 +334,10 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
           {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
             <MenuItem icon={ICONS.conversation} label="Continue with…" title="Continue this conversation with a new Claude, Codex or Antigravity agent"
               onClick={(e) => { e.stopPropagation(); setContinueView(true); }} />
+          )}
+          {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
+            <MenuItem icon={ICONS.conversation} label="Take over from…" title="Continue another session's work in this one"
+              onClick={(e) => { e.stopPropagation(); setTakeOverView(true); }} />
           )}
           {!isRaw && session.sessionType !== 'note' && !session.isArchived && (
             <MenuItem icon={ICONS.conversation} label="Merge conversation…" title="Add this conversation's context to an existing session"
@@ -555,5 +566,19 @@ export function MenuItem({ icon, label, hint, title, onClick, done, disabled, co
     </button>
   );
 }
+
+/** Which session the menu acts on. Zero width + min-width: a long name wraps
+ *  inside the menu instead of widening it. Sticky, so it stays when the menu scrolls. */
+const MenuTitle = ({ name }: { name: string }) => (
+  <div data-menu-title title={name} style={{
+    position: 'sticky', top: -4, zIndex: 1, background: '#1e1e2e', width: 0, minWidth: '100%', boxSizing: 'border-box',
+    padding: '7px 12px 8px', marginBottom: 4, borderBottom: '1px solid rgba(255,255,255,0.08)',
+  }}>
+    <div style={{
+      fontFamily: 'Inter, sans-serif', fontSize: 13, fontWeight: 600, lineHeight: 1.35, color: '#e8e8e8', overflowWrap: 'anywhere',
+      display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden',
+    }}>{name}</div>
+  </div>
+);
 
 export const MenuDivider = () => <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />;

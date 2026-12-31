@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawnScript } from './helpers/platform.js';
 import type { AddressInfo } from 'net';
 
 const HOOK = path.resolve(__dirname, '../../../../bin/ovr-steps-hook');
@@ -10,7 +10,7 @@ interface Seen { method?: string; url?: string; body: string }
 
 function run(input: string, env: Record<string, string>): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(HOOK, [], { env: { PATH: process.env.PATH ?? '', ...env } });
+    const child = spawnScript(HOOK, [], env);
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });

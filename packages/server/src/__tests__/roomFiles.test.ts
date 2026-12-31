@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { canLinkFiles, isWindows, linkDir, linkFile } from './helpers/platform.js';
 import * as fs from 'fs';
 import * as os from 'os';
 import { join } from 'path';
@@ -48,8 +49,8 @@ beforeAll(() => {
 
   outside = join(sandbox, 'outside.txt');
   write(outside, 'not in room');
-  fs.symlinkSync(outside, join(repo, 'escape.txt'));
-  fs.symlinkSync(join(repo, '.env'), join(repo, 'innocent.txt'));
+  linkFile(outside, join(repo, 'escape.txt'));
+  linkFile(join(repo, '.env'), join(repo, 'innocent.txt'));
 
   plain = join(sandbox, 'home', 'plain');
   write(join(plain, '.gitignore'), '*.log\ncache/\n');
@@ -105,8 +106,10 @@ describe('checkRoomFile', () => {
     ['secret.txt', 403],
     ['logs/run.log', 403],
     ['.env', 403],
-    ['innocent.txt', 403],      // symlink to .env
-    ['escape.txt', 403],        // symlink out of the room
+    ...(canLinkFiles ? [
+      ['innocent.txt', 403],    // symlink to .env
+      ['escape.txt', 403],      // symlink out of the room
+    ] as [string, number][] : []),
     ['../../outside.txt', 403],
     ['../nope.txt', 403],       // outside and missing: still 403, no existence probe
     ['node_modules/pkg/index.js', 403],
@@ -148,7 +151,7 @@ describe('symlinked directories', () => {
     write(join(ext, '.env'), 'TOKEN=1');
     gitIn(ext, 'init', '-q');
     write(join(sandbox, 'further', 'x.md'), 'two hops');
-    fs.symlinkSync(join(sandbox, 'further'), join(ext, 'further'));
+    linkDir(join(sandbox, 'further'), join(ext, 'further'));
 
     linkRepo = join(sandbox, 'home', 'linkrepo');
     write(join(linkRepo, 'own.md'), 'own');
@@ -156,11 +159,11 @@ describe('symlinked directories', () => {
     linkPlain = join(sandbox, 'home', 'linkplain');
     write(join(linkPlain, 'own.md'), 'own');
     for (const room of [linkRepo, linkPlain]) {
-      fs.symlinkSync(ext, join(room, 'ext'));
-      fs.symlinkSync(join(sandbox, 'home'), join(room, 'home'));
-      fs.symlinkSync(sandbox, join(room, 'up'));
-      fs.symlinkSync('/', join(room, 'root'));
-      fs.symlinkSync(join(ext, 'notes.md'), join(room, 'filelink.md'));
+      linkDir(ext, join(room, 'ext'));
+      linkDir(join(sandbox, 'home'), join(room, 'home'));
+      linkDir(sandbox, join(room, 'up'));
+      if (!isWindows) linkDir('/', join(room, 'root')); // git there would list all of C:
+      linkFile(join(ext, 'notes.md'), join(room, 'filelink.md'));
     }
   });
 
@@ -185,8 +188,9 @@ describe('symlinked directories', () => {
     ['home/plain/main.py', 403],
     ['home/nope.md', 403],       // missing behind a refused link: no existence probe
     ['up/ext/notes.md', 403],
-    ['root/etc/hosts', 403],
-    ['filelink.md', 403],        // a file link out of the room stays refused
+    ...(isWindows ? [] : [['root/etc/hosts', 403]] as [string, number][]),
+    // a file link out of the room stays refused
+    ...(canLinkFiles ? [['filelink.md', 403]] as [string, number][] : []),
     ['ext/../../outside.txt', 403],
   ])('refuses %s with %i', async (rel, status) => {
     const v = await checkRoomFile(linkRepo, rel);
@@ -235,7 +239,8 @@ describe('PR scope', () => {
     write(join(feat, 'keep.ts'), 'base\n');
     write(join(feat, 'gone.ts'), 'old\n');
     write(join(feat, 'edit.ts'), 'one\n');
-    gitIn(feat, 'init', '-q', '-b', 'main');
+    gitIn(feat, 'init', '-q');
+    gitIn(feat, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // `init -b` needs Git 2.28
     gitIn(feat, 'add', '.');
     gitIn(feat, 'commit', '-qm', 'base');
     gitIn(feat, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -290,7 +295,7 @@ describe('createRoomFile', () => {
     room = join(sandbox, 'home', 'create');
     write(join(room, '.gitignore'), '*.log\n');
     write(join(room, 'exists.txt'), 'keep');
-    fs.symlinkSync(join(sandbox), join(room, 'out'));
+    linkDir(join(sandbox), join(room, 'out'));
   });
 
   it('creates an empty file, making missing folders', async () => {

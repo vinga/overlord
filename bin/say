@@ -12,7 +12,8 @@
 # Works on macOS bash 3.2.
 
 # Windows: python3 is often the Microsoft Store stub, which cannot run; use python.
-case ${OSTYPE:-} in msys*|cygwin*) python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
+# UTF-8 mode: the Windows code page (cp1250, cp1252) cannot encode emoji.
+case ${OSTYPE:-} in msys*|cygwin*) export PYTHONUTF8=1; python3 -c '' 2>/dev/null || python3() { python "$@"; } ;; esac
 REAL=${OVERLORD_REAL_SAY:-/usr/bin/say}
 BASE="${OVERLORD_HOST:-http://localhost:3173}"
 

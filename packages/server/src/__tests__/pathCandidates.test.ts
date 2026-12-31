@@ -12,6 +12,8 @@ let room: string;
 let gitRoot: string;
 let otherRoom: string;
 let realHome: string | undefined;
+// os.tmpdir() reads TEMP on Windows, TMPDIR elsewhere.
+const TMP_VAR = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
 let realTmp: string | undefined;
 
 beforeAll(() => {
@@ -20,9 +22,9 @@ beforeAll(() => {
   home = join(sandbox, 'home');
   process.env.HOME = home;
   // os.tmpdir() is an allowed root and holds the sandbox — move it aside.
-  realTmp = process.env.TMPDIR;
+  realTmp = process.env[TMP_VAR];
   fs.mkdirSync(join(sandbox, 'tmp'), { recursive: true });
-  process.env.TMPDIR = join(sandbox, 'tmp');
+  process.env[TMP_VAR] = join(sandbox, 'tmp');
   gitRoot = join(home, 'repo');
   room = join(gitRoot, 'packages', 'app');
   otherRoom = join(home, 'other');
@@ -42,8 +44,8 @@ afterAll(() => {
   setRoomCwdProvider(() => []);
   if (realHome === undefined) delete process.env.HOME;
   else process.env.HOME = realHome;
-  if (realTmp === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = realTmp;
+  if (realTmp === undefined) delete process.env[TMP_VAR];
+  else process.env[TMP_VAR] = realTmp;
   fs.rmSync(sandbox, { recursive: true, force: true });
 });
 

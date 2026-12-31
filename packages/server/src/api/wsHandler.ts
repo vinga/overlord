@@ -1123,6 +1123,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
             undefined,
             undefined,
             () => readGridText(ptyId),
+            ptyId,
           );
           return;
         }

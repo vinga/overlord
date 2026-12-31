@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isWindows } from '../../__tests__/helpers/platform.js';
 
 // A real PTY host on a temp socket; sessions are /bin/sh.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptyd-'));
@@ -17,7 +18,8 @@ const until = async (ok: () => boolean, ms = 8000) => {
   }
 };
 
-describe('PTY host', () => {
+// macOS/Linux only: a Unix socket and /bin/sh (see docs/session-lifecycle.md, "PTY host").
+describe.skipIf(isWindows)('PTY host', () => {
   let host: ChildProcess;
   beforeAll(async () => {
     const entry = path.resolve(__dirname, '../host.ts');

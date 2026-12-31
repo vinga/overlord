@@ -5,7 +5,7 @@ import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallba
 import { useTick } from '../hooks/useTick';
 import { useRetainedFeed } from '../hooks/useRetainedFeed';
 import { updateNoteFirstLine } from '../hooks/useNotesSummaries';
-import { useRoomPrefix, selectAfterPrefix } from '../hooks/useRoomPrefix';
+import { useRoomPrefix, selectAfterPrefix, keepSelectedOnDoubleClick } from '../hooks/useRoomPrefix';
 import { loadDraft, saveDraft, clearDraft, migrateDraftKey } from '../hooks/draftStore';
 import { MERGE_DRAFT_EVENT, takeMergeDraft } from '../lib/mergeDraft';
 import { mergeDictation, subscribeDictation, subscribeDictationSubmit, type DictationEdit } from '../lib/dictationStore';
@@ -39,7 +39,8 @@ import { showOrRestoreView } from '../lib/viewChips';
 import { isBusy } from '../lib/stopRequest';
 import { PendingStopPill } from './PendingStopPill';
 import { ConversationPinner, pinToSession } from './ConversationPinner';
-import { RoomFilesPanel } from './RoomFilesPanel';
+import { SessionFiles } from './SessionFiles';
+import { WorktreeBadge } from './WorktreeBadge';
 import { useResizableWidth } from '../hooks/useResizableWidth';
 import { WorkBar } from './WorkBar';
 import { QUICK_PROMPTS } from './quickPrompts';
@@ -626,6 +627,9 @@ export function DetailPanel({
   const localSentPerSession = useRef<Map<string, string[]>>(new Map());
   const realCountPerSession = useRef<Map<string, number | null>>(new Map());
   const sendTsPerSession = useRef<Map<string, number | null>>(new Map());
+  /** When the last message was sent, per session: the echo's 60 s limit counts
+   *  from here, so leaving the session and coming back does not restart it. */
+  const lastSendPerSession = useRef<Map<string, number>>(new Map());
   const prevSessionIdRef = useRef<string | undefined>(undefined);
   const prevOvrIdRef = useRef<string | undefined>(undefined);
   const [pastedImage, setPastedImage] = useState<{ path: string; previewUrl: string } | null>(null);
@@ -908,7 +912,9 @@ const currentDisplayName =
     const newestUserTsOnSwitch = [...(selectedSession?.activityFeed ?? [])].reverse().find(i => i.role === 'user')?.timestamp;
     const newestUserTsMsOnSwitch = newestUserTsOnSwitch ? new Date(newestUserTsOnSwitch).getTime() : 0;
     const countConfirmed = savedPending.length > 0 && savedRealCount !== null && currentCount > savedRealCount;
-    const tsConfirmed = savedPending.length > 0 && savedSendTs !== null && newestUserTsMsOnSwitch >= savedSendTs;
+    const serverUserTsMsOnSwitch = selectedSession?.lastUserMessageTs ? new Date(selectedSession.lastUserMessageTs).getTime() : 0;
+    const tsConfirmed = savedPending.length > 0 && savedSendTs !== null
+      && Math.max(newestUserTsMsOnSwitch, serverUserTsMsOnSwitch) >= savedSendTs;
     const alreadyConfirmed = countConfirmed || tsConfirmed;
     if (alreadyConfirmed && newId) {
       localSentPerSession.current.delete(newId);
@@ -966,7 +972,13 @@ const currentDisplayName =
     apply: setNotesContent,
   });
 
+  const editClickedRef = useRef(false);
+  function handleEditMouseDown(e: React.MouseEvent<HTMLInputElement>) {
+    keepSelectedOnDoubleClick(e, editClickedRef, roomPrefix);
+  }
+
   function startEdit() {
+    editClickedRef.current = false;
     setEditValue(currentDisplayName);
     setIsEditing(true);
   }
@@ -1018,6 +1030,7 @@ const currentDisplayName =
         realCountAtFirstSend.current = feed.filter(i => i.role === 'user').length;
         sendTimestampMs.current = Date.now();
       }
+      lastSendPerSession.current.set(selectedSession.sessionId, Date.now());
       setLocalSent(prev => [...prev, text]);
     }
     return sent;
@@ -1120,10 +1133,11 @@ const currentDisplayName =
   }, [resuming]);
 
 
-  // Clear stale pending messages after 30s (safety net — count-based clearing handles normal flow)
+  // Clear stale pending messages 60s after the last send (safety net — count-based clearing handles normal flow)
   useEffect(() => {
     if (localSent.length === 0) return;
     const sessionId = selectedSession?.sessionId;
+    const sentAt = (sessionId ? lastSendPerSession.current.get(sessionId) : undefined) ?? Date.now();
     const timer = setTimeout(() => {
       setLocalSent([]);
       realCountAtFirstSend.current = null;
@@ -1133,7 +1147,7 @@ const currentDisplayName =
         realCountPerSession.current.delete(sessionId);
         sendTsPerSession.current.delete(sessionId);
       }
-    }, 60_000);
+    }, Math.max(0, sentAt + 60_000 - Date.now()));
     return () => clearTimeout(timer);
   }, [localSent, selectedSession?.sessionId]);
 
@@ -1359,6 +1373,7 @@ const currentDisplayName =
                     )}
     </>
   ) : null;
+  const worktreeBadge = selectedSession?.worktrees?.length ? <WorktreeBadge worktrees={selectedSession.worktrees} /> : null;
   const sessionMenu = selectedSession ? (
     <>
                     {!selectedSession.isArchived && onDeleteSession && (
@@ -1366,6 +1381,7 @@ const currentDisplayName =
                         session={selectedSession}
                         roomId={room?.id}
                         roomSessions={room?.sessions}
+                        name={currentDisplayName}
                         sessionRef={formatSessionRef({ name: currentDisplayName, sessionId: selectedSession.sessionId, overlordId: selectedSession.overlordId })}
                         anchorStyle={{ position: 'relative' }}
                         buttonSize={28}
@@ -1730,6 +1746,7 @@ const currentDisplayName =
                           value={editValue}
                           onChange={(e) => setEditValue(e.target.value)}
                           onKeyDown={handleEditKeyDown}
+                          onMouseDown={handleEditMouseDown}
                           onBlur={commitEdit}
                           autoFocus
                           maxLength={80}
@@ -1779,6 +1796,7 @@ const currentDisplayName =
                       row. Without the context column the branch badge joins them. */}
                   <div className={styles.headerActions}>
                     {!contextPanel && branchBadge}
+                    {!contextPanel && worktreeBadge}
                   {/* In-panel search */}
                   <div className={styles.panelSearchWrap} >
                     <div className={styles.panelSearchInputWrap}>
@@ -2502,7 +2520,13 @@ const currentDisplayName =
 
                 {activeTab === 'files' && room && (
                   <div className={styles.filesTab}>
-                    <RoomFilesPanel cwd={room.cwd} hasPr={!!room.pullRequest} />
+                    <SessionFiles
+                      key={selectedSession?.overlordId ?? selectedSession?.sessionId}
+                      roomCwd={room.cwd}
+                      roomBranch={room.gitBranch}
+                      hasPr={!!room.pullRequest}
+                      worktrees={selectedSession?.worktrees}
+                    />
                   </div>
                 )}
 
@@ -2559,12 +2583,18 @@ const currentDisplayName =
                         <div className={styles.contextBranch}>
                           {/* Sync status sits on the label's line, so the badge row stays alone. */}
                           <div className={styles.contextBranchHead}>
-                            <span className={styles.contextLabel}>Branch</span>
+                            <span className={styles.contextLabel}>{worktreeBadge ? 'Branch · main folder' : 'Branch'}</span>
                             <GitSyncStatus gitAhead={room.gitAhead} gitBehind={room.gitBehind} gitUpstream={room.gitUpstream} gitDirty={room.gitDirty} gitFetchedAt={room.gitFetchedAt} cwd={room.cwd} />
                           </div>
                           <div className={styles.contextBranchRow}>
                             {branchBadge}
                           </div>
+                        </div>
+                      )}
+                      {worktreeBadge && (
+                        <div className={styles.contextBranch}>
+                          <span className={styles.contextLabel}>Worktree</span>
+                          <div className={styles.contextBranchRow}>{worktreeBadge}</div>
                         </div>
                       )}
                     </div>

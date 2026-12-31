@@ -83,6 +83,9 @@ export interface ActivityItem {
   /** for kind='message', role='user': this turn was relayed from a Claude Code
    *  teammate with this teammate_id. `content` is the unwrapped body. */
   teammateId?: string;
+  /** for kind='message', role='user': the summary Claude Code writes after a
+   *  compaction. Its timestamp can be older than the messages before it. */
+  isCompactSummary?: boolean;
 }
 
 export interface Subagent {
@@ -268,6 +271,15 @@ export function isWorkerIcon(value: unknown): value is WorkerIcon {
  *  session is never "finished" from the office's point of view. */
 export type SessionReview = 'read';
 
+/** A git worktree a session created, as shown in the UI. */
+export interface SessionWorktree {
+  path: string;
+  /** Folder name. */
+  name: string;
+  /** Checked-out branch, or a short hash when detached. */
+  branch?: string;
+}
+
 export interface Session {
   sessionId: string;
   overlordId: string;   // stable identifier across /clear and compaction; assigned once per lineage
@@ -399,6 +411,11 @@ export interface Session {
    *  push` output, so the repo is the push target, not the cwd. Union across
    *  reads, newest last, wiped on /clear. Cap 10. */
   branches?: string[];
+  /** Folders of the git worktrees this session created, last used last. Server
+   *  side only — clients get `worktrees`. */
+  worktreePaths?: string[];
+  /** The ones that still exist, last used first. Filled per snapshot. */
+  worktrees?: SessionWorktree[];
   /** Skill/command names invoked in this session (union across transcript reads).
    *  Wiped on /clear (transcriptTruncated). */
   skillsUsed?: string[];
@@ -589,6 +606,8 @@ export interface OverlordSession {
   /** See Session.prRefsAuthored / Session.branches. */
   prRefsAuthored?: string[];
   branches?: string[];
+  /** See Session.worktreePaths. Survives /clear: the worktree is still there. */
+  worktreePaths?: string[];
   /** Persisted skill/command names invoked in this session (union across
    *  transcript reads). Wiped on /clear. */
   skillsUsed?: string[];

@@ -3,7 +3,7 @@ import { ago } from './roomActions';
 import { PinLevel } from '../components/PinLevel';
 import { ViewStack } from '../components/views/ViewStack';
 import { useProgressCards } from '../hooks/useProgressCards';
-import type { BackgroundProgress, BackgroundTask, SessionView } from '../types';
+import type { BackgroundProgress, BackgroundTask, SessionView, SessionWorktree } from '../types';
 import styles from './mobile.module.css';
 
 /** What `/api/lite/details` returns — loaded when the sheet opens, never streamed. */
@@ -41,6 +41,7 @@ interface Details {
   subagents?: number;
   background?: string;
   gitBranch?: string;
+  worktrees?: SessionWorktree[];
   pullRequest?: { number: number; url: string; title: string; state: string; isDraft: boolean };
   pins: Pin[];
   roomPins: Pin[];
@@ -174,10 +175,11 @@ export function DetailsSheet({ id, onClose, onSend }: { id: string; onClose: () 
               <Row label="Folder" value={shortPath(details.cwd)} />
             </section>
 
-            {(details.gitBranch || details.pullRequest) && (
+            {(details.gitBranch || details.pullRequest || details.worktrees?.length) && (
               <section className={styles.detailSection}>
                 <h3 className={styles.detailHeading}>{details.roomName}</h3>
-                {details.gitBranch && <Row label="Branch" value={details.gitBranch} />}
+                {details.gitBranch && <Row label={details.worktrees?.length ? 'Main folder' : 'Branch'} value={details.gitBranch} />}
+                {details.worktrees?.map(w => <Row key={w.path} label="Worktree" value={w.branch ? `${w.name} · ${w.branch}` : w.name} />)}
                 {details.pullRequest && (
                   <Row label="Pull request" value={(
                     <a className={styles.detailLink} href={details.pullRequest.url} target="_blank" rel="noreferrer">

@@ -804,6 +804,7 @@ export const RoomTabs = React.memo(function RoomTabs({
             session={session}
             roomId={room.id}
             roomSessions={room.sessions}
+            name={sessionDisplayName(session, customNames[id])}
             sessionRef={formatSessionRef({ name: sessionDisplayName(session, customNames[id]), sessionId: id, overlordId: session.overlordId })}
             onClose={onClose && live ? () => onClose(id) : undefined}
             onArchive={onArchive && !isRaw ? () => onArchive(id) : undefined}

@@ -23,6 +23,8 @@ let server: Server;
 let directory: string;
 let url: string;
 let ctx: SpawnContext;
+const delivery = { hasLivePty: vi.fn(() => true), send: vi.fn(async (_s: object, _t: string) => {}),
+  open: vi.fn(async (_id: string, _p: string): Promise<{ status: number; body: Record<string, unknown> }> => ({ status: 200, body: { ok: true } })) };
 let handoffDir: string | undefined;
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -45,7 +47,7 @@ beforeEach(async () => {
     ovrToPty: new Map(), ptyToOvr: new Map(), broadcastRaw: vi.fn(),
   } as unknown as SpawnContext;
   const app = express();
-  registerSessionContinuationRoutes(app, ctx);
+  registerSessionContinuationRoutes(app, ctx, delivery);
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/sessions/source/continue`;
 });
@@ -160,6 +162,63 @@ describe('session continuation API', () => {
     expect(mocks.spawnClaudeSession).not.toHaveBeenCalled();
   });
 
+  describe('take-over', () => {
+    const takeOver = (target: object, body: object = { sourceSessionId: 'source' }) => {
+      const source = ctx.stateManager.getSession('source')!;
+      const t = { ...source, sessionId: 'target', overlordId: 'ovr-target', state: 'waiting', cwd: '/other-project', ...target };
+      vi.mocked(ctx.stateManager.getSession).mockImplementation(id => (id === 'source' ? source : id === 'target' ? t : undefined) as typeof source);
+      return fetch(url.replace('/source/continue', '/target/take-over'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+    };
+    const contextOf = (prompt: string) => {
+      const file = JSON.parse(prompt.match(/First read (".*?") and/)![1]);
+      handoffDir = path.dirname(file);
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    };
+
+    it('sends the message at once to a running session', async () => {
+      const response = await takeOver({});
+      expect(await response.json()).toEqual({ ok: true, sessionId: 'ovr-target', resumed: false });
+      const [session, prompt] = delivery.send.mock.calls[0];
+      expect(session).toMatchObject({ sessionId: 'target' });
+      expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(512);
+      expect(contextOf(prompt)).toMatchObject({ sourceSessionId: 'ovr-source', instructions: expect.stringContaining('take over') });
+      expect(delivery.open).not.toHaveBeenCalled();
+    });
+
+    it('reopens a closed session with the message', async () => {
+      delivery.hasLivePty.mockReturnValueOnce(false);
+      const response = await takeOver({ state: 'closed', needsPermission: true });
+      expect(await response.json()).toMatchObject({ resumed: true });
+      expect(delivery.open).toHaveBeenCalledExactlyOnceWith('target', expect.stringContaining('Take over the work'));
+      expect(delivery.send).not.toHaveBeenCalled();
+      contextOf(delivery.open.mock.calls[0][1]);
+    });
+
+    it('reports a failed reopen and removes the handoff', async () => {
+      delivery.hasLivePty.mockReturnValueOnce(false);
+      delivery.open.mockResolvedValueOnce({ status: 409, body: { error: 'codex CLI is not installed' } });
+      const response = await takeOver({ state: 'closed' });
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toContain('not installed');
+      const file = JSON.parse(delivery.open.mock.calls[0][1].match(/First read (".*?") and/)![1]);
+      expect(fs.existsSync(path.dirname(file))).toBe(false);
+    });
+
+    it('does not type into a session that shows a dialog', async () => {
+      expect((await takeOver({ needsPermission: true })).status).toBe(409);
+      expect((await takeOver({ pendingQuestion: {} })).status).toBe(409);
+      expect(delivery.send).not.toHaveBeenCalled();
+    });
+
+    it('rejects itself, unknown sources and notes', async () => {
+      expect((await takeOver({}, { sourceSessionId: 'target' })).status).toBe(400);
+      expect((await takeOver({}, { sourceSessionId: 'nope' })).status).toBe(404);
+      expect((await takeOver({ sessionType: 'note' })).status).toBe(400);
+    });
+  });
+
   it('rejects merging a conversation into itself', async () => {
     const response = await fetch(url.replace('/continue', '/merge'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetSessionId: 'source' }),
@@ -171,11 +230,11 @@ describe('session continuation API', () => {
     const source = ctx.stateManager.getSession('source')!;
     const target = { ...source, sessionId: 'target', overlordId: 'ovr-target' };
     Object.assign(ctx.stateManager, { getSnapshot: () => ({ rooms: [
-      { name: 'Project', sessions: [source, target, { ...target, sessionType: 'note' }] },
+      { id: '/p', name: 'Project', sessions: [source, target, { ...target, sessionType: 'note' }] },
       { name: 'Starred', sessions: [target] },
     ] }) });
     const response = await fetch(url.replace('/continue', '/merge-targets'));
     expect(response.status).toBe(200);
-    expect((await response.json()).sessions).toEqual([expect.objectContaining({ sessionId: 'target', room: 'Project' })]);
+    expect(await response.json()).toEqual({ currentRoomId: '/p', sessions: [expect.objectContaining({ sessionId: 'target', room: 'Project', roomId: '/p' })] });
   });
 });

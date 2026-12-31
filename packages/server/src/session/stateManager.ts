@@ -3,7 +3,7 @@ import type { PendingStopAction } from './pendingStop.js';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execSync } from 'child_process';
-import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView } from '../types.js';
+import type { Session, Room, OfficeSnapshot, WorkerState, Subagent, OverlordSession, JiraIssueMeta, PrRefMeta, PendingQuestionSet, PlanSummary, WorkerIcon, BackgroundTask, BackgroundProgress, SessionReview, DeskSpan, Pin, ActivityItem, SessionView, SessionWorktree } from '../types.js';
 import { getBridgePath } from '../pty/pipeInjector.js';
 import { GitWatcher } from '../git/gitWatcher.js';
 import { PrCache } from '../git/prCache.js';
@@ -11,6 +11,7 @@ import { PrHistoryStore } from '../git/prHistoryStore.js';
 import { PrMetaCache } from '../git/prMetaCache.js';
 import { prRefKey, splitPrRef } from '../git/prRef.js';
 import { branchRefKey } from '../git/pushRef.js';
+import { isLinkedWorktreeOf, mergeWorktrees, sameWorktreePath } from '../git/worktrees.js';
 import { readGitAhead } from '../git/gitStatus.js';
 import { readLastFetch } from '../git/gitFetch.js';
 import { viewAttentionCount, replaceView } from './views.js';
@@ -82,6 +83,7 @@ const PROCESS_SNAPSHOT_MIN_GAP_MS = 15_000;
  */
 function getAllProcessInfo(): Map<number, { parentPid: number; name: string }> {
   const procMap = new Map<number, { parentPid: number; name: string }>();
+  if (process.env.OVERLORD_PROCESS_SNAPSHOT === '0') return procMap; // tests: 1-10 s per StateManager on Windows
   try {
     if (process.platform === 'win32') {
       return parseWindowsProcessList(execSync(WINDOWS_PROCESS_LIST_CMD, { encoding: 'utf-8', timeout: 10000 }));
@@ -162,7 +164,7 @@ import { isSyntheticUserText, readConversation } from './questionIndex.js';
 import { nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleFromFirstWords, titleStampForRename } from './titleRules.js';
 // Re-exported: these lived here before; callers import them from stateManager.
 export { ADOPT_COOLDOWN_MS, nextNameForTitle, parseTitleSentinel, shouldAdoptArchived, shouldApplyTitleOnInsert, titleStampForRename } from './titleRules.js';
-import { JIRA_DISMISSED_MAX, JIRA_KEYS_MAX, MUTED_SPEECH_MAX, PR_DISMISSED_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs, overlayFeed, sideItemsFromRecord, trimActivityFeed, trimSubagentFeeds } from './feedMerge.js';
+import { JIRA_DISMISSED_MAX, JIRA_KEYS_MAX, MUTED_SPEECH_MAX, PR_DISMISSED_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs, newestUserMessageTs, overlayFeed, sideItemsFromRecord, trimActivityFeed, trimSubagentFeeds } from './feedMerge.js';
 export { MUTED_SPEECH_MAX, PR_REFS_MAX, mergeByTime, mergeJiraKeys, mergePrRefs, mergeSkillsUsed, mergeWorkRefs } from './feedMerge.js';
 
 function planStatusFromClaude(status: 'approved' | 'rejected' | 'pending'): ArtifactStatus {
@@ -1186,6 +1188,11 @@ export class StateManager {
         transcript?.branches,
         branchRefKey,
       ),
+      worktreePaths: mergeWorktrees(
+        existingSession?.worktreePaths ?? sessionStore.getByOverlordId(overlordId)?.worktreePaths,
+        transcript?.worktreeEvents,
+        p => isLinkedWorktreeOf(p, existingSession?.cwd ?? raw.cwd),
+      ),
       prRefs: mergePrRefs(
         existingSession?.prRefs ?? sessionStore.getByOverlordId(overlordId)?.prRefs,
         transcript?.prRefs,
@@ -1972,6 +1979,15 @@ export class StateManager {
       result.transcriptTruncated ? undefined : session.branches,
       result.branches, branchRefKey,
     );
+    const mergedWorktrees = mergeWorktrees(
+      session.worktreePaths, result.worktreeEvents, p => isLinkedWorktreeOf(p, session.cwd),
+    );
+    const worktreesChanged = !shallowArrayEquals(session.worktreePaths, mergedWorktrees);
+    session.worktreePaths = mergedWorktrees;
+    // Compared with the record, not the session: the first read fills the session only.
+    if (session.overlordId && jiraRec && !shallowArrayEquals(jiraRec.worktreePaths, mergedWorktrees)) {
+      sessionStore.patch(session.overlordId, { worktreePaths: mergedWorktrees });
+    }
     const mergedPrRefs = result.transcriptTruncated
       ? mergePrRefs(undefined, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored)
       : mergePrRefs(session.prRefs, result.prRefs, jiraRec?.prRefsDismissed, pinnedRefs, mergedAuthored);
@@ -1982,7 +1998,7 @@ export class StateManager {
     if (reviewChanged) saveReview(sessionId, nextReview);
     session.review = nextReview.review;
 
-    let changed = reviewChanged ||
+    let changed = reviewChanged || worktreesChanged ||
       session.state !== result.state ||
       session.lastActivity !== result.lastActivity ||
       session.lastMessage !== result.lastMessage ||
@@ -2990,6 +3006,7 @@ export class StateManager {
       if (cfg.description) room.description = cfg.description;
       if (cfg.hidden) room.hidden = true;
       if (cfg.pins) room.pins = cfg.pins;
+      for (const s of room.sessions) for (const w of s.worktrees ?? []) activeCwds.add(w.path);
     }
     this.gitWatcher.retain(activeCwds);
     this.prCache.retain(activeCwds);
@@ -3139,6 +3156,29 @@ export class StateManager {
     this.onChange();
   }
 
+  /** Worktrees the session created that still exist, last used first. One that
+   *  is the session's own room folder is not news and is left out. */
+  private sessionWorktrees(session: Session): SessionWorktree[] {
+    const paths = session.worktreePaths;
+    if (!paths?.length) return [];
+    const roomCwd = sessionStore.getByOverlordId(session.overlordId)?.roomCwd ?? session.cwd;
+    return paths
+      .filter(p => !sameWorktreePath(p, roomCwd) && isLinkedWorktreeOf(p, session.cwd))
+      .reverse()
+      .map(p => ({ path: p, name: path.basename(p), branch: this.gitWatcher.watch(p) }));
+  }
+
+  /** Every existing worktree created by a known session — the file browser may
+   *  open these besides the room folders. */
+  listSessionWorktreePaths(): string[] {
+    const out = new Set<string>();
+    for (const s of this.sessions.values()) {
+      if (this.isReplacedOvr(s)) continue;
+      for (const w of this.sessionWorktrees(s)) out.add(w.path);
+    }
+    return [...out];
+  }
+
   isKnownRoomCwd(cwd: string): boolean {
     for (const s of this.sessions.values()) {
       if (this.isReplacedOvr(s)) continue;
@@ -3262,6 +3302,9 @@ export class StateManager {
       out.branches = overlord.branches ?? session.branches;
       out.skillsUsed = overlord.skillsUsed ?? session.skillsUsed;
     }
+    delete out.worktreePaths;
+    const worktrees = this.sessionWorktrees(session);
+    if (worktrees.length > 0) out.worktrees = worktrees;
     if (latestPlan) out.latestPlan = latestPlan;
     // Finished cards render only in the detail panel; the worker pill needs the running ones.
     if (!focused && session.backgroundProgress?.some(p => p.status !== 'running')) {
@@ -3295,10 +3338,8 @@ export class StateManager {
     // fails in long tool-heavy turns where the user message is evicted while its
     // answer stays, leaving the echo stuck after the AskUserQuestion.
     if (session.activityFeed) {
-      for (let i = session.activityFeed.length - 1; i >= 0; i--) {
-        const item = session.activityFeed[i];
-        if (item.role === 'user' && item.timestamp) { out.lastUserMessageTs = item.timestamp; break; }
-      }
+      const userTs = newestUserMessageTs(session.activityFeed);
+      if (userTs) out.lastUserMessageTs = userTs;
       // For the list's hover card: your newest message and who spoke last.
       // Harness lines (`<…>`, tool results) are not you; empty ones are skipped.
       for (let i = session.activityFeed.length - 1; i >= 0; i--) {
@@ -3930,6 +3971,7 @@ export class StateManager {
       jiraKeys: orderJiraKeys(mergeJiraKeys(rec.jiraKeys, transcriptState?.jiraKeys, rec.jiraKeysDismissed, pinnedJiraKeys(rec)), sanitizeTicketOrder(rec.ticketOrder)),
       prRefsAuthored: mergeWorkRefs(rec.prRefsAuthored, transcriptState?.prRefsAuthored, prRefKey, rec.prRefsDismissed),
       branches: mergeWorkRefs(rec.branches, transcriptState?.branches, branchRefKey),
+      worktreePaths: mergeWorktrees(rec.worktreePaths, transcriptState?.worktreeEvents, p => isLinkedWorktreeOf(p, rec.cwd)),
       prRefs: mergePrRefs(rec.prRefs, transcriptState?.prRefs, rec.prRefsDismissed, pinnedPrRefs(rec), rec.prRefsAuthored),
       ...readReview(rec),
       historyOnly: rec.historyOnly,

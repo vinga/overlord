@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawnScript } from './helpers/platform.js';
 import type { AddressInfo } from 'net';
 
 const OVR = path.resolve(__dirname, '../../../../bin/ovr');
@@ -10,7 +10,7 @@ interface Seen { method?: string; url?: string; body: string }
 
 function run(args: string[], input: string, env: Record<string, string>): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const child = spawn(OVR, args, { env: { PATH: process.env.PATH ?? '', ...env } });
+    const child = spawnScript(OVR, args, env);
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });

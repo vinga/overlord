@@ -42,7 +42,7 @@ describe('transcriptCache eviction backstop', () => {
       readTranscriptState(fp);
     }
     expect(_cacheSizesForTest().transcript).toBeLessThanOrEqual(MAX);
-  });
+  }, 120_000); // 380 new files: an antivirus scans each one
 
   it('evicts entries idle past the 10-minute window', () => {
     vi.setSystemTime(new Date('2026-06-26T00:00:00Z'));

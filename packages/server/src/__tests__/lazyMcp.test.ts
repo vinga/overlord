@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { linkDir } from './helpers/platform.js';
 import {
   LAZY_MCP_DEFAULTS,
   mergeLazyMcp,
@@ -94,7 +95,7 @@ describe('buildMcpConfig', () => {
     const sep = entry.args.indexOf('--');
     const shimArgs = entry.args.slice(0, sep);
     const realArgs = entry.args.slice(sep + 2);
-    expect(shimArgs).toEqual(expect.arrayContaining(['--name', 'chrome-devtools', '--chrome-port', '9223', '--cache', '/d/chrome-devtools.cache.json']));
+    expect(shimArgs).toEqual(expect.arrayContaining(['--name', 'chrome-devtools', '--chrome-port', '9223', '--cache', path.join('/d', 'chrome-devtools.cache.json')]));
     expect(shimArgs[shimArgs.indexOf('--chrome-user-data-dir') + 1]).toBe(path.join(tmp, '.cache/overlord-chrome'));
     expect(realArgs).toEqual(['--no-usage-statistics', '--browserUrl', 'http://127.0.0.1:9223']);
     expect(shimArgs[shimArgs.indexOf('--fix-hint') + 1]).toBe('npm i -g chrome-devtools-mcp');
@@ -168,7 +169,7 @@ describe('command resolution', () => {
     fs.mkdirSync(real);
     fs.writeFileSync(path.join(real, 'fake-mcp'), '#!/bin/sh\n', { mode: 0o755 });
     const link = path.join(tmp, 'shell-bin');
-    fs.symlinkSync(real, link);
+    linkDir(real, link);
     vi.stubEnv('PATH', link);
     const cfg = resolveLazyMcp({ enabled: true, servers: { 'chrome-devtools': { command: 'fake-mcp', browser: 'none' } } });
     const args = buildMcpConfig(cfg, '/bin/shim', '/d').mcpServers['chrome-devtools'].args;

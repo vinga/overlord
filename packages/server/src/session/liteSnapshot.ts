@@ -201,6 +201,7 @@ export function liteSessionDetails(room: Room, session: Session): Record<string,
   if (session.backgroundTasks?.length) out.backgroundTasks = session.backgroundTasks;
   if (session.backgroundProgress?.length) out.backgroundProgress = session.backgroundProgress;
   if (room.gitBranch) out.gitBranch = room.gitBranch;
+  if (session.worktrees?.length) out.worktrees = session.worktrees;
   if (room.pullRequest) out.pullRequest = room.pullRequest;
   return out;
 }

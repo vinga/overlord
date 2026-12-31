@@ -66,6 +66,8 @@ import { instructionsFor, writeInstructions, syncCodexAgentsMd, syncAntigravityR
 import { ensureFolderSharedConfig, isSharedAgentConfigEnabled, sharedAgentStatus, unlinkFolder } from '../session/sharedAgentConfig.js';
 import { registerPinRoutes, type PinTarget } from './pinRoutes.js';
 import { getProviderAvailability, resolveProviderBinary } from '../pty/providerAvailability.js';
+import { deliverToCodex } from '../pty/codexDelivery.js';
+import type { Session } from '../types.js';
 import { openClosedSession, hasLivePty } from '../session/autoResumeBootstrap.js';
 import { findExistingClaudeResumePid } from './wsHandler.js';
 import { listRoomFiles, checkRoomFile, readRoomFileText, validateRoomFileContent, invalidateRoomFiles, readRoomFileDiff, createRoomFile } from './roomFiles.js';
@@ -538,7 +540,16 @@ export function registerApiRoutes(
     }
   });
 
-  if (broadcastRaw) registerSessionContinuationRoutes(app, { stateManager, ptyManager, ovrToPty, ptyToOvr, broadcastRaw });
+  if (broadcastRaw) registerSessionContinuationRoutes(app, { stateManager, ptyManager, ovrToPty, ptyToOvr, broadcastRaw }, {
+    hasLivePty: (sessionId) => hasLivePty(sessionId, { ovrToPty, ptyManager }),
+    open: (sessionId, prompt) => openSession(sessionId, prompt),
+    send: async (session, text) => {
+      const ptyId = ovrToPty.get(session.overlordId ?? session.sessionId);
+      if (session.provider === 'codex' && ptyId && ptyManager.has(ptyId)) {
+        deliverToCodex({ stateManager, ptyManager, ovrToPty }, session, ptyId, text, broadcastRaw);
+      } else await injectIntoSession(session, text);
+    },
+  });
 
   // Background-command progress cards (live + persisted) and one card's full history.
   // Keyed by claude sessionId — closed sessions are not in memory but keep their cards.
@@ -949,6 +960,62 @@ export function registerApiRoutes(
     res.json({ identities, ovrToPty: Object.fromEntries([...ovrToPty].map(([k, v]) => [k, v.slice(0, 12)])), ptyToOvr: Object.fromEntries([...ptyToOvr].map(([k, v]) => [k.slice(0, 12), v])) });
   });
 
+  /** Type `text` into a running session, by whatever way reaches its terminal. */
+  const injectIntoSession = async (session: Session, text: string, raw = false): Promise<void> => {
+    const { sessionId } = session;
+    // Try bridge pipe first, then macOS Terminal.app, then ConPTY injection
+    let injected = false;
+    if (stateManager.isBridge(sessionId)) {
+      injected = await injectViaPipe(sessionId, text);
+      if (injected) console.log(`[approve] pipe inject done session=${sessionId}`);
+    } else {
+      // Overlord-spawned PTYs: write straight to node-pty stdin. CGEvent cannot
+      // reach a node-pty child (no GUI terminal in its parent chain), so without
+      // this the darwin branch below throws "not inside a known terminal app" and
+      // permission / AskUserQuestion clicks silently do nothing.
+      const ovrIdForPty = session.overlordId ?? sessionId;
+      const ptyIdForWrite = ovrToPty.get(ovrIdForPty);
+      if (ptyIdForWrite && ptyManager.has(ptyIdForWrite)) {
+        const ptyId = ptyIdForWrite;
+        const ptyWrite = (data: string): boolean => {
+          try { return ptyManager.write(ptyId, data); } catch { return false; }
+        };
+        // raw, a control sequence that already carries its own Enter, or a
+        // control-only payload (Esc / Ctrl+C — appending \r would turn Esc into
+        // a meta-Enter chord in Ink) → single verbatim write. Everything else
+        // goes through the text/\r split, because Ink treats an atomic
+        // `text + \r` as a paste and swallows the submit.
+        const verbatim = raw || text.endsWith('\r') || text.endsWith('\n')
+          || /^[\x00-\x1f\x7f]+$/.test(text);
+        if (verbatim) {
+          injected = ptyWrite(text);
+        } else {
+          scheduleInject(
+            ptyWrite,
+            () => ptyManager.has(ptyId),
+            () => { /* deferred failure — nothing left to fall back to from here */ },
+            text,
+            shouldUseExtraEnter(text),
+            undefined,
+            undefined,
+            () => readGridText(ptyId),
+            ptyId,
+          );
+          injected = true;
+        }
+        console.log(`[approve] pty inject ovr=${ovrIdForPty} ptyId=${ptyId} verbatim=${verbatim} ok=${injected}`);
+      }
+    }
+    if (!injected && process.platform === 'darwin') {
+      injected = await injectViaMac(session.pid, text, false);
+      if (injected) console.log(`[approve] mac inject done pid=${session.pid}`);
+    }
+    if (!injected && process.platform !== 'darwin') {
+      await injectText(session.pid, text, false, raw);
+      console.log(`[approve] injectText done pid=${session.pid}`);
+    }
+  };
+
   // Respond to permission prompt for an external session
   app.post('/api/sessions/:sessionId/inject', express.json(), (req, res) => {
     void (async () => {
@@ -968,56 +1035,7 @@ export function registerApiRoutes(
         if (sess) stateManager.markPendingClearReplacement(sessionId, sess.cwd);
       }
       try {
-        // Try bridge pipe first, then macOS Terminal.app, then ConPTY injection
-        let injected = false;
-        if (stateManager.isBridge(sessionId)) {
-          injected = await injectViaPipe(sessionId, text);
-          if (injected) console.log(`[approve] pipe inject done session=${sessionId}`);
-        } else {
-          // Overlord-spawned PTYs: write straight to node-pty stdin. CGEvent cannot
-          // reach a node-pty child (no GUI terminal in its parent chain), so without
-          // this the darwin branch below throws "not inside a known terminal app" and
-          // permission / AskUserQuestion clicks silently do nothing.
-          const ovrIdForPty = session.overlordId ?? sessionId;
-          const ptyIdForWrite = ovrToPty.get(ovrIdForPty);
-          if (ptyIdForWrite && ptyManager.has(ptyIdForWrite)) {
-            const ptyId = ptyIdForWrite;
-            const ptyWrite = (data: string): boolean => {
-              try { return ptyManager.write(ptyId, data); } catch { return false; }
-            };
-            // raw, a control sequence that already carries its own Enter, or a
-            // control-only payload (Esc / Ctrl+C — appending \r would turn Esc into
-            // a meta-Enter chord in Ink) → single verbatim write. Everything else
-            // goes through the text/\r split, because Ink treats an atomic
-            // `text + \r` as a paste and swallows the submit.
-            const verbatim = raw === true || text.endsWith('\r') || text.endsWith('\n')
-              || /^[\x00-\x1f\x7f]+$/.test(text);
-            if (verbatim) {
-              injected = ptyWrite(text);
-            } else {
-              scheduleInject(
-                ptyWrite,
-                () => ptyManager.has(ptyId),
-                () => { /* deferred failure — nothing left to fall back to from here */ },
-                text,
-                shouldUseExtraEnter(text),
-                undefined,
-                undefined,
-                () => readGridText(ptyId),
-              );
-              injected = true;
-            }
-            console.log(`[approve] pty inject ovr=${ovrIdForPty} ptyId=${ptyId} verbatim=${verbatim} ok=${injected}`);
-          }
-        }
-        if (!injected && process.platform === 'darwin') {
-          injected = await injectViaMac(session.pid, text, false);
-          if (injected) console.log(`[approve] mac inject done pid=${session.pid}`);
-        }
-        if (!injected && process.platform !== 'darwin') {
-          await injectText(session.pid, text, false, raw === true);
-          console.log(`[approve] injectText done pid=${session.pid}`);
-        }
+        await injectIntoSession(session, text, raw === true);
         // Proactively clear the flag so the UI updates immediately
         stateManager.setNeedsPermission(sessionId, false);
         res.json({ ok: true });
@@ -1608,8 +1626,10 @@ export function registerApiRoutes(
 
   // Room file browser. Every route re-checks the room and the file itself
   // (see roomFiles.ts) — the tree is a view, not the access control.
+  // A worktree a session created counts as a room folder here.
   const roomCwdOf = (raw: unknown, res: express.Response): string | null => {
-    if (typeof raw !== 'string' || !raw || !stateManager.isKnownRoomCwd(raw)) {
+    if (typeof raw !== 'string' || !raw
+      || !(stateManager.isKnownRoomCwd(raw) || stateManager.listSessionWorktreePaths().includes(raw))) {
       res.status(403).json({ error: 'not a room' });
       return null;
     }
@@ -2545,7 +2565,7 @@ export function registerApiRoutes(
   });
 
   // Resume a closed session without a client (`ovr session open`).
-  const openSession = async (sessionId: string): Promise<{ status: number; body: Record<string, unknown> }> => {
+  const openSession = async (sessionId: string, prompt?: string): Promise<{ status: number; body: Record<string, unknown> }> => {
     const session = stateManager.getSession(sessionId);
     if (!session) return { status: 404, body: { error: 'session not found' } };
     if (session.sessionType === 'note' || session.sessionType === 'raw') {
@@ -2561,7 +2581,7 @@ export function registerApiRoutes(
       if (holder) return { status: 409, body: { error: `a claude process (pid ${holder.pid}) already has this session open` } };
     }
     const ptyId = await openClosedSession(
-      { sessionId, cwd: session.cwd, provider, providerSessionId: session.providerSessionId },
+      { sessionId, cwd: session.cwd, provider, providerSessionId: session.providerSessionId, prompt },
       { stateManager, ptyManager, ovrToPty, ptyToOvr, linkageTracker, broadcastRaw },
     );
     if (!ptyId) return { status: 409, body: { error: 'could not open the session: its transcript is missing or the CLI failed to start (see the server log)' } };

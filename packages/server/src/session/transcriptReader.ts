@@ -8,7 +8,8 @@ import { shadowPathFor } from './transcriptShadow.js';
 import { globalSettingsStore } from './globalSettingsStore.js';
 import { parsePrUrl, prRefKey } from '../git/prRef.js';
 import { parseGitPushOutput } from '../git/pushRef.js';
-import { codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
+import { compactWorktreeEvents, isFailedWorktreeAdd, toNativePath, worktreeEventsFromCommand, worktreePathFromToolResult, type WorktreeEvent } from '../git/worktrees.js';
+import { codexExecCommands, codexOutputText, summarizeCodexExec } from './codexExecSummary.js';
 import { scanTurn, turnPhase, turnOpenSince, OPEN_TURN_MAX_SEC } from './turnState.js';
 import { isAntigravityTranscriptPath } from './antigravitySession.js';
 import { antigravityBackground, antigravityFeed, antigravityPendingQuestion, antigravityTurnOpen, parseAntigravityLines } from './antigravityTranscript.js';
@@ -93,7 +94,7 @@ function* parseRecords(lines: string[]): Generator<object> {
 }
 
 function scanRecords(records: Iterable<object>): {
-  user: string[]; wide: string[]; created: string[]; prCreates: string[]; pushes: string[];
+  user: string[]; wide: string[]; created: string[]; prCreates: string[]; pushes: string[]; worktrees: WorktreeEvent[];
 } {
   const user: string[] = [];
   const wide: string[] = [];
@@ -101,6 +102,29 @@ function scanRecords(records: Iterable<object>): {
   const prCreates: string[] = [];
   const pushes: string[] = [];
   const shellCalls = new Map<string, 'pr' | 'push'>();
+  // Folders worked in, and worktrees created — an `add` counts once its result is in.
+  const worktrees: WorktreeEvent[] = [];
+  const worktreeAdds = new Map<string, WorktreeEvent[]>();
+  const enterWorktreeCalls = new Set<string>();
+  let codexCwd: string | undefined;
+  const noteWorktreeCommand = (id: unknown, command: unknown, cwd: string | undefined) => {
+    if (typeof command !== 'string') return;
+    const events = worktreeEventsFromCommand(command, cwd);
+    if (events.length === 0) return;
+    if (typeof id === 'string' && events.some(e => e.added)) worktreeAdds.set(id, [...(worktreeAdds.get(id) ?? []), ...events]);
+    else worktrees.push(...events.filter(e => !e.added));
+  };
+  const takeWorktreeOutput = (id: unknown, texts: () => string[]) => {
+    if (typeof id !== 'string') return;
+    const adds = worktreeAdds.get(id);
+    if (adds) worktrees.push(...(texts().some(isFailedWorktreeAdd) ? adds.filter(e => !e.added) : adds));
+    if (enterWorktreeCalls.has(id)) {
+      for (const text of texts()) {
+        const entered = worktreePathFromToolResult(text);
+        if (entered) worktrees.push({ path: entered, added: true });
+      }
+    }
+  };
   const noteShellCall = (id: unknown, command: unknown) => {
     if (typeof id !== 'string' || typeof command !== 'string') return;
     if (GH_PR_CREATE.test(command)) shellCalls.set(id, 'pr');
@@ -113,16 +137,28 @@ function scanRecords(records: Iterable<object>): {
   };
   for (const record of records) {
     const parsed = record as {
-      type?: string; isMeta?: boolean; message?: { content?: unknown };
-      payload?: { type?: string; call_id?: unknown; arguments?: unknown; output?: unknown };
+      type?: string; isMeta?: boolean; isSidechain?: boolean; cwd?: string; message?: { content?: unknown };
+      payload?: { type?: string; call_id?: unknown; arguments?: unknown; input?: unknown; output?: unknown; cwd?: unknown };
     };
+    if (parsed.type === 'turn_context' || parsed.type === 'session_meta') {
+      if (typeof parsed.payload?.cwd === 'string') codexCwd = parsed.payload.cwd;
+      continue;
+    }
     if (parsed.type === 'response_item') {
       // Codex: the command sits in the call's JSON-encoded arguments.
       const p = parsed.payload;
-      if (p?.type === 'function_call') noteShellCall(p.call_id, p.arguments);
-      else if (p?.type === 'function_call_output') {
+      if (p?.type === 'function_call') {
+        noteShellCall(p.call_id, p.arguments);
+        const shell = codexShellCall(p.arguments);
+        if (shell) noteWorktreeCommand(p.call_id, shell.command, shell.workdir ?? codexCwd);
+      } else if (p?.type === 'custom_tool_call') {
+        for (const { command, workdir } of codexExecCommands(p.input)) noteWorktreeCommand(p.call_id, command, workdir ?? codexCwd);
+      } else if (p?.type === 'custom_tool_call_output') {
+        takeWorktreeOutput(p.call_id, () => [codexOutputText(p.output).text]);
+      } else if (p?.type === 'function_call_output') {
         const out = typeof p.output === 'string' ? p.output : JSON.stringify(p.output ?? '');
         takeShellOutput(p.call_id, [out]);
+        takeWorktreeOutput(p.call_id, () => [out]);
       }
       continue;
     }
@@ -143,6 +179,7 @@ function scanRecords(records: Iterable<object>): {
             pushToolResultText(block.content, wide);
             for (let i = from; i < wide.length; i++) pushCreatedJiraKeys(wide[i], created);
             takeShellOutput(block.tool_use_id, wide.slice(from));
+            takeWorktreeOutput(block.tool_use_id, () => wide.slice(from));
           }
         }
       }
@@ -153,15 +190,36 @@ function scanRecords(records: Iterable<object>): {
       if (typeof c === 'string') {
         wide.push(c);
       } else if (Array.isArray(c)) {
-        for (const block of c as Array<{ type?: string; text?: string; id?: unknown; input?: { command?: unknown } }>) {
+        for (const block of c as Array<{ type?: string; text?: string; id?: unknown; name?: string; input?: { command?: unknown; file_path?: unknown } }>) {
           if (block.type === 'text' && typeof block.text === 'string') wide.push(block.text);
           // tool_use input is never scanned, only remembered to classify its result
-          else if (block.type === 'tool_use') noteShellCall(block.id, block.input?.command);
+          else if (block.type === 'tool_use') {
+            noteShellCall(block.id, block.input?.command);
+            // A subagent's worktree is its own, not the session's.
+            if (parsed.isSidechain) continue;
+            if (block.name === 'EnterWorktree' && typeof block.id === 'string') enterWorktreeCalls.add(block.id);
+            else if (block.name === 'Edit' || block.name === 'Write' || block.name === 'MultiEdit') {
+              const file = typeof block.input?.file_path === 'string' ? toNativePath(block.input.file_path, parsed.cwd ?? null) : null;
+              if (file) worktrees.push({ path: file });
+            } else noteWorktreeCommand(block.id, block.input?.command, parsed.cwd);
+          }
         }
       }
     }
   }
-  return { user, wide, created, prCreates, pushes };
+  return { user, wide, created, prCreates, pushes, worktrees: compactWorktreeEvents(worktrees) };
+}
+
+/** Codex shell call arguments: `{command: ["bash","-lc","…"], workdir}` or `{cmd: "…", workdir}`. */
+function codexShellCall(args: unknown): { command: string; workdir?: string } | null {
+  if (typeof args !== 'string' || !/worktree|cd |-C /.test(args)) return null;
+  try {
+    const a = JSON.parse(args) as { command?: unknown; cmd?: unknown; workdir?: unknown };
+    const raw = a.command ?? a.cmd;
+    const command = Array.isArray(raw) ? raw[raw.length - 1] : raw;
+    if (typeof command !== 'string') return null;
+    return { command, workdir: typeof a.workdir === 'string' ? a.workdir : undefined };
+  } catch { return null; }
 }
 
 // `gh pr create`, or its REST stand-in `gh api repos/o/r/pulls -X POST`.
@@ -1458,6 +1516,8 @@ export function readTranscriptState(filePath: string): {
   prRefsAuthored?: string[];
   // `owner/repo:branch` refs this session pushed (from `git push` output).
   branches?: string[];
+  // Worktrees created and folders worked in, oldest first (see git/worktrees.ts).
+  worktreeEvents?: WorktreeEvent[];
   // Skill/command names from slash-command invocations in the tail. Capped at 12.
   skillsUsed?: string[];
   // <status> of background-task notifications seen in this window, by tool-use-id.
@@ -1612,6 +1672,7 @@ export function readTranscriptState(filePath: string): {
         const parsed = JSON.parse(last30[i]) as {
           type?: string;
           subtype?: string;
+          isCompactSummary?: boolean;
           timestamp?: string;
           compactMetadata?: { trigger?: string; preTokens?: number };
           content?: unknown;
@@ -1694,6 +1755,7 @@ export function readTranscriptState(filePath: string): {
                 role: 'user',
                 ...capMessage(relay ? relay.body : text),
                 ...(relay ? { teammateId: relay.teammateId } : {}),
+                ...(parsed.isCompactSummary ? { isCompactSummary: true } : {}),
                 timestamp: parsed.timestamp,
               });
             }
@@ -2100,6 +2162,7 @@ export function readTranscriptState(filePath: string): {
     const prRefs = extractPrRefs(scanSegments.wide);
     const prRefsAuthored = extractPrRefs(scanSegments.prCreates);
     const branches = scanSegments.pushes.flatMap(parseGitPushOutput);
+    const worktreeEvents = scanSegments.worktrees;
     const skillsUsed = unionSkillNames(extractSkillsUsed(scanSegments.user), extractSkillToolUses(last30));
 
     const result = {
@@ -2130,6 +2193,7 @@ export function readTranscriptState(filePath: string): {
       prRefs: prRefs.length > 0 ? prRefs : undefined,
       prRefsAuthored: prRefsAuthored.length > 0 ? prRefsAuthored : undefined,
       branches: branches.length > 0 ? branches : undefined,
+      worktreeEvents: worktreeEvents.length > 0 ? worktreeEvents : undefined,
       skillsUsed: skillsUsed.length > 0 ? skillsUsed : undefined,
       backgroundTaskStatuses: Object.keys(backgroundTaskStatuses).length > 0 ? backgroundTaskStatuses : undefined,
     };
@@ -2467,6 +2531,7 @@ function readCodexTranscriptState(filePath: string): {
   prRefs?: string[];
   prRefsAuthored?: string[];
   branches?: string[];
+  worktreeEvents?: WorktreeEvent[];
 } {
   try {
     const now = Date.now();
@@ -2548,6 +2613,7 @@ function readCodexTranscriptState(filePath: string): {
     const prRefs = extractPrRefs(codexSegments.wide);
     const prRefsAuthored = extractPrRefs(codexSegments.prCreates);
     const branches = codexSegments.pushes.flatMap(parseGitPushOutput);
+    const worktreeEvents = codexSegments.worktrees;
 
     const result = {
       state,
@@ -2562,6 +2628,7 @@ function readCodexTranscriptState(filePath: string): {
       prRefs: prRefs.length > 0 ? prRefs : undefined,
       prRefsAuthored: prRefsAuthored.length > 0 ? prRefsAuthored : undefined,
       branches: branches.length > 0 ? branches : undefined,
+      worktreeEvents: worktreeEvents.length > 0 ? worktreeEvents : undefined,
     };
     transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false, codexRecords: records, parsedUpToBytes });
     evictTranscriptCache(now);

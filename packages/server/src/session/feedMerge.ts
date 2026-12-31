@@ -14,6 +14,18 @@ export function overlayFeed(feed: ActivityItem[] | undefined, ...overlays: (Acti
   return out;
 }
 
+/** Timestamp of the newest message the user sent. A compaction summary is a
+ *  user item too, but carries an older time than the messages before it, so it
+ *  is skipped. Scans from the end and stops at the first match: runs for every
+ *  session on every snapshot. */
+export function newestUserMessageTs(feed: readonly ActivityItem[]): string | undefined {
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const item = feed[i];
+    if (item.role === 'user' && item.timestamp && !item.isCompactSummary) return item.timestamp;
+  }
+  return undefined;
+}
+
 /** `extra` items (oldest first, each with a timestamp) inserted into an
  *  oldest-first feed before the first item that is newer. Feed order is kept
  *  as-is, including items without a timestamp. */

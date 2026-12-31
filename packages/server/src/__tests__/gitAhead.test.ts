@@ -18,7 +18,9 @@ beforeAll(() => {
   const remote = join(sandbox, 'remote.git');
   const seed = join(sandbox, 'seed');
   clone = join(sandbox, 'clone');
-  git(sandbox, 'init', '-q', '--bare', '-b', 'main', remote);
+  // Not `init -b main`: Git before 2.28 does not know it.
+  git(sandbox, 'init', '-q', '--bare', remote);
+  git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
   git(sandbox, 'clone', '-q', remote, seed);
   fs.writeFileSync(join(seed, 'a.txt'), '1');
   git(seed, 'add', '.');

@@ -18,6 +18,9 @@ const home = fs.mkdtempSync(path.join(root, 'home-'));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 
+// No test looks at the real process list; reading it costs seconds on Windows.
+process.env.OVERLORD_PROCESS_SNAPSHOT = '0';
+
 if (process.platform === 'win32') {
   os.homedir = () => process.env.HOME || home;
   syncBuiltinESMExports(); // `import * as os` / `import { homedir }` see it too

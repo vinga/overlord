@@ -21,7 +21,7 @@ const click = async (label: string) => {
   await act(async () => button!.click());
 };
 const renderMenu = async (sessionType: Session['sessionType'] = 'embedded') => {
-  await act(async () => root.render(<DeskMenu onDelete={() => {}} sessionRef="ovr-source"
+  await act(async () => root.render(<DeskMenu onDelete={() => {}} name="Source" sessionRef="ovr-source"
     session={{ sessionId: 'source', sessionType, cwd: '/workspace', color: 'hsl(30, 75%, 55%)' } as Session} />));
   await click('Options');
 };
@@ -58,6 +58,28 @@ describe('Continue with session menu', () => {
   it('does not offer agent continuation for notes', async () => {
     await renderMenu('note');
     expect(document.body.textContent).not.toContain('Continue with…');
+  });
+
+  it('takes over from a session picked by room, sending at once', async () => {
+    const row = (id: string, name: string, room: string, state = 'waiting') =>
+      ({ sessionId: id, overlordId: `ovr-${id}`, name, provider: 'codex', cwd: `/${room}`, room, roomId: `/${room}`, state });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ currentRoomId: '/here', sessions: [
+        row('a', 'Old work', 'there', 'closed'), row('b', 'Fresh work', 'there'), row('c', 'Neighbour', 'here'),
+      ] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, sessionId: 'ovr-source' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const selected = vi.fn();
+    window.addEventListener(SESSION_CONTINUED_EVENT, selected, { once: true });
+    const texts = () => Array.from(document.querySelectorAll('[role="menuitem"]')).map(b => b.textContent);
+    await renderMenu(); await click('Take over from…');
+    expect(texts()).toEqual(['Take over from…', 'herethis room · 1', 'there2']);
+    await click('there2');
+    expect(texts()).toEqual(['there', 'Fresh workCodex · waiting', 'Old workCodex · closed']);
+    await click('Old workCodex · closed');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/sessions/source/take-over', expect.objectContaining({ body: JSON.stringify({ sourceSessionId: 'a' }) }));
+    expect(selected.mock.calls[0][0].detail.sessionId).toBe('ovr-source');
+    expect(takeMergeDraft('ovr-source', 'My draft')).toBe('My draft');
   });
 
   it('lets the user choose an existing session and prepares a merge draft', async () => {

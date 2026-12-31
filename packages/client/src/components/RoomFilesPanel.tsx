@@ -23,6 +23,8 @@ interface Props {
   hasPr?: boolean;
   /** Tree above the file instead of beside it — for a narrow panel. */
   stacked?: boolean;
+  /** Told when the open file gains or loses unsaved edits. Pass a stable function. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type Scope = 'all' | 'uncommitted' | 'pr';
@@ -91,7 +93,7 @@ function roomSource(cwd: string): FileSource {
  * editor on the right. Only mounted while the room's Files section is open,
  * and only fetches on mount / refresh — git spawns are too costly for a timer.
  */
-export const RoomFilesPanel = memo(function RoomFilesPanel({ cwd, hasPr = false, stacked = false }: Props) {
+export const RoomFilesPanel = memo(function RoomFilesPanel({ cwd, hasPr = false, stacked = false, onDirtyChange: reportDirty }: Props) {
   const [data, setData] = useState<RoomFilesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -216,7 +218,7 @@ export const RoomFilesPanel = memo(function RoomFilesPanel({ cwd, hasPr = false,
     setSelected(path);
   }, [selected, setSelected]);
 
-  const onDirtyChange = useCallback((d: boolean) => { dirtyRef.current = d; }, []);
+  const onDirtyChange = useCallback((d: boolean) => { dirtyRef.current = d; reportDirty?.(d); }, [reportDirty]);
 
   const startCreate = useCallback((dir: string) => {
     setCreateError('');
