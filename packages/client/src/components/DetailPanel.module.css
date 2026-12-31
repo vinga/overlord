@@ -4575,9 +4575,10 @@ select.langChip option { color: #111; }
 .contextTop {
   zoom: 1.1;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px 8px;
   margin-bottom: 16px;
 }
 
@@ -4599,6 +4600,11 @@ select.langChip option { color: #111; }
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+/* With a worktree the two blocks stack: side by side both names are cut off. */
+.contextBranchWide {
+  flex: 1 0 100%;
 }
 
 .contextBranchRow {

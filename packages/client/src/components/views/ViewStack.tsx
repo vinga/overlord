@@ -238,7 +238,16 @@ export const ViewStack = React.memo(function ViewStack({ views, overlordId, onSe
       const id = (e as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId;
       if (!id) return;
       setOpen(id, true);
-      requestAnimationFrame(() => document.querySelector(`[data-view-card="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      requestAnimationFrame(() => {
+        const card = document.querySelector(`[data-view-card="${CSS.escape(id)}"]`);
+        card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        // An open card already in sight would not change at all: the click would look dead.
+        card?.animate?.([
+          { boxShadow: '0 0 0 2px #d4af37, 0 0 18px rgba(212, 175, 55, 0.45)' },
+          { boxShadow: '0 0 0 2px #d4af37, 0 0 18px rgba(212, 175, 55, 0.45)', offset: 0.4 },
+          { boxShadow: '0 0 0 2px transparent, 0 0 18px transparent' },
+        ], { duration: 1400, easing: 'ease-out' });
+      });
     };
     window.addEventListener(VIEW_FOCUS_EVENT, onFocus);
     return () => window.removeEventListener(VIEW_FOCUS_EVENT, onFocus);

@@ -2580,7 +2580,7 @@ const currentDisplayName =
                     {!selectedSession?.isArchived && <div className={styles.contextChips}>{summaryRow}</div>}
                     <div className={styles.contextTop}>
                       {room?.gitBranch && (
-                        <div className={styles.contextBranch}>
+                        <div className={`${styles.contextBranch} ${worktreeBadge ? styles.contextBranchWide : ''}`}>
                           {/* Sync status sits on the label's line, so the badge row stays alone. */}
                           <div className={styles.contextBranchHead}>
                             <span className={styles.contextLabel}>{worktreeBadge ? 'Branch · main folder' : 'Branch'}</span>
@@ -2592,7 +2592,7 @@ const currentDisplayName =
                         </div>
                       )}
                       {worktreeBadge && (
-                        <div className={styles.contextBranch}>
+                        <div className={`${styles.contextBranch} ${styles.contextBranchWide}`}>
                           <span className={styles.contextLabel}>Worktree</span>
                           <div className={styles.contextBranchRow}>{worktreeBadge}</div>
                         </div>
