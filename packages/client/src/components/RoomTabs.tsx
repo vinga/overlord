@@ -6,7 +6,6 @@ import { expandRoom } from '../hooks/useRoomCollapsed';
 import { putStar, roomsForStarred, STARRED_ROOM_ID } from '../lib/sessionStar';
 import { useRoomOrder } from '../hooks/useRoomOrder';
 import { sortRoomSessions } from '../lib/roomSessionOrder';
-import { WorktreeTag } from './WorktreeBadge';
 import { hasBackground, isAgent, isBusy, turnEnded, viewAttention } from '../lib/sessionAttention';
 import { SOURCE_LABEL, type MatchSnippet, type SearchSource } from '../lib/searchSources';
 import { BoldExcerpt, occurrences } from '../lib/search';
@@ -90,8 +89,6 @@ interface SessionDot {
   /** Group (tag) it is filed under in this list. */
   group?: string;
   starred?: boolean;
-  /** Name and branch of the git worktree it works in, for the mark's tooltip. */
-  worktree?: string;
   pendingStop?: { action: 'close' | 'archive' };
 }
 
@@ -142,7 +139,6 @@ function sessionDots(sessions: Session[], customNames: Record<string, string>, i
       ...(matchSnippets?.[s.sessionId]?.length ? { snippets: matchSnippets[s.sessionId] } : {}),
       ...(s.group ? { group: s.group } : {}),
       ...(s.starred ? { starred: true } : {}),
-      ...(s.worktrees?.[0] ? { worktree: [s.worktrees[0].name, s.worktrees[0].branch].filter(Boolean).join(' · ') } : {}),
       ...(s.pendingStop ? { pendingStop: s.pendingStop } : {}),
     });
   }
@@ -571,7 +567,6 @@ export const RoomTabs = React.memo(function RoomTabs({
                   >
                     <span className={styles.statusDot} aria-hidden="true" />
                     <MarqueeText className={styles.sessionName} text={d.name} />
-                    {d.worktree && <WorktreeTag title={`Worktree: ${d.worktree}`} />}
                     {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
                     {rowTools(d, d.roomId)}
                   </button>
@@ -677,7 +672,6 @@ export const RoomTabs = React.memo(function RoomTabs({
                 >
                   <span className={styles.statusDot} aria-hidden="true" />
                   <MarqueeText className={styles.sessionName} text={d.name} />
-                  {d.worktree && <WorktreeTag title={`Worktree: ${d.worktree}`} />}
                   {d.waiting && <span className={styles.viewBadge} data-view-attention title={`${d.waiting} waiting for you in Views`}>{d.waiting}</span>}{d.background && <span className={styles.bgDot} aria-hidden="true" />}<PendingStopPill sessionId={d.sessionId} pending={d.pendingStop} compact />
                   {rowTools(d, t.id)}
                 </button>
