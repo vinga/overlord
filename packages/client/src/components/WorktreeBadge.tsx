@@ -10,9 +10,10 @@ export function WorktreeIcon() {
   );
 }
 
-/** Small mark on a session row: this session works in a worktree. */
-export function WorktreeTag({ label, title }: { label: string; title: string }) {
-  return <span className={styles.tag} title={title} aria-label={title}><WorktreeIcon /><span className={styles.name}>{label}</span></span>;
+/** Small mark on a session row: this session works in a worktree. Icon only
+ *  without a `label` (narrow sidebar rows); the name is in the tooltip. */
+export function WorktreeTag({ label, title }: { label?: string; title: string }) {
+  return <span className={styles.tag} title={title} aria-label={title}><WorktreeIcon />{label && <span className={styles.name}>{label}</span>}</span>;
 }
 
 /** The worktree a session works in: folder and its branch. Others it created are in the tooltip. */

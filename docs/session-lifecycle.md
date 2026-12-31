@@ -62,6 +62,8 @@ Gated on `autoResumeOnRestart` (settings) or `OVERLORD_AUTO_RESUME=1`; fired onc
 
 **Order:** 2 at a time; the sessions you typed in most recently come first (`orderByRecency` → `lastTypedMessageAt`: the newest `user` line in the last 1 MB of the transcript that is not a tool result or a `<…>` harness line), then the rest by transcript mtime. Codex/opencode: mtime only.
 
+At boot `SessionWatcher.start()` skips every `{pid}.json` whose process is gone (Windows restarts force-kill the PTYs and leave the files). Registered, those sessions looked live until the first process poll, and auto-resume, which takes closed ones only, passed them over.
+
 A clean shutdown deletes the heartbeat, so after one the merge is a no-op. Node's default action for SIGHUP is instant death; **do not remove the SIGHUP handler**, it is the whole reason a computer restart resumes at all (a closing terminal hangs up the controlling tty).
 
 ## PTY host: sessions that survive a server restart
