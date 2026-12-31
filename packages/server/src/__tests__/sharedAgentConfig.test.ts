@@ -6,7 +6,7 @@ import * as path from 'path';
 import {
   withClaudeFallback, ensureCodexClaudeFallback, ensureUserSkillLinks, ensureAgyGlobalSkills,
   ensureFolderSharedConfig, withExcludeBlock, unlinkFolder, managedItems, isLinkTo,
-  providerFromExecutable, isSharedAgentConfigEnabled, prepareFolderForProvider, RULE_MARKER, sharedAgentStatus,
+  providerFromExecutable, isSharedAgentConfigEnabled, prepareFolderForProvider, resolveRepo, RULE_MARKER, sharedAgentStatus,
   skillProblem, skillIssues,
 } from '../session/sharedAgentConfig.js';
 
@@ -107,6 +107,23 @@ describe('withExcludeBlock', () => {
     const b = withExcludeBlock(a, ['/x', '/y']);
     expect(b).toBe('*.log\n# overlord:begin shared agent config\n/x\n/y\n# overlord:end\n');
     expect(withExcludeBlock(b, [])).toBe('*.log\n');
+  });
+});
+
+describe('resolveRepo', () => {
+  it('finds what git finds: repo, subfolder, worktree, and no repo', () => {
+    const dir = fs.realpathSync(repo());
+    const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { stdio: 'pipe' });
+    git('commit', '-q', '--allow-empty', '-m', 'x');
+    const wt = path.join(path.dirname(dir), 'wt');
+    git('worktree', 'add', '-q', '-b', 'side', wt);
+    const sub = path.join(dir, 'sub');
+    fs.mkdirSync(sub);
+    const excludeFile = path.join(dir, '.git', 'info', 'exclude');
+    expect(resolveRepo(dir)).toEqual({ root: dir, excludeFile });
+    expect(resolveRepo(sub)).toEqual({ root: dir, excludeFile });
+    expect(resolveRepo(wt)).toEqual({ root: wt, excludeFile });
+    expect(resolveRepo(tmp)).toEqual({ root: path.resolve(tmp), excludeFile: null });
   });
 });
 

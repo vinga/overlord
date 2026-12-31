@@ -174,7 +174,8 @@ export function mergeWorktrees(
 
 interface GitDirs { common: string; linked: boolean; root: string }
 
-function readGitDirs(cwd: string): GitDirs | null {
+/** The repo `cwd` is in, from its .git files; null outside git. Not cached. */
+export function readGitDirs(cwd: string): GitDirs | null {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     const dotGit = path.join(dir, '.git');
     try {

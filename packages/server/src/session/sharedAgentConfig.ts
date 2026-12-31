@@ -1,7 +1,7 @@
-import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { readGitDirs } from '../git/worktrees.js';
 
 /**
  * Shared agent config: CLAUDE.md and .claude/skills stay the single source of
@@ -255,16 +255,14 @@ export function withExcludeBlock(existing: string, lines: string[]): string {
   return `${existing}${sep}${block}\n`;
 }
 
-/** Repo root and absolute info/exclude path; outside git, the folder itself and no exclude. */
+/** Repo root and absolute info/exclude path; outside git, the folder itself and no exclude.
+ *  Reads the .git files: a `git rev-parse` here held the server for up to 0.5 s. */
 export function resolveRepo(cwd: string): { root: string; excludeFile: string | null } {
-  try {
-    const out = execFileSync('git', ['rev-parse', '--show-toplevel', '--git-path', 'info/exclude'], {
-      cwd, encoding: 'utf-8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
-    }).trim().split(/\r?\n/);
-    if (out.length >= 2 && out[0]) {
-      return { root: path.resolve(out[0]), excludeFile: path.resolve(cwd, out[1]) };
-    }
-  } catch { /* not a repo, or git missing */ }
+  let dir = path.resolve(cwd);
+  try { dir = fs.realpathSync(dir); } catch { /* gone: nothing to resolve */ }
+  const git = readGitDirs(dir);
+  // A worktree shares the exclude file of its main repo.
+  if (git) return { root: git.root, excludeFile: path.join(git.common, 'info', 'exclude') };
   return { root: path.resolve(cwd), excludeFile: null };
 }
 
