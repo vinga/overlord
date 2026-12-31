@@ -429,6 +429,8 @@ export interface Session {
    *  `ovr room move`) moved it out of its own `cwd` room. The process still
    *  runs in `cwd`. Mirrored from the OverlordSession record. */
   roomCwd?: string;
+  /** Its home room when that is not `cwd` (it runs in a worktree of that repo). */
+  homeRoomCwd?: string;
   latestPlan?: PlanSummary;
   /** ISO timestamp of the newest user message in the UNTRIMMED activity feed.
    *  Client uses it to confirm optimistic echoes even when the real message has
@@ -632,6 +634,9 @@ export interface OverlordSession {
    *  `cwd`. Display only — spawn, resume and transcripts keep using `cwd`.
    *  Absent = home room. Read it through `sessionRoomCwd()`. */
   roomCwd?: string;
+  /** Main folder of the repo when `cwd` is a git worktree — kept so the session
+   *  stays in that room after the worktree is deleted. See `homeRoomCwd()`. */
+  worktreeBase?: string;
   /** @deprecated Superseded by `review`. Read-only: `readReview()` maps a legacy
    *  `true` to 'read'; every write path drops the field. Never write it again. */
   acknowledged?: boolean;

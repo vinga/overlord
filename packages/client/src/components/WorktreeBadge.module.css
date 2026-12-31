@@ -36,3 +36,15 @@
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.5);
 }
+
+.tag {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 16px;
+  max-width: 45%;
+  color: rgba(212, 175, 55, 0.8);
+  font: 500 11px/1.4 'Inter', system-ui, sans-serif;
+  white-space: nowrap;
+}

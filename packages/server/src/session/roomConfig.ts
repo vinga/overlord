@@ -4,6 +4,8 @@ import * as os from 'os';
 import chokidar, { type FSWatcher } from 'chokidar';
 import type { Pin } from '../types.js';
 import { sanitizePins } from './pins.js';
+import { globalSettingsStore } from './globalSettingsStore.js';
+import { worktreeMainFolder } from '../git/worktrees.js';
 
 export type RoomLastMode = 'embedded' | 'bridge' | 'plain' | 'raw' | 'note';
 export type RoomLastProvider = 'claude' | 'opencode' | 'codex' | 'antigravity';
@@ -142,11 +144,20 @@ export function listConfiguredRoomSlugs(): string[] {
 
 export function slugForCwd(cwd: string): string { return cwdToRoomSlug(cwd); }
 
+/** Room of a session nobody moved: the repo's main folder when it runs in a git
+ *  worktree (setting `groupWorktrees`), else the folder it runs in. The base saved
+ *  on the record answers for a worktree that has been deleted. */
+export function homeRoomCwd(rec: { cwd: string; worktreeBase?: string }): string {
+  if (!rec.cwd || globalSettingsStore.get().groupWorktrees === false) return rec.cwd;
+  const main = worktreeMainFolder(rec.cwd);
+  return (main === undefined ? rec.worktreeBase : main) || rec.cwd;
+}
+
 /** Folder of the room a session belongs to: its `roomCwd` override when it was
- *  moved, else the folder it runs in. Use this, not `cwd`, for anything
- *  room-scoped (grouping, room pins, archive room). */
-export function sessionRoomCwd(rec: { cwd: string; roomCwd?: string }): string {
-  return rec.roomCwd || rec.cwd;
+ *  moved, else its home room. Use this, not `cwd`, for anything room-scoped
+ *  (grouping, room pins, archive room). */
+export function sessionRoomCwd(rec: { cwd: string; roomCwd?: string; worktreeBase?: string }): string {
+  return rec.roomCwd || homeRoomCwd(rec);
 }
 
 export interface RoomRef { id: string; name: string; cwd: string }

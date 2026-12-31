@@ -48,7 +48,7 @@ const TREE: TreeNode[] = [
     keywords: 'general basics',
     children: [
       { id: 'general.startup', label: 'Startup & Resume', keywords: 'auto resume restart respawn terminal pty boot keep sessions running host persistent survive' },
-      { id: 'general.sessions', label: 'New sessions', keywords: 'default provider claude codex opencode antigravity gemini argon mode quick spawn fast session bridge direct overlord new session' },
+      { id: 'general.sessions', label: 'Sessions', keywords: 'worktree git group room new sessions default provider claude codex opencode antigravity gemini argon mode quick spawn fast session bridge direct overlord new session' },
       { id: 'general.layout', label: 'Layout', keywords: 'layout dock panel bottom right side portrait landscape vertical monitor orientation split chat rooms tabs chips sessions dots' },
       { id: 'general.conversation', label: 'Conversation', keywords: 'sticky pinned user message feed prompt header detail panel' },
       { id: 'general.voice', label: 'Voice', keywords: 'voice mic microphone dictation speech stt start word stop word wake hands free language mute say agents speak' },
@@ -254,8 +254,15 @@ export function SettingsModal({ settings, onUpdate, onClose, initialPage }: Prop
           { value: 'bridge', label: 'Bridge' },
           { value: 'plain', label: 'Direct' },
         ];
+        const groupWorktrees = settings.groupWorktrees !== false;
         return (
           <>
+          <ToggleRow
+            label="Group worktrees under the main folder"
+            hint="A session that runs in a git worktree is shown in the room of its repo, with the worktree's name beside it. Off: every worktree folder gets its own room."
+            on={groupWorktrees}
+            onToggle={() => onUpdate({ groupWorktrees: !groupWorktrees })}
+          />
           <div className={styles.row}>
             <div className={styles.rowText}>
               <div className={styles.rowLabel}>Default provider</div>

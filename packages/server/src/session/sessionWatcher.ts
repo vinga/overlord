@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import chokidar, { FSWatcher } from 'chokidar';
+import { isPidAlive } from './liveAtShutdownStore.js';
 const QUERY_WORKER_CWD = path.join(os.homedir(), '.claude', 'overlord', 'query-worker');
 
 export interface RawSession {
@@ -74,11 +75,12 @@ export class SessionWatcher extends EventEmitter {
             continue;
           }
           const data = this.readSession(filePath);
-          // A pid file older than the OS boot belongs to a process the reboot
-          // killed (claude never got to unlink it). Emitting it would register a
+          // A pid file older than the OS boot, or whose process is gone (a
+          // restart on Windows force-kills every PTY child), was left by a
+          // killed claude that never got to unlink it. Emitting it would register a
           // live-looking session that hides the closed one from auto-resume
           // until ProcessChecker catches up — by then auto-resume has run.
-          if (data && !startedBeforeBoot(data)) {
+          if (data && !startedBeforeBoot(data) && isPidAlive(data.pid)) {
             this.sessionIdByPath.set(filePath, data.sessionId);
             this.emit('added', data);
           }

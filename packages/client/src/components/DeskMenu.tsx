@@ -274,7 +274,8 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
               rooms={rooms}
               error={roomError}
               currentCwd={session.roomCwd ?? session.cwd}
-              homeCwd={session.cwd}
+              homeCwd={session.homeRoomCwd ?? session.cwd}
+              ownCwd={session.cwd}
               currentGroup={session.group}
               moving={movingRoom}
               onBack={() => setRoomView(false)}
@@ -319,7 +320,7 @@ export function DeskMenu({ onDelete, onClone, onClear, onResume, onArchive, onCl
           <MenuItem icon={ICONS.palette} label="Icon & color…" onClick={act(() => setAppearanceOpen(true))} />
           {(!session.isArchived || (roomId && roomSessions)) && <MenuDivider />}
           {!session.isArchived && (
-            <MenuItem icon={ICONS.room} label="Move to room…" hint={session.roomCwd ? 'moved' : undefined}
+            <MenuItem icon={ICONS.room} label="Move to room…" hint={(session.roomCwd ?? session.cwd) !== (session.homeRoomCwd ?? session.cwd) ? 'moved' : undefined}
               title="Show this session in another room. It keeps running in its own folder."
               onClick={(e) => { e.stopPropagation(); setRoomView(true); }} />
           )}
@@ -440,9 +441,12 @@ interface RoomOption { id: string; name: string; cwd: string; sessionCount: numb
 
 /** The "Move to room" view of the session menu. The move is logical: the
  *  session is shown in the picked room and keeps running in its own folder. */
-function RoomPicker({ rooms, error, currentCwd, homeCwd, currentGroup, moving, onBack, onMove }: {
+function RoomPicker({ rooms, error, currentCwd, homeCwd, ownCwd, currentGroup, moving, onBack, onMove }: {
   rooms: RoomOption[] | null; error: string | null;
-  currentCwd: string; homeCwd: string; currentGroup?: string; moving: boolean;
+  currentCwd: string; homeCwd: string;
+  /** Folder it runs in; differs from `homeCwd` for a worktree shown under its repo. */
+  ownCwd: string;
+  currentGroup?: string; moving: boolean;
   onBack: () => void;
   onMove: (room: string | null, group?: string | null) => void;
 }) {
@@ -453,7 +457,9 @@ function RoomPicker({ rooms, error, currentCwd, homeCwd, currentGroup, moving, o
     else onMove(room.cwd === homeCwd ? null : room.cwd);
   };
   const moved = currentCwd !== homeCwd;
-  const others = (rooms ?? []).filter(r => r.cwd !== currentCwd && r.cwd !== homeCwd);
+  const others = (rooms ?? []).filter(r => r.cwd !== currentCwd && r.cwd !== homeCwd && r.cwd !== ownCwd);
+  const ownName = ownCwd.split(/[\\/]/).filter(Boolean).pop() ?? ownCwd;
+  const ownRoom = (rooms ?? []).find(r => r.cwd === ownCwd) ?? { id: ownCwd, name: ownName, cwd: ownCwd, sessionCount: 0 };
   const homeName = homeCwd.split(/[\\/]/).filter(Boolean).pop() ?? homeCwd;
   const homeRoom = (rooms ?? []).find(r => r.cwd === homeCwd) ?? { id: homeCwd, name: homeName, cwd: homeCwd, sessionCount: 0 };
   const note: React.CSSProperties = { padding: '6px 12px', fontSize: 12, color: 'rgba(255,255,255,0.45)', fontFamily: 'Inter, sans-serif' };
@@ -478,6 +484,7 @@ function RoomPicker({ rooms, error, currentCwd, homeCwd, currentGroup, moving, o
       <MenuItem icon={ICONS.back} label="Move to room" color="rgba(255,255,255,0.45)" onClick={stop(onBack)} />
       <MenuDivider />
       {moved && <MenuItem icon={ICONS.home} label={`Back to ${homeName}`} title={homeCwd} disabled={moving} onClick={stop(() => selectRoom(homeRoom))} />}
+      {ownCwd !== homeCwd && ownCwd !== currentCwd && <MenuItem icon={ICONS.room} label={`Own room: ${ownName}`} title={`Show it in a room for its worktree folder\n${ownCwd}`} disabled={moving} onClick={stop(() => selectRoom(ownRoom))} />}
       <div style={{ maxHeight: 320, overflowY: 'auto' }}>
         {others.map(r => (
           <MenuItem key={r.cwd} icon={ICONS.room} label={r.name} hint={String(r.sessionCount)} title={r.cwd} disabled={moving} onClick={stop(() => selectRoom(r))} />

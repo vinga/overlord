@@ -1771,7 +1771,7 @@ const currentDisplayName =
                         )}
                         <h2 className={styles.sessionName} onClick={startEdit} title="Click to rename">{currentDisplayName}</h2>
                         <PendingStopPill sessionId={selectedSession.sessionId} pending={selectedSession.pendingStop} />
-                        {selectedSession.roomCwd && selectedSession.roomCwd !== selectedSession.cwd && (
+                        {(selectedSession.roomCwd ?? selectedSession.cwd) !== (selectedSession.homeRoomCwd ?? selectedSession.cwd) && (
                           <span
                             className={styles.movedHint}
                             title={`Moved to this room. The agent still runs in:\n${selectedSession.cwd}\n\nUndo: session menu → Move to room…`}

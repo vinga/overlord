@@ -214,5 +214,16 @@ export function isLinkedWorktreeOf(worktree: string, repoCwd: string): boolean {
   return !!repo && keyOf(repo.common) === keyOf(wt.common);
 }
 
+/** Main folder of the repo when `cwd` is the root of a linked worktree; null for any
+ *  other existing folder; undefined when `cwd` is gone and nothing can be said. */
+export function worktreeMainFolder(cwd: string): string | null | undefined {
+  const dirs = gitDirs(cwd);
+  if (dirs?.linked && sameWorktreePath(dirs.root, cwd)) {
+    // A bare or relocated git dir has no folder of its own to group under.
+    return path.basename(dirs.common) === '.git' ? path.dirname(dirs.common) : null;
+  }
+  return fs.existsSync(cwd) ? null : undefined;
+}
+
 /** Tests only. */
 export function clearWorktreeCache(): void { dirsCache.clear(); }

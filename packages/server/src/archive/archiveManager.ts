@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { sessionStore } from '../session/sessionStore.js';
 import { noteStore } from '../session/noteStore.js';
+import { homeRoomCwd, sessionRoomCwd } from '../session/roomConfig.js';
 import type { OverlordSession, ArchivedTranscript, PullRequestSnapshot } from '../types.js';
 import { isManagedProvider } from '../types.js';
 
@@ -50,6 +51,12 @@ function ensureDir(dir: string): void {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
+/** Archived while its worktree still had a room of its own: list it where the
+ *  worktree's sessions are shown now. */
+function archiveRoomId(rec: OverlordSession, stored: string): string {
+  return stored === cwdToSlug(rec.cwd) && !rec.roomCwd ? cwdToSlug(homeRoomCwd(rec)) : stored;
+}
+
 function toEntry(rec: OverlordSession): ArchiveEntry | null {
   if (!rec.archive) return null;
   const current = rec.archive.transcripts.find(t => t.sessionId === rec.lineage.currentSessionId);
@@ -58,7 +65,7 @@ function toEntry(rec: OverlordSession): ArchiveEntry | null {
   return {
     sessionId: rec.lineage.currentSessionId,
     overlordId: rec.overlordId,
-    roomId: rec.archive.roomId,
+    roomId: archiveRoomId(rec, rec.archive.roomId),
     cwd: rec.cwd,
     name: rec.proposedName ?? rec.archive.name,
     archivedAt: rec.archive.archivedAt,
@@ -118,7 +125,7 @@ export class ArchiveManager {
     }
 
     // A session moved to another room is archived under that room.
-    const slug = cwdToSlug(rec.roomCwd || params.cwd);
+    const slug = cwdToSlug(sessionRoomCwd({ ...rec, cwd: params.cwd }));
     const destDir = path.join(ARCHIVE_BASE, slug, rec.overlordId);
 
     // Copy each lineage entry's transcript if it exists on disk.

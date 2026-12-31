@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { startedBeforeBoot, takeRemovedSessionId } from '../sessionWatcher.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { SessionWatcher, startedBeforeBoot, takeRemovedSessionId } from '../sessionWatcher.js';
 
 describe('startedBeforeBoot', () => {
   const now = 1_800_000_000_000;
@@ -34,5 +38,28 @@ describe('takeRemovedSessionId', () => {
 
   it('ignores a file it never tracked', () => {
     expect(takeRemovedSessionId(new Map(), '/s/1.json')).toBeNull();
+  });
+});
+
+describe('SessionWatcher.start', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('skips a session whose process is gone, so auto-resume still sees it as closed', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ovr-watch-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const dir = path.join(home, '.claude', 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    for (const [pid, sessionId] of [[dead, 'killed'], [process.pid, 'running']] as const) {
+      fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId, cwd: home, startedAt: Date.now() }));
+    }
+    const watcher = new SessionWatcher();
+    const added: string[] = [];
+    watcher.on('added', raw => added.push(raw.sessionId));
+    watcher.start();
+    watcher.stop();
+    fs.rmSync(home, { recursive: true, force: true });
+    expect(added).toEqual(['running']);
   });
 });

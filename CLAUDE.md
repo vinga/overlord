@@ -59,7 +59,7 @@ Deep dives: `docs/architecture.md`, `docs/session-lifecycle.md`.
 
 **Moving sessions between rooms:** `bin/ovr room move <room>` / session menu → `POST /api/sessions/room` sets `OverlordSession.roomCwd` — display only, the process stays in `cwd`. Room-scoped code reads `sessionRoomCwd(rec)`, not `rec.cwd`. See `docs/architecture.md#moving-sessions-between-rooms`.
 
-**Session worktrees:** a worktree the session created (`git worktree add`, `EnterWorktree`) is detected from its transcript, confirmed on disk → `Session.worktrees` → badge + folder switch in Files. See `docs/architecture.md#session-worktrees`.
+**Session worktrees:** a worktree the session created (`git worktree add`, `EnterWorktree`) is detected from its transcript, confirmed on disk → `Session.worktrees` → badge + folder switch in Files. A session running in a worktree is shown in the room of the repo's main folder (`homeRoomCwd()`, setting `groupWorktrees`, default ON). See `docs/architecture.md#session-worktrees`.
 
 **Notes from agents:** `bin/ovr note show|add|edit [--level room|session]` → `/api/note` (`api/agentNoteRoutes.ts`); default the room's notes (room config `description`). No whole-text replace; each write is backed up. See `docs/architecture.md#notes-from-agents`.
 

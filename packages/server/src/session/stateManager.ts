@@ -11,7 +11,7 @@ import { PrHistoryStore } from '../git/prHistoryStore.js';
 import { PrMetaCache } from '../git/prMetaCache.js';
 import { prRefKey, splitPrRef } from '../git/prRef.js';
 import { branchRefKey } from '../git/pushRef.js';
-import { isLinkedWorktreeOf, mergeWorktrees, sameWorktreePath } from '../git/worktrees.js';
+import { isLinkedWorktreeOf, mergeWorktrees, sameWorktreePath, worktreeMainFolder } from '../git/worktrees.js';
 import { readGitAhead } from '../git/gitStatus.js';
 import { readLastFetch } from '../git/gitFetch.js';
 import { viewAttentionCount, replaceView } from './views.js';
@@ -19,7 +19,7 @@ import { parseViewBlocks } from './viewMarker.js';
 import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
-import { readRoomConfig, writeRoomConfig, listConfiguredRoomSlugs, slugForCwd, matchRoom, type RoomRef } from './roomConfig.js';
+import { homeRoomCwd, sessionRoomCwd, readRoomConfig, writeRoomConfig, listConfiguredRoomSlugs, slugForCwd, matchRoom, type RoomRef } from './roomConfig.js';
 import { sessionStore, scrubReplacedBy } from './sessionStore.js';
 import { migrateKnownSessions } from './migrateKnownSessions.js';
 import { migratePendingResumes } from './migratePendingResumes.js';
@@ -476,11 +476,12 @@ export class StateManager {
     if (this.gitAheadInFlight) return;
     this.gitAheadInFlight = true;
     try {
+      this.rememberWorktreeBases();
       // Closed sessions don't need a live ahead-count on a 15s cadence, and they
       // outnumber live ones ~20:1 on a long-running server. Sweep live rooms only.
       const cwds = new Set<string>();
       for (const session of this.sessions.values()) {
-        if (session.cwd && session.state !== 'closed') cwds.add(session.cwd);
+        if (session.cwd && session.state !== 'closed') cwds.add(this.roomCwdOf(session));
       }
       for (const cwd of cwds) {
         // Yield between rooms. `execFile` is async but `posix_spawn` itself runs
@@ -505,13 +506,30 @@ export class StateManager {
     }
   }
 
-  /** Each cwd with a live/hydrated session, mapped to its checked-out branch —
+  /** Folder of the room a session is shown in. */
+  private roomCwdOf(session: Session): string {
+    return sessionRoomCwd(sessionStore.getByOverlordId(session.overlordId) ?? session);
+  }
+
+  /** Save the repo's main folder on every session that runs in a worktree, while
+   *  the worktree still exists to tell. */
+  private rememberWorktreeBases(): void {
+    for (const s of this.sessions.values()) {
+      const rec = sessionStore.getByOverlordId(s.overlordId);
+      const base = rec?.cwd ? worktreeMainFolder(rec.cwd) : undefined;
+      if (rec && base && rec.worktreeBase !== base) sessionStore.patch(rec.overlordId, { worktreeBase: base });
+    }
+  }
+
+  /** Each room folder with a live/hydrated session, mapped to its checked-out branch —
    *  the one branch per room that `prCache` keeps fresh on the 15-min TTL.
    *  Used to skip exactly that branch in the hourly refresh (no double-poll). */
   private liveRoomBranches(): Map<string, string | undefined> {
     const out = new Map<string, string | undefined>();
     for (const session of this.sessions.values()) {
-      if (session.cwd) out.set(session.cwd, this.gitWatcher.getBranch(session.cwd));
+      if (!session.cwd) continue;
+      const cwd = this.roomCwdOf(session);
+      out.set(cwd, this.gitWatcher.getBranch(cwd));
     }
     return out;
   }
@@ -523,7 +541,7 @@ export class StateManager {
   computeArchivedPrRefreshTargets(): Array<{ cwd: string; branch: string }> {
     const allCwds = new Set<string>();
     for (const rec of sessionStore.listAll()) {
-      if (rec.cwd) allCwds.add(rec.cwd);
+      if (rec.cwd) allCwds.add(rec.cwd).add(sessionRoomCwd(rec));
     }
     return selectArchivedPrTargets(
       this.liveRoomBranches(),
@@ -2908,11 +2926,11 @@ export class StateManager {
     // is a known stale-state pattern (see composeSession :2238) — ignore.
     const liveSidByOvr = new Map<string, string>();
     const replacedOvrIds = new Set<string>();
-    // Sessions moved to another room (`roomCwd` override) — collected in the
-    // same walk, so grouping costs no extra store lookup per session.
+    // Sessions shown in another room than their folder (moved, or running in a
+    // worktree) — collected in the same walk, so grouping costs no extra store lookup per session.
     const roomCwdByOvr = new Map<string, string>();
     for (const rec of sessionStore.listActive()) {
-      if (rec.roomCwd) roomCwdByOvr.set(rec.overlordId, rec.roomCwd);
+      roomCwdByOvr.set(rec.overlordId, sessionRoomCwd(rec));
       if (rec.lineage?.currentSessionId) liveSidByOvr.set(rec.overlordId, rec.lineage.currentSessionId);
       if (rec.replacedBy && rec.replacedBy !== rec.lineage?.currentSessionId) {
         replacedOvrIds.add(rec.overlordId);
@@ -2925,8 +2943,7 @@ export class StateManager {
       if (liveSid && liveSid !== session.sessionId) continue;
       // Color is lineage-scoped; `setSessionColor` updates every live session
       // in the lineage at write time. No re-derivation needed here.
-      // The room is the override when the session was moved, else where it runs.
-      const cwd = (session.overlordId && roomCwdByOvr.get(session.overlordId)) || session.cwd;
+      const cwd = (session.overlordId && roomCwdByOvr.get(session.overlordId)) || homeRoomCwd(session);
       if (!roomMap.has(cwd)) {
         const slug = cwd.replace(/[\\:/]/g, '-').replace(/^-+/, '');
         roomMap.set(cwd, {
@@ -2953,8 +2970,10 @@ export class StateManager {
       if (missingSlugs.length > 0) {
         const slugToCwd = new Map<string, string>();
         for (const rec of sessionStore.listAll()) {
-          const s = slugForCwd(rec.cwd);
-          if (!slugToCwd.has(s)) slugToCwd.set(s, rec.cwd);
+          // A worktree's old room stays away while its sessions are grouped.
+          const home = homeRoomCwd(rec);
+          const s = slugForCwd(home);
+          if (!slugToCwd.has(s)) slugToCwd.set(s, home);
         }
         for (const slug of missingSlugs) {
           const cwd = slugToCwd.get(slug);
@@ -3140,7 +3159,7 @@ export class StateManager {
       if (s.cwd) out.add(s.cwd);
     }
     for (const rec of sessionStore.listAll()) {
-      if (rec.cwd) out.add(rec.cwd);
+      if (rec.cwd) out.add(rec.cwd).add(homeRoomCwd(rec));
     }
     return [...out];
   }
@@ -3156,13 +3175,15 @@ export class StateManager {
     this.onChange();
   }
 
-  /** Worktrees the session created that still exist, last used first. One that
-   *  is the session's own room folder is not news and is left out. */
+  /** The worktree the session runs in and the ones it created that still exist,
+   *  last used first. One that is the session's own room folder is not news and
+   *  is left out. */
   private sessionWorktrees(session: Session): SessionWorktree[] {
-    const paths = session.worktreePaths;
-    if (!paths?.length) return [];
-    const roomCwd = sessionStore.getByOverlordId(session.overlordId)?.roomCwd ?? session.cwd;
-    return paths
+    const roomCwd = this.roomCwdOf(session);
+    const created = session.worktreePaths ?? [];
+    const runsElsewhere = !!session.cwd && roomCwd !== session.cwd && !created.some(p => sameWorktreePath(p, session.cwd));
+    if (created.length === 0 && !runsElsewhere) return [];
+    return [...(runsElsewhere ? [session.cwd] : []), ...created]
       .filter(p => !sameWorktreePath(p, roomCwd) && isLinkedWorktreeOf(p, session.cwd))
       .reverse()
       .map(p => ({ path: p, name: path.basename(p), branch: this.gitWatcher.watch(p) }));
@@ -3185,7 +3206,7 @@ export class StateManager {
       if (s.cwd === cwd) return true;
     }
     for (const rec of sessionStore.listAll()) {
-      if (rec.cwd === cwd) return true;
+      if (rec.cwd === cwd || homeRoomCwd(rec) === cwd) return true;
     }
     const slug = slugForCwd(cwd);
     return listConfiguredRoomSlugs().includes(slug);
@@ -3288,7 +3309,10 @@ export class StateManager {
       out.bridgePipeName = overlord.bridgePipeName ?? session.bridgePipeName;
       out.bridgeMarker = overlord.bridgeMarker ?? session.bridgeMarker;
       out.historyOnly = overlord.historyOnly ?? session.historyOnly;
-      out.roomCwd = overlord.roomCwd && overlord.roomCwd !== session.cwd ? overlord.roomCwd : undefined;
+      const roomCwd = sessionRoomCwd(overlord);
+      out.roomCwd = roomCwd !== session.cwd ? roomCwd : undefined;
+      const home = homeRoomCwd(overlord);
+      if (home !== session.cwd) out.homeRoomCwd = home;
       // Review is read through readReview so legacy `acknowledged: true` records
       // still surface as 'read'. A record with no marker must not resurrect a
       // live one, so fall back only when the record carries nothing.
@@ -3629,13 +3653,16 @@ export class StateManager {
     const rec = sessionStore.getByOverlordId(ovrId);
     if (!rec || rec.archive) return { ok: false, status: 404, error: 'session not found' };
     const rooms = this.listRooms();
-    const homeRef = (): RoomRef => rooms.find(r => r.cwd === rec.cwd)
-      ?? { id: slugForCwd(rec.cwd), name: path.basename(rec.cwd) || rec.cwd, cwd: rec.cwd };
+    const homeCwd = homeRoomCwd(rec);
+    const refOf = (cwd: string): RoomRef => rooms.find(r => r.cwd === cwd)
+      ?? { id: slugForCwd(cwd), name: path.basename(cwd) || cwd, cwd };
+    // A session grouped under its repo may still ask for its worktree's own room.
+    const targets: RoomRef[] = rooms.some(r => r.cwd === rec.cwd) ? rooms : [...rooms, refOf(rec.cwd)];
     let target: RoomRef;
     if (room === null) {
-      target = homeRef();
+      target = refOf(homeCwd);
     } else {
-      const m = matchRoom(rooms, room);
+      const m = matchRoom(targets, room);
       if ('candidates' in m) {
         return m.candidates.length === 0
           ? { ok: false, status: 404, error: `no room matches "${room}"` }
@@ -3646,7 +3673,7 @@ export class StateManager {
     if (typeof group === 'string' && !rooms.find(r => r.cwd === target.cwd)?.groups.includes(group)) {
       return { ok: false, status: 409, error: 'The selected group no longer exists in this room. Reopen Move to room to refresh.' };
     }
-    const home = target.cwd === rec.cwd;
+    const home = target.cwd === homeCwd;
     // One durable write and broadcast: clients never see the destination with
     // the old group before the chosen one is applied. Omitted group preserves it.
     sessionStore.patch(rec.overlordId, {

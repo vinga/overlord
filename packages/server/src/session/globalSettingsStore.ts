@@ -94,6 +94,9 @@ export interface GlobalSettings {
   /** Share CLAUDE.md and .claude/skills with Codex and Antigravity
    *  (session/sharedAgentConfig.ts). Absent ⇒ on. */
   sharedAgentConfig?: boolean;
+  /** Show sessions that run in a git worktree in the room of the repo's main
+   *  folder. Absent ⇒ on. */
+  groupWorktrees?: boolean;
   /** When true, the Conversation view pins a one-line header showing the user
    *  message that governs the visible stretch of the feed. Absent in files
    *  written before the setting existed — every read site treats that as true. */
@@ -252,6 +255,7 @@ export function sanitize(input: Partial<GlobalSettings>): Partial<GlobalSettings
   if (typeof input.autoResumeOnRestart === 'boolean') out.autoResumeOnRestart = input.autoResumeOnRestart;
   if (typeof input.persistentPtys === 'boolean') out.persistentPtys = input.persistentPtys;
   if (typeof input.sharedAgentConfig === 'boolean') out.sharedAgentConfig = input.sharedAgentConfig;
+  if (typeof input.groupWorktrees === 'boolean') out.groupWorktrees = input.groupWorktrees;
   if (typeof input.showStickyUserMessage === 'boolean') out.showStickyUserMessage = input.showStickyUserMessage;
   if (typeof input.showRoomTabSessions === 'boolean') out.showRoomTabSessions = input.showRoomTabSessions;
   if (typeof input.agentSpeechMuted === 'boolean') out.agentSpeechMuted = input.agentSpeechMuted;
@@ -439,6 +443,7 @@ function shallowEqual(a: GlobalSettings, b: GlobalSettings): boolean {
     && a.autoResumeOnRestart === b.autoResumeOnRestart
     && !!a.persistentPtys === !!b.persistentPtys
     && a.sharedAgentConfig === b.sharedAgentConfig
+    && a.groupWorktrees === b.groupWorktrees
     && a.showStickyUserMessage === b.showStickyUserMessage
     && a.showRoomTabSessions === b.showRoomTabSessions
     && !!a.agentSpeechMuted === !!b.agentSpeechMuted

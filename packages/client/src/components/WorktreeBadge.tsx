@@ -10,12 +10,17 @@ export function WorktreeIcon() {
   );
 }
 
+/** Small mark on a session row: this session works in a worktree. */
+export function WorktreeTag({ label, title }: { label: string; title: string }) {
+  return <span className={styles.tag} title={title} aria-label={title}><WorktreeIcon /><span className={styles.name}>{label}</span></span>;
+}
+
 /** The worktree a session works in: folder and its branch. Others it created are in the tooltip. */
 export function WorktreeBadge({ worktrees }: { worktrees: SessionWorktree[] }) {
   const [current, ...others] = worktrees;
   if (!current) return null;
   const line = (w: SessionWorktree) => w.path + (w.branch ? ` (${w.branch})` : '');
-  const title = [`Worktree created by this session\n${line(current)}`, ...(others.length > 0 ? [`Also:\n${others.map(line).join('\n')}`] : [])].join('\n\n');
+  const title = [`Worktree this session works in\n${line(current)}`, ...(others.length > 0 ? [`Also:\n${others.map(line).join('\n')}`] : [])].join('\n\n');
   return (
     <span className={styles.badge} title={title} aria-label={`Worktree ${current.name}${current.branch ? `, branch ${current.branch}` : ''}`}>
       <WorktreeIcon />

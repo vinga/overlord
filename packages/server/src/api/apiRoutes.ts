@@ -306,6 +306,7 @@ export function registerApiRoutes(
     if (typeof body.persistentPtys === 'boolean') {
       partial.persistentPtys = body.persistentPtys;
     }
+    if (typeof body.groupWorktrees === 'boolean') partial.groupWorktrees = body.groupWorktrees;
     if (typeof body.sharedAgentConfig === 'boolean') {
       partial.sharedAgentConfig = body.sharedAgentConfig;
     }

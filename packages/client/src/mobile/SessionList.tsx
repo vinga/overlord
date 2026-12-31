@@ -6,6 +6,8 @@ import { ago, fetchInactive } from './roomActions';
 import { StatusBadge } from './StatusBadge';
 import { AppMenuButton } from './AppMenu';
 import { STARRED_ROOM_ID } from '../lib/sessionStar';
+import { worktreeLabel } from '../lib/worktreeLabel';
+import { WorktreeTag } from '../components/WorktreeBadge';
 import styles from './mobile.module.css';
 
 const COLLAPSED_KEY = 'overlord:mobileCollapsedRooms';
@@ -41,6 +43,7 @@ const Row = React.memo(function Row({ row, showRoom, showStar = true, onOpen }: 
         {!!row.session.viewAttention && <span className={styles.rowViewBadge} data-view-attention aria-label={`${row.session.viewAttention} waiting for you in views`}>{row.session.viewAttention}</span>}
       </span>
       {showRoom && <span className={styles.rowRoom}>{row.roomName}</span>}
+      {row.session.worktrees?.[0] && <WorktreeTag label={worktreeLabel(row.session.worktrees[0].name, row.roomName)} title={`Works in worktree ${row.session.worktrees[0].name}`} />}
       <StatusBadge status={row.status} detail={row.statusDetail} />
       {preview && <span className={styles.rowPreview}>{preview}</span>}
     </button>

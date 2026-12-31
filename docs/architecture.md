@@ -459,7 +459,12 @@ snapshot: paths still linked to the session's repo on disk ─► Session.worktr
 - `cd`, `git -C` and edited files decide which worktree is current. A removed one drops
   out of the snapshot; the record keeps the path. The list survives /clear.
 - Subagents' own worktrees are ignored, as are ones another session created.
-- UI: `WorktreeBadge` (context column, header), `SessionFiles` (bar and folder switch
+- **Rooms:** a session whose own `cwd` is a linked worktree is shown in the room of the
+  repo's main folder (`homeRoomCwd()` in `roomConfig.ts`; setting `groupWorktrees`, absent
+  = on). Display only. The main folder is saved as `OverlordSession.worktreeBase` (30 s sweep), so
+  the session stays there once the worktree is deleted. *Move to room…* wins and can also
+  pick the worktree's own room. Notes and pins of that own room show only there.
+- UI: `WorktreeTag` on session rows, `WorktreeBadge` (context column, header), `SessionFiles` (bar and folder switch
   over the Files tree), rows in the phone's details sheet.
 - The `/api/room-file*` routes and `pathGuard` accept these folders besides rooms.
 
@@ -494,7 +499,7 @@ room without touching its process — the move is **logical**.
 - **New session in a group:** the "+" on a group head in the room list (`RoomTabs`, hover) opens the spawn dialog for that room; `terminal:spawn` / `terminal:spawn-raw` carry `group` (≤ 40 chars). Claude: queued as spawn metadata (`pendingSpawnMetadata`), patched when the record lands; Codex, Antigravity, OpenCode and shells: `setSessionGroup` right after the record is created. External terminal modes ignore it.
 - **Storage:** `OverlordSession.roomCwd` (absent = home room). It lives on the overlord
   record, so it survives `/clear`, `/compact`, resume and restart.
-- **Grouping:** `getSnapshot` groups by `roomCwd ?? cwd`, reading overrides in its
+- **Grouping:** `getSnapshot` groups by `sessionRoomCwd()` (`roomCwd`, else the home room: `cwd`, or the repo's main folder for a worktree), reading overrides in its
   existing `listActive()` walk. `Session.roomCwd` reaches the client only when it
   differs from `cwd`.
 - **What does not move:** spawn, resume, transcript paths and session matching keep

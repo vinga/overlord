@@ -163,7 +163,7 @@ export function readLivePtyEntries(): LivePtyEntry[] {
   }
 }
 
-function isPidAlive(pid: number): boolean {
+export function isPidAlive(pid: number): boolean {
   if (!pid || pid <= 0) return false;
   try {
     process.kill(pid, 0);

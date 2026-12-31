@@ -92,6 +92,7 @@ function liteSession(session: Session, feedLimit: number): Record<string, unknow
   if (session.starred) out.starred = true;
   if (session.viewAttention) out.viewAttention = session.viewAttention;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;
+  if (session.worktrees?.length) out.worktrees = session.worktrees.slice(0, 1);
 
   if (session.needsPermission) {
     out.needsPermission = true;

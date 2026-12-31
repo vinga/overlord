@@ -318,6 +318,8 @@ interface Session {
   /** Folder of the room the session is shown in, when it was moved out of its
    *  own `cwd` room. The process still runs in `cwd`. Absent = home room. */
   roomCwd?: string;
+  /** Its home room when that is not `cwd` (it runs in a worktree of that repo). */
+  homeRoomCwd?: string;
   /** Metadata only — the plan `body` is fetched on demand via GET /api/artifacts/:artifactId. */
   latestPlan?: { artifactId: string; title: string; status: string; claudePlanToolUseId?: string; updatedAt: string; };
   lastUserMessageTs?: string;     // newest user-message ts from untrimmed feed; confirms optimistic echoes past the tail
@@ -410,6 +412,8 @@ interface GlobalSettings {
   persistentPtys?: boolean;
   /** Share CLAUDE.md and .claude/skills with Codex and Antigravity. Absent ⇒ on. */
   sharedAgentConfig?: boolean;
+  /** Worktree sessions are shown in the room of the repo's main folder. Absent ⇒ on. */
+  groupWorktrees?: boolean;
   /** Absent in settings.json written before this existed — read as `!== false`. */
   showStickyUserMessage: boolean;
   /** Session dots in room tab chips. Absent ⇒ on; read as `!== false`. */
