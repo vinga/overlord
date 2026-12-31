@@ -14,8 +14,9 @@ interface Props {
   kind?: 'session' | 'note' | 'raw';
   onClose: () => void;
   /** `name` arrives with the room prefix already applied; `prefix` is passed
-   *  separately so the room caller can persist it to /api/room-config. */
-  onSpawn: (cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider, prefix: string) => void;
+   *  separately so the room caller can persist it to /api/room-config.
+   *  `model`: Claude only; undefined = claude's own default. */
+  onSpawn: (cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider, prefix: string, model?: string) => void;
   /** Set ⇒ room variant: directory row collapsed to this path (expandable). */
   fixedCwd?: string;
   defaultPath?: string;
@@ -88,6 +89,15 @@ const PROVIDER_OPTIONS: { key: UiProvider; label: string; hint: string }[] = [
   { key: 'antigravity', label: 'Antigravity', hint: 'Gemini 4 Argon in the `agy` CLI, inside Overlord. Conversation appears after its first turn.' },
 ];
 
+/** `claude --model` aliases; '' leaves the choice to claude's settings. */
+const MODEL_OPTIONS = [
+  { key: '', label: 'Default' },
+  { key: 'fable', label: 'Fable' },
+  { key: 'opus', label: 'Opus' },
+  { key: 'sonnet', label: 'Sonnet' },
+  { key: 'haiku', label: 'Haiku' },
+];
+
 const MODE_TOOLTIPS: Record<string, string> = {
   embedded: 'Spawns a PTY session managed entirely inside Overlord. No terminal window needed — inject messages, view output, and monitor state directly from the UI.',
   bridge: 'Opens Terminal.app with a named-pipe relay. Overlord can inject messages and track the session while you keep full terminal control.',
@@ -118,6 +128,7 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
   const spawnDefault = useSpawnDefault();
   const [mode, setMode] = useState<TerminalSpawnMode>(spawnDefault.mode);
   const [uiProvider, setUiProvider] = useState<UiProvider>(spawnDefault.provider);
+  const [model, setModel] = useState('');
   const [savingDefault, setSavingDefault] = useState(false);
   // "Title from the first N words" — a saved global setting, not per dialog.
   const autoTitle = useAutoTitle();
@@ -137,6 +148,7 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
     if (suggestedName) setSessionName(suggestedName);
     setUiProvider(spawnDefault.provider);
     setMode(spawnDefault.mode);
+    setModel('');
     if (isRoom) {
       setCurrentPath(fixedCwd!);
       setPathInput(fixedCwd!);
@@ -283,6 +295,9 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
   const selectedProvider: SessionProvider =
     uiProvider === 'opencode' ? 'opencode' : uiProvider === 'codex' ? 'codex' : uiProvider === 'antigravity' ? 'antigravity' : 'claude';
 
+  const claudeModel = kind === 'session' && uiProvider === 'claude' && model ? model : undefined;
+  const modelFlag = claudeModel ? ` --model ${claudeModel}` : '';
+
   const providerInfo = kind === 'session' ? availability?.providers?.[uiProvider] : undefined;
   const providerMissing = kind === 'session' && isProviderMissing(uiProvider, availability);
   const handleInstall = () => {
@@ -293,7 +308,7 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
 
   const handleSpawn = () => {
     if (!currentPath || !sessionName.trim() || providerMissing) return;
-    onSpawn(currentPath, effPrefix + sessionName.trim(), effectiveMode, selectedProvider, effPrefix);
+    onSpawn(currentPath, effPrefix + sessionName.trim(), effectiveMode, selectedProvider, effPrefix, claudeModel);
   };
 
   // Global default for new sessions: on when the selection matches it. Turning
@@ -307,8 +322,8 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
 
   const modeRows = [
     { key: 'embedded', label: 'Overlord', cmd: null },
-    { key: 'bridge',   label: 'Bridge',   cmd: currentPath && fullName && uiProvider === 'claude' ? `cd "${currentPath}" && ${bridgeBin} --pipe overlord-${marker} -- claude --name "${safeName}___BRG:${marker}"` : null },
-    { key: 'plain',    label: 'Direct',   cmd: currentPath && fullName && uiProvider === 'claude' ? `cd "${currentPath}" && claude --name "${fullName}"` : null },
+    { key: 'bridge',   label: 'Bridge',   cmd: currentPath && fullName && uiProvider === 'claude' ? `cd "${currentPath}" && ${bridgeBin} --pipe overlord-${marker} -- claude --name "${safeName}___BRG:${marker}"${modelFlag}` : null },
+    { key: 'plain',    label: 'Direct',   cmd: currentPath && fullName && uiProvider === 'claude' ? `cd "${currentPath}" && claude --name "${fullName}"${modelFlag}` : null },
   ] as { key: TerminalSpawnMode; label: string; cmd: string | null }[];
   const visibleModeRows = modeRows.filter(row => availableModes.includes(row.key));
 
@@ -486,6 +501,28 @@ export function SpawnDialog({ kind = 'session', open, onClose, onSpawn, fixedCwd
                 <a className={styles.providerDocsLink} href={providerInfo.docsUrl} target="_blank" rel="noreferrer">How to install</a>
               )}
               <button type="button" className={styles.providerRecheckBtn} onClick={() => void loadProviderAvailability(true)} title="Look for the CLI again (after installing it yourself)">Check again</button>
+            </div>
+          </div>
+        )}
+
+        {uiProvider === 'claude' && (
+          <div className={styles.config} style={{ paddingBottom: 0, paddingTop: 10 }}>
+            <div className={styles.configRow}>
+              <span className={styles.label}>Model</span>
+              <div role="group" aria-label="Model" style={{ display: 'flex', gap: 8, flex: 1, alignItems: 'center' }}>
+                {MODEL_OPTIONS.map(option => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    className={`${styles.providerBtn} ${model === option.key ? styles.providerBtnActive : ''}`}
+                    aria-pressed={model === option.key}
+                    onClick={() => setModel(option.key)}
+                    title={option.key ? `claude --model ${option.key}` : "The model from Claude's own settings"}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}

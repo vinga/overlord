@@ -13,6 +13,7 @@ import { focusBridgeWindow } from '../pty/windowFocus.js';
 import { scheduleInject, scheduleBridgeInject } from '../pty/injectScheduler.js';
 import { deliverToCodex, interruptCodexDelivery } from '../pty/codexDelivery.js';
 import { spawnClaudeSession } from '../pty/spawnSession.js';
+import { parseClaudeModel, CLAUDE_MODEL_ERROR } from '../pty/claudeModel.js';
 import { serializeGrid, readGridText } from '../pty/screenGrid.js';
 import { isWorkerIcon, isManagedProvider, type ManagedProvider, type WorkerIcon } from '../types.js';
 import { antigravityTranscriptPath, buildAntigravityResumeArgs, buildAntigravityResumeCommand, buildAntigravitySpawnArgs, scheduleAntigravityTranscriptCapture } from '../session/antigravitySession.js';
@@ -468,6 +469,9 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const provider = resolveCliProvider(typeof msg.provider === 'string' ? msg.provider : undefined);
         const group = spawnGroup(msg.group);
         const autoTitleWords = spawnAutoTitleWords(msg);
+        // Claude only: the other providers' branch below ignores it.
+        const parsedModel = parseClaudeModel(msg.model);
+        if (!parsedModel.ok) { sendToClient(ws, { type: 'terminal:error', message: CLAUDE_MODEL_ERROR }); return; }
 
         // Auto-create directory if it doesn't exist
         if (!fs.existsSync(cwd)) {
@@ -535,7 +539,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
           // initial prompt + icon, broadcasts terminal:spawned, spawns the PTY).
           spawnClaudeSession(
             { ptyManager, stateManager, ovrToPty, ptyToOvr, broadcastRaw },
-            { cwd, name, cols, rows, prompt: initialPrompt, icon, sessions: wsSessionMap.get(ws), ...(group || autoTitleWords
+            { cwd, name, cols, rows, prompt: initialPrompt, icon, model: parsedModel.model, sessions: wsSessionMap.get(ws), ...(group || autoTitleWords
               ? { metadata: { ...(group ? { group } : {}), ...(autoTitleWords ? { autoTitleWords } : {}) } }
               : {}) },
           );
@@ -832,6 +836,8 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         const name = msg.name ? String(msg.name) : undefined;
         const mode = msg.mode ? String(msg.mode) : undefined;
         const provider = resolveCliProvider(typeof msg.provider === 'string' ? msg.provider : undefined);
+        const parsedModel = parseClaudeModel(msg.model);
+        if (!parsedModel.ok) { sendToClient(ws, { type: 'terminal:error', message: CLAUDE_MODEL_ERROR }); return; }
 
         // Auto-create directory if it doesn't exist
         if (!fs.existsSync(cwd)) {
@@ -844,7 +850,7 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
         console.log(`[open-new] cwd=${cwd} name=${cwdName} mode=${mode ?? 'default'}`);
         const command = provider === 'antigravity'
           ? ['agy', ...buildAntigravitySpawnArgs()].join(' ')
-          : isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"`;
+          : isManagedProvider(provider) ? provider : `claude --name "${safeCwdName}"${parsedModel.model ? ` --model "${parsedModel.model}"` : ''}`;
         openTerminalWindow(cwd, command, `${isManagedProvider(provider) ? managedProviderLabel(provider) : 'Claude'}: ${cwdName}`, undefined, mode !== 'plain')
           .then(() => sendToClient(ws, { type: 'terminal:new-opened' }))
           .catch((err) => sendToClient(ws, { type: 'terminal:error', message: `Failed to open terminal: ${(err as Error).message}` }));

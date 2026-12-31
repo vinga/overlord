@@ -183,7 +183,7 @@ Rooms are the distinct `cwd` values across the records. To create a new embedded
 ```bash
 curl -s -X POST "$OVERLORD_BASE/api/sessions/spawn" \
   -H 'Content-Type: application/json' \
-  -d '{"cwd":"/path/of/target/room","name":"WorkerName","prompt":"optional first task","icon":"investigate"}'
+  -d '{"cwd":"/path/of/target/room","name":"WorkerName","prompt":"optional first task","icon":"investigate","model":"fable"}'
 # → {"ok":true,"sessionId":"ovr-XXXX","ptySessionId":"pty-..."}
 ```
 
@@ -192,6 +192,10 @@ curl -s -X POST "$OVERLORD_BASE/api/sessions/spawn" \
 - `prompt`: passed to `claude` as its initial prompt at launch — this is how you hand the new
   worker its first task. It arrives as a real first user message. **Still verify (below).**
 - `icon`: avatar glyph, applied at creation (see below). An invalid value 400s the whole spawn.
+- `model`: optional, for this session only: an alias (`fable`, `opus`, `sonnet`, `haiku`, `opusplan`, `best`,
+  optionally with `[1m]`) or a full model name. Leave it out for the user's default. Never make a worktree or
+  a local settings file just to pick a model. A malformed value 400s the spawn; a misspelled name does not —
+  claude reports it on the first turn, so check the screen (below). A resumed session keeps its model.
 - `master: true`: crown session (oversight role). Rarely needed.
 
 ### Verify the prompt landed — REQUIRED

@@ -32,6 +32,9 @@ export interface SpawnOptions {
   rows?: number;
   /** First user message, passed to claude as its positional [prompt] arg. */
   prompt?: string;
+  /** `claude --model`, already checked by parseClaudeModel. Not stored: a resumed
+   *  session keeps the model of its transcript by itself. */
+  model?: string;
   /** Avatar glyph. Applied when the live session adopts the reserved ovrId, so
    *  the first snapshot already carries it. 'user' is the default — no-op. */
   icon?: WorkerIcon;
@@ -86,6 +89,7 @@ export function spawnClaudeSession(
   // claude.exe). Prepend the user-provided name if any.
   const sessionName = name ? `${name}___OVR:${ptySessionId}` : `___OVR:${ptySessionId}`;
   const args = ['--name', sessionName];
+  if (opts.model) args.push('--model', opts.model);
   // Initial prompt goes in as claude's positional [prompt] arg, not typed into
   // the PTY: a typed burst is paste-detected and wrapped in <pasted_content>,
   // and the model then refuses to act on "pasted text with none of your own

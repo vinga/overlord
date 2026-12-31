@@ -67,6 +67,7 @@ import { ensureFolderSharedConfig, isSharedAgentConfigEnabled, sharedAgentStatus
 import { registerPinRoutes, type PinTarget } from './pinRoutes.js';
 import { getProviderAvailability, resolveProviderBinary } from '../pty/providerAvailability.js';
 import { deliverToCodex } from '../pty/codexDelivery.js';
+import { parseClaudeModel, CLAUDE_MODEL_ERROR } from '../pty/claudeModel.js';
 import type { Session } from '../types.js';
 import { openClosedSession, hasLivePty } from '../session/autoResumeBootstrap.js';
 import { findExistingClaudeResumePid } from './wsHandler.js';
@@ -529,10 +530,12 @@ export function registerApiRoutes(
       res.status(400).json({ error: `icon must be one of: ${WORKER_ICONS.join(', ')}` });
       return;
     }
+    const parsedModel = parseClaudeModel(req.body?.model);
+    if (!parsedModel.ok) { res.status(400).json({ error: CLAUDE_MODEL_ERROR }); return; }
     try {
       const { ovrId, ptySessionId } = spawnClaudeSession(
         { ptyManager, stateManager, ovrToPty, ptyToOvr, broadcastRaw },
-        { cwd, name, prompt, cols, rows, icon },
+        { cwd, name, prompt, cols, rows, icon, model: parsedModel.model },
       );
       res.json({ ok: true, sessionId: ovrId, ptySessionId });
     } catch (err) {

@@ -151,7 +151,7 @@ interface RoomProps {
   onSelectSession: (session: Session, subagentId?: string) => void;
   customNames: Record<string, string>;
   onSpawnSession?: (cwd: string) => void;
-  onSpawnDirect?: (cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider) => void;
+  onSpawnDirect?: (cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider, group?: string, model?: string) => void;
   selectedSessionId?: string | null;
   onRoomClick?: (roomId: string) => void;
   isSpawning?: boolean;
@@ -656,7 +656,7 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
           suggestedName={spawnPanelName}
           initialPrefix={namePrefix}
           // Spawning does not touch the global default — only the dialog's toggle does.
-          onSpawn={(cwd, fullName, mode, provider, prefix) => {
+          onSpawn={(cwd, fullName, mode, provider, prefix, model) => {
             if (ROOM_PREFIX_ENABLED) {
               fetch('/api/room-config', {
                 method: 'POST',
@@ -665,7 +665,7 @@ export const Room = memo(function Room({ room, onSelectSession, customNames, onS
               }).catch(() => {});
             }
             setNamePrefix(prefix);
-            onSpawnDirect(cwd, fullName, mode, provider);
+            onSpawnDirect(cwd, fullName, mode, provider, undefined, model);
             setShowSpawnPanel(false);
           }}
           onClose={() => setShowSpawnPanel(false)}

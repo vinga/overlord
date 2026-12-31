@@ -12,7 +12,7 @@ function decodeBase64(b64: string): Uint8Array {
 
 export interface UseTerminalResult {
   handleTerminalMessage: (msg: TerminalMessage) => void;
-  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider, group?: string, autoTitleWords?: number) => void;
+  spawnSession: (cwd: string, cols?: number, rows?: number, name?: string, provider?: SessionProvider, group?: string, autoTitleWords?: number, model?: string) => void;
   spawnRawShell: (cwd: string, cols?: number, rows?: number, name?: string, group?: string) => void;
   installProvider: (provider: SessionProvider, cwd: string, requestId: string) => void;
   restartShell: (sessionId: string, cols?: number, rows?: number) => void;
@@ -26,7 +26,7 @@ export interface UseTerminalResult {
   killSession: (ovrId: string) => void;
   openInTerminal: (sessionId: string, cwd: string) => void;
   openBridgedTerminal: (sessionId: string, cwd: string) => void;
-  openNewTerminal: (cwd: string, name?: string, mode?: TerminalSpawnMode, provider?: SessionProvider) => void;
+  openNewTerminal: (cwd: string, name?: string, mode?: TerminalSpawnMode, provider?: SessionProvider, model?: string) => void;
   ptySessionIds: Set<string>;
   exitedSessions: Set<string>;
   isBridgeSession: (ovrId: string) => boolean;
@@ -214,9 +214,9 @@ export function useTerminal(
   }, []);
 
   const spawnSession = useCallback(
-    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude', group?: string, autoTitleWords?: number) => {
+    (cwd: string, cols = 80, rows = 24, name?: string, provider: SessionProvider = 'claude', group?: string, autoTitleWords?: number, model?: string) => {
       pendingLocalSpawnsRef.current += 1;
-      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider, group, autoTitleWords });
+      sendMessage({ type: 'terminal:spawn', cwd, cols, rows, name, provider, group, autoTitleWords, model });
     },
     [sendMessage]
   );
@@ -385,8 +385,8 @@ export function useTerminal(
   );
 
   const openNewTerminal = useCallback(
-    (cwd: string, name?: string, mode: TerminalSpawnMode = 'bridge', provider: SessionProvider = 'claude') => {
-      sendMessage({ type: 'terminal:open-new', cwd, name, mode, provider });
+    (cwd: string, name?: string, mode: TerminalSpawnMode = 'bridge', provider: SessionProvider = 'claude', model?: string) => {
+      sendMessage({ type: 'terminal:open-new', cwd, name, mode, provider, model });
     },
     [sendMessage]
   );

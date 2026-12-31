@@ -29,6 +29,31 @@ describe('creation from the header menu', () => {
     const create = [...document.body.querySelectorAll('button')].find(b => b.textContent === 'Create');
     expect(create?.disabled).toBe(false);
     act(() => create!.click());
-    expect(onSpawn).toHaveBeenCalledWith('/project', 'My item', kind, 'claude', '');
+    expect(onSpawn).toHaveBeenCalledWith('/project', 'My item', kind, 'claude', '', undefined);
+  });
+
+  const button = (label: string) => [...document.body.querySelectorAll('button')].find(b => b.textContent === label);
+
+  it('passes the chosen Claude model, and none by default', async () => {
+    const onSpawn = vi.fn();
+    await act(async () => root.render(<SpawnDialog open defaultPath="/project"
+      suggestedName="worker" onClose={vi.fn()} onSpawn={onSpawn} />));
+    act(() => button('Spawn')!.click());
+    expect(onSpawn).toHaveBeenLastCalledWith('/project', 'worker', 'embedded', 'claude', '', undefined);
+    act(() => button('Fable')!.click());
+    expect(document.body.textContent).toContain('claude --name "worker" --model fable');
+    act(() => button('Spawn')!.click());
+    expect(onSpawn).toHaveBeenLastCalledWith('/project', 'worker', 'embedded', 'claude', '', 'fable');
+  });
+
+  it('offers no model for other providers and sends none', async () => {
+    const onSpawn = vi.fn();
+    await act(async () => root.render(<SpawnDialog open defaultPath="/project"
+      suggestedName="worker" onClose={vi.fn()} onSpawn={onSpawn} />));
+    act(() => button('Fable')!.click());
+    act(() => button('Codex')!.click());
+    expect(button('Fable')).toBeUndefined();
+    act(() => button('Spawn')!.click());
+    expect(onSpawn).toHaveBeenLastCalledWith('/project', 'worker', 'embedded', 'codex', '', undefined);
   });
 });

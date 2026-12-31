@@ -579,6 +579,8 @@ interface TerminalSpawnRequest {
   rows: number;
   name?: string;
   provider?: SessionProvider;
+  /** Claude only: `--model` alias or full name. */
+  model?: string;
   /** Title the session from the first N words of its first message. */
   autoTitleWords?: number;
   /** Same, with the count saved in the global settings (phone). */

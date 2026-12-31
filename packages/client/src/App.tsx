@@ -819,7 +819,7 @@ export function App() {
     setTerminalSpawnCwd(null);
   }
 
-  function handleNewFolderSpawn(cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider = 'claude', group?: string) {
+  function handleNewFolderSpawn(cwd: string, name: string, mode: TerminalSpawnMode, provider: SessionProvider = 'claude', group?: string, model?: string) {
     setShowDirectoryPicker(false);
     // A provider whose CLI is missing would spawn nothing: say so, offer the
     // install, and keep this spawn to start once it succeeds.
@@ -829,7 +829,7 @@ export function App() {
     }
     if (mode === 'embedded') {
       const autoTitle = getAutoTitle();
-      terminal.spawnSession(cwd, 80, 24, name || undefined, provider, group, autoTitle.enabled ? autoTitle.words : undefined);
+      terminal.spawnSession(cwd, 80, 24, name || undefined, provider, group, autoTitle.enabled ? autoTitle.words : undefined, model);
       if (name) addPendingSpawn(cwd, name);
     } else if (mode === 'raw') {
       terminal.spawnRawShell(cwd, 80, 24, name || undefined, group);
@@ -837,7 +837,7 @@ export function App() {
     } else if (mode === 'note') {
       void createNote(cwd, name);
     } else {
-      terminal.openNewTerminal(cwd, name || undefined, mode, provider);
+      terminal.openNewTerminal(cwd, name || undefined, mode, provider, model);
     }
   }
 
@@ -1122,7 +1122,7 @@ export function App() {
         open={showDirectoryPicker}
         kind={spawnKind}
         onClose={() => setShowDirectoryPicker(false)}
-        onSpawn={(cwd, name, mode, provider) => handleNewFolderSpawn(cwd, name, mode, provider, dirPickerGroup ?? undefined)}
+        onSpawn={(cwd, name, mode, provider, _prefix, model) => handleNewFolderSpawn(cwd, name, mode, provider, dirPickerGroup ?? undefined, model)}
         fixedCwd={dirPickerCwd ?? undefined}
         defaultPath={selectedSessionRoom?.cwd ?? selectedRoom?.cwd ?? snapshot?.rooms[0]?.cwd}
         suggestedName={dirPickerSuggestedName}

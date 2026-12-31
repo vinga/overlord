@@ -33,7 +33,7 @@ interface OfficeProps {
   onSelectSession: (session: Session, subagentId?: string) => void;
   customNames: Record<string, string>;
   onSpawnSession?: (cwd: string) => void;
-  onSpawnDirect?: (cwd: string, name: string, mode: import('../types').TerminalSpawnMode, provider: SessionProvider) => void;
+  onSpawnDirect?: (cwd: string, name: string, mode: import('../types').TerminalSpawnMode, provider: SessionProvider, group?: string, model?: string) => void;
   onNewTerminalSession?: (cwd: string) => void;
 
   selectedSessionId?: string | null;
