@@ -19,6 +19,7 @@ import { parseViewBlocks } from './viewMarker.js';
 import { orderJiraKeys, sanitizeTicketOrder } from './ticketOrder.js';
 export { TICKET_ORDER_MAX } from './ticketOrder.js';
 import { derivePipeNameFromMarker } from '../bridge/bridgeNameUtils.js';
+import { withOlderWorktrees } from './worktreeBackfill.js';
 import { homeRoomCwd, sessionRoomCwd, readRoomConfig, writeRoomConfig, listConfiguredRoomSlugs, slugForCwd, matchRoom, type RoomRef } from './roomConfig.js';
 import { sessionStore, scrubReplacedBy } from './sessionStore.js';
 import { migrateKnownSessions } from './migrateKnownSessions.js';
@@ -1212,7 +1213,11 @@ export class StateManager {
       ),
       worktreePaths: mergeWorktrees(
         existingSession?.worktreePaths ?? sessionStore.getByOverlordId(overlordId)?.worktreePaths,
-        transcript?.worktreeEvents,
+        withOlderWorktrees(
+          transcript?.worktreeEvents,
+          existingSession?.worktreePaths ?? sessionStore.getByOverlordId(overlordId)?.worktreePaths,
+          transcriptPath ?? undefined, existingSession?.cwd ?? raw.cwd,
+        ),
         p => isLinkedWorktreeOf(p, existingSession?.cwd ?? raw.cwd),
       ),
       prRefs: mergePrRefs(
@@ -2002,7 +2007,9 @@ export class StateManager {
       result.branches, branchRefKey,
     );
     const mergedWorktrees = mergeWorktrees(
-      session.worktreePaths, result.worktreeEvents, p => isLinkedWorktreeOf(p, session.cwd),
+      session.worktreePaths,
+      withOlderWorktrees(result.worktreeEvents, session.worktreePaths, session.transcriptPath, session.cwd),
+      p => isLinkedWorktreeOf(p, session.cwd),
     );
     const worktreesChanged = !shallowArrayEquals(session.worktreePaths, mergedWorktrees);
     session.worktreePaths = mergedWorktrees;

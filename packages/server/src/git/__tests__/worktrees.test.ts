@@ -8,6 +8,7 @@ import {
   toNativePath, worktreeEventsFromCommand, worktreePathFromToolResult,
 } from '../worktrees.js';
 import { gatherScanSegments } from '../../session/transcriptReader.js';
+import { withOlderWorktrees } from '../../session/worktreeBackfill.js';
 import { codexExecCommands } from '../../session/codexExecSummary.js';
 
 const WIN = process.platform === 'win32';
@@ -137,6 +138,18 @@ describe('isLinkedWorktreeOf', () => {
     expect(isLinkedWorktreeOf(p('repo'), p('repo'))).toBe(false);
     expect(isLinkedWorktreeOf(p('wt'), p('other'))).toBe(false);
     expect(isLinkedWorktreeOf(p('nope'), p('repo'))).toBe(false);
+
+    // Working in it: the older part of the transcript tells whether the session made it.
+    const line = (id: string, command: string) =>
+      JSON.stringify({ type: 'assistant', cwd: p('repo'), message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+    const done = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: 'HEAD is now at abc' }] } });
+    fs.writeFileSync(p('made.jsonl'), [line('1', 'git worktree add ../wt -b feat'), done, line('2', 'ls')].join('\n'));
+    fs.writeFileSync(p('visited.jsonl'), line('1', 'git -C ../wt worktree list'));
+    const tail = [{ path: p('wt', 'sub') }];
+    expect(withOlderWorktrees(tail, undefined, p('made.jsonl'), p('repo'))).toEqual([{ path: p('wt'), added: true }, ...tail]);
+    expect(withOlderWorktrees(tail, undefined, p('visited.jsonl'), p('repo'))).toBe(tail);
+    expect(withOlderWorktrees(tail, [p('wt')], p('made.jsonl'), p('repo'))).toBe(tail);
+
     git(p('repo'), 'worktree', 'remove', '--force', p('wt'));
     clearWorktreeCache();
     expect(isLinkedWorktreeOf(p('wt'), p('repo'))).toBe(false);

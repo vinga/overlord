@@ -20,7 +20,7 @@ const WIN = process.platform === 'win32';
 const keyOf = (p: string) => (WIN ? p.toLowerCase() : p);
 export const sameWorktreePath = (a: string, b: string) => keyOf(path.resolve(a)) === keyOf(path.resolve(b));
 
-const isInside = (child: string, root: string) => {
+export const isInside = (child: string, root: string) => {
   const c = keyOf(child);
   const r = keyOf(root);
   return c === r || c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
@@ -212,6 +212,12 @@ export function isLinkedWorktreeOf(worktree: string, repoCwd: string): boolean {
   if (!wt?.linked || !sameWorktreePath(wt.root, worktree)) return false;
   const repo = gitDirs(repoCwd);
   return !!repo && keyOf(repo.common) === keyOf(wt.common);
+}
+
+/** Root of the linked worktree of `repoCwd`'s repo that `p` lies in, or null. */
+export function linkedWorktreeRoot(p: string, repoCwd: string): string | null {
+  const root = gitDirs(p)?.root;
+  return root && isLinkedWorktreeOf(root, repoCwd) ? root : null;
 }
 
 /** Main folder of the repo when `cwd` is the root of a linked worktree; null for any

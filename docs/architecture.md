@@ -464,6 +464,9 @@ snapshot: paths still linked to the session's repo on disk ─► Session.worktr
   = on). Display only. The main folder is saved as `OverlordSession.worktreeBase` (30 s sweep), so
   the session stays there once the worktree is deleted. *Move to room…* wins and can also
   pick the worktree's own room. Notes and pins of that own room show only there.
+- **Created long ago:** transcripts are read from the end, so an old `worktree add` is out of sight. When a
+  session works in a worktree of its repo that it is not known to have made, `worktreeBackfill.ts` reads
+  the whole transcript once per folder for the command that made it.
 - UI: `WorktreeTag` on phone session rows (the desktop sidebar has no mark: too narrow), `WorktreeBadge` (context column, header), `SessionFiles` (bar and folder switch
   over the Files tree), rows in the phone's details sheet.
 - The `/api/room-file*` routes and `pathGuard` accept these folders besides rooms.
