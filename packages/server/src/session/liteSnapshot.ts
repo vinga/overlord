@@ -190,6 +190,7 @@ export function liteSessionDetails(room: Room, session: Session): Record<string,
   if (session.model) out.model = session.model;
   if (session.permissionMode) out.permissionMode = session.permissionMode;
   if (session.inputTokens != null) out.inputTokens = session.inputTokens;
+  if (session.contextWindow != null) out.contextWindow = session.contextWindow;
   if (session.compactCount) out.compactCount = session.compactCount;
   if (session.ptyAlive != null) out.ptyAlive = session.ptyAlive;
   if (session.jiraKeys?.length) out.jiraKeys = session.jiraKeys;

@@ -20,7 +20,7 @@ function turn(i: number, outputBytes = 50): string {
     rec('response_item', { type: 'custom_tool_call', name: 'exec', call_id: `c${i}`, input: `await tools.exec_command({cmd:"ls ${i}"})` }),
     rec('response_item', { type: 'custom_tool_call_output', call_id: `c${i}`, output: [{ type: 'input_text', text: `out ${i}` }, { type: 'input_image', image_url: 'y'.repeat(outputBytes) }] }),
     rec('event_msg', { type: 'item_completed', item: { big: 'q'.repeat(50) } }),
-    rec('event_msg', { type: 'token_count', info: { last_token_usage: { input_tokens: 5 + i, cached_input_tokens: 1 } } }),
+    rec('event_msg', { type: 'token_count', info: { last_token_usage: { input_tokens: 5 + i, cached_input_tokens: 4 }, model_context_window: 258_400 } }),
     rec('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `odpowiedź ${i}` }] }),
   ].join('\n') + '\n';
 }
@@ -57,7 +57,8 @@ describe('incremental Codex read', () => {
       expect(_tailReadStatsForTest.incremental).toBe(before + 1);
       expect(grown.activityFeed!.length).toBeGreaterThan(0);
       expect(grown.branches).toEqual(expect.arrayContaining(['acme/app:feat-1']));
-      expect(grown.inputTokens).toBe(5 + i + 4 + 1); // the last turn's, not the first's
+      expect(grown.inputTokens).toBe(5 + i + 4); // the last turn's; cached tokens are part of it
+      expect(grown.contextWindow).toBe(258_400);
       expect(grown).toEqual(freshRead());
     }
   });

@@ -1111,6 +1111,7 @@ export class StateManager {
       sideTask: existingSession?.sideTask,
       model: transcript?.model,
       inputTokens: transcript?.inputTokens,
+      contextWindow: transcript?.contextWindow,
       compactCount: transcript?.compactCount,
       // A PTY-detected compaction is live-only state. Claude rewrites its pid
       // file when it goes busy, which rebuilds this session mid-compaction —
@@ -1988,6 +1989,7 @@ export class StateManager {
       !shallowArrayEquals(session.activityFeed, result.activityFeed) ||
       session.model !== result.model ||
       session.inputTokens !== result.inputTokens ||
+      session.contextWindow !== result.contextWindow ||
       session.compactCount !== result.compactCount ||
       session.isCompacting !== result.isCompacting ||
       session.needsPermission !== result.needsPermission ||
@@ -2057,6 +2059,7 @@ export class StateManager {
         }
       }
       session.inputTokens = result.inputTokens;
+      session.contextWindow = result.contextWindow;
       session.compactCount = result.compactCount;
       // Keep isCompacting sticky while PTY has seen "Compacting conversation…"
       // and the transcript hasn't yet recorded a new compact_boundary.
@@ -3905,6 +3908,7 @@ export class StateManager {
       activityFeed: transcriptState?.activityFeed,
       model: transcriptState?.model ?? rec.model,
       inputTokens: transcriptState?.inputTokens,
+      contextWindow: transcriptState?.contextWindow,
       compactCount: transcriptState?.compactCount,
       isCompacting: false,
       proposedName: rec.proposedName,
@@ -4051,6 +4055,7 @@ export class StateManager {
             activityFeed: transcriptState.activityFeed,
             model: transcriptState.model,
             inputTokens: transcriptState.inputTokens,
+            contextWindow: transcriptState.contextWindow,
             compactCount: transcriptState.compactCount,
             isCompacting: false,
             proposedName,

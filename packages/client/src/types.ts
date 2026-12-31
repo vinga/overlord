@@ -251,6 +251,8 @@ interface Session {
   subagents: Subagent[];
   model?: string;
   inputTokens?: number;
+  /** Context size the agent itself reports (Codex). Absent: the client guesses. */
+  contextWindow?: number;
   compactCount?: number;
   isCompacting?: boolean;
   /** The compaction started with the transcript quiet — Claude Code's idle compaction. */

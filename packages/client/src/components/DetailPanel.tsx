@@ -1555,7 +1555,7 @@ const currentDisplayName =
           <>
             {/* Context progress strip */}
             {selectedSession.inputTokens !== undefined ? (() => {
-              const contextWindow = getContextWindow(selectedSession.model, selectedSession.inputTokens);
+              const contextWindow = selectedSession.contextWindow ?? getContextWindow(selectedSession.model, selectedSession.inputTokens);
               const pct = Math.min(100, (selectedSession.inputTokens / contextWindow) * 100);
               const usedK = (selectedSession.inputTokens / 1000).toFixed(0);
               const totalK = (contextWindow / 1000).toFixed(0);

@@ -1423,6 +1423,7 @@ export function readTranscriptState(filePath: string): {
   activityFeed?: ActivityItem[];
   model?: string;
   inputTokens?: number;
+  contextWindow?: number;
   compactCount?: number;
   isCompacting?: boolean;
   needsPermission?: boolean;
@@ -2151,6 +2152,7 @@ function codexFeed(records: object[], maxMessages: number): {
   lastMessage?: string;
   model?: string;
   inputTokens?: number;
+  contextWindow?: number;
   activeMonitors: ActiveMonitor[];
 } {
   const MAX_CONTENT_LENGTH = 10000;
@@ -2158,6 +2160,7 @@ function codexFeed(records: object[], maxMessages: number): {
   const activityFeed: ActivityItem[] = [];
   let model: string | undefined;
   let inputTokens: number | undefined;
+  let contextWindow: number | undefined;
   const callDurations = new Map<string, number>();
   // A Codex function call and its output are separate rollout records.  Keep
   // the completed ids so a long-running Monitor is surfaced only until it
@@ -2173,7 +2176,7 @@ function codexFeed(records: object[], maxMessages: number): {
           call_id?: string;
           output?: unknown;
           duration?: { secs?: number; nanos?: number };
-          info?: { last_token_usage?: { input_tokens?: number; cached_input_tokens?: number } };
+          info?: { last_token_usage?: { input_tokens?: number }; model_context_window?: number };
         };
       };
       if (parsed.type === 'event_msg' && parsed.payload?.type === 'exec_command_end' && parsed.payload.call_id) {
@@ -2192,7 +2195,9 @@ function codexFeed(records: object[], maxMessages: number): {
       if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count') {
         // The newest one wins: it is the context in use now.
         const usage = parsed.payload.info?.last_token_usage;
-        if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
+        // Unlike Claude's, input_tokens already includes the cached ones.
+        if (usage) inputTokens = usage.input_tokens ?? 0;
+        contextWindow = parsed.payload.info?.model_context_window ?? contextWindow;
       }
       if (parsed.type === 'session_meta' && model === undefined) {
         const payload = parsed.payload as { model?: string } | undefined;
@@ -2307,7 +2312,7 @@ function codexFeed(records: object[], maxMessages: number): {
       // skip
     }
   }
-  return { activityFeed, lastMessage, model, inputTokens, activeMonitors };
+  return { activityFeed, lastMessage, model, inputTokens, contextWindow, activeMonitors };
 }
 /** Antigravity (`agy`) transcript → state + feed. Cached like the others; the
  *  open-turn state is re-evaluated from time alone between file changes. */
@@ -2450,6 +2455,7 @@ function readCodexTranscriptState(filePath: string): {
   activityFeed?: ActivityItem[];
   model?: string;
   inputTokens?: number;
+  contextWindow?: number;
   compactCount?: number;
   isCompacting?: boolean;
   needsPermission?: boolean;
@@ -2491,7 +2497,7 @@ function readCodexTranscriptState(filePath: string): {
     // Decode the bounded tail once per refresh. Repeated synchronous JSON parsing
     // here delays PTY input for every live terminal on the server event loop.
     const { records, parsedUpToBytes } = readCodexRecords(filePath, stat.size, cached);
-    const { lastMessage, activityFeed, model, inputTokens, activeMonitors } = codexFeed(records, MAX_FEED_MESSAGES);
+    const { lastMessage, activityFeed, model, inputTokens, contextWindow, activeMonitors } = codexFeed(records, MAX_FEED_MESSAGES);
     let stateHint: TranscriptCache['stateHint'] = 'none';
     let state: WorkerState = 'waiting';
 
@@ -2550,6 +2556,7 @@ function readCodexTranscriptState(filePath: string): {
       activityFeed: activityFeed.length > 0 ? activityFeed : undefined,
       model,
       inputTokens,
+      contextWindow,
       activeMonitors: activeMonitors.length > 0 ? activeMonitors : undefined,
       jiraKeys: jiraKeys.length > 0 ? jiraKeys : undefined,
       prRefs: prRefs.length > 0 ? prRefs : undefined,

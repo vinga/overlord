@@ -306,6 +306,8 @@ export interface Session {
   ptyCompactBoundarySeen?: boolean;  // transcript's isCompacting seen true while baseline held — release when it goes back to false
   model?: string;
   inputTokens?: number;
+  /** Context size the agent itself reports (Codex). Absent: the client guesses. */
+  contextWindow?: number;
   compactCount?: number;
   isCompacting?: boolean;
   /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
@@ -646,6 +648,8 @@ export interface LiveSession {
   ptyCompactBaselineAt?: number;
   ptyCompactBoundarySeen?: boolean;
   inputTokens?: number;
+  /** Context size the agent itself reports (Codex). Absent: the client guesses. */
+  contextWindow?: number;
   compactCount?: number;
   isCompacting?: boolean;
   /** The compaction started with the transcript quiet — Claude Code's idle compaction. */
