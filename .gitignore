@@ -35,6 +35,8 @@ npm-debug.log*
 
 # PowerShell scripts (local dev tooling, not part of the project)
 **/*.ps1
+# ...except the injector daemon, which the Windows server runs (consoleInjector.ts)
+!packages/server/inject.ps1
 
 # Runtime state (notes, colors, etc.)
 packages/server/data/
