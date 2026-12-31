@@ -66,6 +66,28 @@ mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; 
 # $OSTYPE, not uname: the Windows worker starts with no MSYS tools on PATH.
 case "$OSTYPE" in msys*|cygwin*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
 
+# Windows: run this script with <args> as a process of its own, created by the
+# WMI service: outside the caller's process tree and job, with its own hidden
+# console. Args must need no quoting (paths here have no spaces to escape).
+wmi_self() {
+  OVR_CMDLINE="\"$(cygpath -w /usr/bin/bash.exe)\" \"$(cygpath -m "$ROOT/bin/$PROG")\" $*" OVR_CWD=$(cygpath -w "$ROOT") \
+    powershell.exe -NoProfile -NonInteractive -Command \
+    '$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:OVR_CMDLINE; CurrentDirectory = $env:OVR_CWD; ProcessStartupInformation = $s }; if ($r.ReturnValue -ne 0) { exit 1 }' \
+    >/dev/null 2>&1
+}
+
+# ── Windows: holds one server or client ──────────────────────────────────────
+# Stays in the foreground for as long as npm runs, so its console stays too.
+# Started from the worker below instead, the server shared the worker's console:
+# when the worker ended the console closed, and node got SIGHUP and shut down
+# right after "server:200".
+if [ "$1" = "__serve" ]; then # <workspace> <log> [attempt-file]
+  cd "$ROOT" || exit 1
+  if [ -n "$4" ]; then npm run dev --workspace="$2" 2>&1 </dev/null | tee -a "$4" >> "$3"
+  else npm run dev --workspace="$2" >> "$3" 2>&1 </dev/null; fi
+  exit
+fi
+
 # ── detached worker ──────────────────────────────────────────────────────────
 if [ "$1" = "__run" ]; then
   with_client=$2
@@ -111,6 +133,11 @@ if [ "$1" = "__run" ]; then
   start() { # <log> <workspace> [attempt-file]
     [ -f "$1" ] && tail -n 20000 "$1" > "$1.trim" && mv "$1.trim" "$1"
     echo "==== restart $(date '+%Y-%m-%d %H:%M:%S') ====" >> "$1"
+    if [ "$WINDOWS" = 1 ]; then
+      wmi_self __serve "$2" "$1" "$3"
+      started_pid='own console'
+      return
+    fi
     # A server started from inside a Claude session must not pass that
     # session's markers on to the sessions it spawns.
     if [ -n "$3" ]; then
@@ -200,12 +227,8 @@ rm -f "$RESULT"
 
 detach_failed() { rmdir "$LOCK" 2>/dev/null; echo "$PROG: could not detach" >&2; exit 1; }
 if [ "$WINDOWS" = 1 ]; then
-  # Created by the WMI service: outside this shell's process tree and job, so
-  # killing the server's tree (this shell included) leaves the worker running.
-  cmdline="\"$(cygpath -w /usr/bin/bash.exe)\" \"$(cygpath -m "$ROOT/bin/$PROG")\" __run $with_client"
-  OVR_CMDLINE=$cmdline OVR_CWD=$(cygpath -w "$ROOT") powershell.exe -NoProfile -NonInteractive -Command \
-    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:OVR_CMDLINE; CurrentDirectory = $env:OVR_CWD }; if ($r.ReturnValue -ne 0) { exit 1 }' \
-    >/dev/null 2>&1 || detach_failed
+  # Killing the server's tree (this shell included) leaves the worker running.
+  wmi_self __run "$with_client" || detach_failed
 else
   python3 - "$0" "$with_client" <<'PY' || detach_failed
 import subprocess, sys
