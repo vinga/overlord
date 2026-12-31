@@ -38,6 +38,7 @@ import { restoreCanonicalFromShadow, SHADOW_ROOT_DIR } from '../session/transcri
 import { globalSettingsStore } from '../session/globalSettingsStore.js';
 import { DEFAULT_AUTO_TITLE_WORDS, parseAutoTitleWords } from '../session/titleRules.js';
 import { closeSessionNow } from './closeSession.js';
+import { attachToLivePty } from '../session/autoResumeBootstrap.js';
 import { getProviderAvailability, invalidateProviderAvailability, providerInstallCmd, providerLabel, resolveProviderBinary, type CliProvider } from '../pty/providerAvailability.js';
 
 export interface WsHandlerContext {
@@ -631,6 +632,19 @@ export function setupWebSocketHandler(wss: WebSocketServer, ctx: WsHandlerContex
               message: `Resume failed: ${(err as Error).message}`,
             });
           }
+          return;
+        }
+
+        // Already running (auto-resume started it, or another client did):
+        // attach to it. No resize: this client's terminal sends its own size.
+        const liveClaude = attachToLivePty(resumeSessionId, { ovrToPty, ptyManager, stateManager });
+        if (liveClaude) {
+          const { ovrId: liveOvrId, ptyId, pid, claudeSessionId } = liveClaude;
+          const wsSessions = wsSessionMap.get(ws);
+          if (wsSessions) { wsSessions.add(liveOvrId); wsSessions.add(ptyId); }
+          sendToClient(ws, { type: 'terminal:spawned', sessionId: liveOvrId, pid });
+          broadcastRaw({ type: 'terminal:linked', ovrId: liveOvrId, ptySessionId: ptyId, claudeSessionId, replay: true });
+          console.log(`[terminal:resume] claude PTY ${ptyId} already runs ${resumeSessionId.slice(0, 8)} — reattached`);
           return;
         }
 

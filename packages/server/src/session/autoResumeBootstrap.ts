@@ -110,6 +110,8 @@ export async function autoResumePtySessions(deps: AutoResumeDeps): Promise<void>
     resume: async (item) => {
       await new Promise<void>(resolve => setImmediate(resolve));
       n++;
+      // Resumed by hand during the yield above.
+      if (hasLivePty(item.sessionId, deps)) { resumeProgress?.delete(ovrOf(item)); report(); return null; }
       console.log(`[auto-resume] ${n}/${ordered.length} resuming ${item.sessionId.slice(0, 8)}`);
       const ptyId = await resumeOne(item, deps);
       // Failed or skipped: not carried to the next boot, or it would be
@@ -282,18 +284,28 @@ export function hasLivePty(sessionId: string, deps: Pick<AutoResumeDeps, 'ovrToP
   return !!ptyId && typeof pm.has === 'function' && pm.has(ptyId);
 }
 
+/** The Claude session of a live PTY that already serves `sessionId`, revived if
+ *  it still reads closed; null when there is none and a resume must spawn.
+ *  Without this a resume click during the seconds a big conversation takes to
+ *  load starts a second `claude --resume` on the same transcript. */
+export function attachToLivePty(
+  sessionId: string,
+  deps: Pick<AutoResumeDeps, 'ovrToPty' | 'ptyManager' | 'stateManager'>,
+): { ovrId: string; ptyId: string; pid: number; claudeSessionId: string } | null {
+  if (!hasLivePty(sessionId, deps)) return null;
+  const ovrId = sessionStore.resolveOverlordId(sessionId) ?? sessionId;
+  const ptyId = (deps.ovrToPty.get(ovrId) ?? deps.ovrToPty.get(sessionId))!;
+  // After a /clear the PTY runs a newer session of the same lineage: attach to
+  // that one and leave the older one closed.
+  const claudeSessionId = deps.stateManager.getActiveClaudeByOvr(ovrId)?.sessionId ?? sessionId;
+  deps.stateManager.reviveClosedSession(claudeSessionId); // no-op unless closed
+  return { ovrId, ptyId, pid: deps.ptyManager.getPid(ptyId) ?? 0, claudeSessionId };
+}
+
 /** Open one closed session on request (`ovr session open`), outside the boot
- *  queue. Links the PTY and revives the session at once, like the UI's resume. */
+ *  queue. */
 export async function openClosedSession(item: ResumeItem, deps: Omit<AutoResumeDeps, 'liveAtShutdown'>): Promise<string | null> {
-  const full: AutoResumeDeps = { ...deps, liveAtShutdown: null };
-  const ptyId = await resumeOne(item, full);
-  if (!ptyId || isManagedProvider(item.provider)) return ptyId;
-  const ovrId = sessionStore.resolveOverlordId(item.sessionId) ?? item.sessionId;
-  deps.ovrToPty.set(ovrId, ptyId);
-  deps.ptyToOvr.set(ptyId, ovrId);
-  deps.stateManager.reviveClosedSession(item.sessionId);
-  deps.broadcastRaw?.({ type: 'terminal:linked', ovrId, ptySessionId: ptyId, claudeSessionId: item.sessionId, replay: true });
-  return ptyId;
+  return resumeOne(item, { ...deps, liveAtShutdown: null });
 }
 
 /** Resume one session (provider-specific). Returns the spawned PTY id, or
@@ -411,7 +423,17 @@ async function resumeOne({ sessionId, cwd, provider, providerSessionId, prompt }
           if (sid === ptySessionId && p) stateManager.reserveOvrIdForPid(p, existingOvrId);
         });
       }
+      // The PTY host is gone: spawn() reported it and started nothing.
+      if (typeof ptyManager.has === 'function' && !ptyManager.has(ptySessionId)) return null;
       linkageTracker.trackResume(effectiveResumeId, { ptySessionId, timestamp: Date.now() });
+      // Link and revive now, not when claude reports in: loading a long
+      // conversation takes 10 s and more, and until then the session read
+      // closed, inviting a second resume.
+      const ovrId = existingOvrId ?? sessionId;
+      ovrToPty.set(ovrId, ptySessionId);
+      ptyToOvr.set(ptySessionId, ovrId);
+      stateManager.reviveClosedSession(sessionId);
+      deps.broadcastRaw?.({ type: 'terminal:linked', ovrId, ptySessionId, claudeSessionId: sessionId, replay: true });
       console.log(`[auto-resume] spawned PTY ${ptySessionId} for session ${sessionId.slice(0, 8)}`);
       return ptySessionId;
     } catch (err) {

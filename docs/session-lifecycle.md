@@ -64,6 +64,8 @@ Gated on `autoResumeOnRestart` (settings) or `OVERLORD_AUTO_RESUME=1`; fired onc
 
 **Order:** 2 at a time; the sessions you typed in most recently come first (`orderByRecency` → `lastTypedMessageAt`: the newest `user` line in the last 1 MB of the transcript that is not a tool result or a `<…>` harness line), then the rest by transcript mtime. Codex/opencode: mtime only.
 
+A resumed Claude session is linked and shown live **as soon as its PTY is spawned**, not when claude reports in (10 s and more for a long conversation), and `terminal:resume` attaches to a live PTY instead of spawning (`attachToLivePty`). Before that, a Resume click during the load started a second `claude --resume` on the same transcript.
+
 At boot `SessionWatcher.start()` skips every `{pid}.json` whose process is gone (Windows restarts force-kill the PTYs and leave the files). Registered, those sessions looked live until the first process poll, and auto-resume, which takes closed ones only, passed them over.
 
 A clean shutdown deletes the heartbeat, so after one the merge is a no-op. Node's default action for SIGHUP is instant death; **do not remove the SIGHUP handler**, it is the whole reason a computer restart resumes at all (a closing terminal hangs up the controlling tty).
