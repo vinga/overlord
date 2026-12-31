@@ -39,12 +39,14 @@ Original startup time: **~20 seconds**. After optimizations: **~3 seconds**.
 ### Process Snapshot Pattern
 - `getAllProcessInfo()` returns `Map<pid, { parentPid, name }>` from a single OS call
 - Stored as `processSnapshot` on StateManager
-- `getProcessInfoFallback()` handles processes started after the snapshot (individual query, cached in snapshot)
+- Processes started after the snapshot: macOS/Linux ask `ps` for the one pid (`getProcessInfoFallback()`); Windows re-reads the whole list in the background (`requestProcessSnapshot()`, one run per 15 s at most) and settles the waiting sessions afterwards. One PowerShell per pid used to freeze every terminal for seconds
 - Cross-platform: Windows uses PowerShell + CIM, macOS/Linux uses `ps`
 
 ### Transcript Read Optimization
 - `readFileTail()` reads only last 2MB of transcript files (not the entire file)
 - `readTranscriptState()` has a cache with mtime+size check to avoid re-reads
+- Codex rollouts: `readCodexRecords()` reads only the appended bytes. Tool outputs of hundreds of KB leave under 500 lines in 2MB, so `readFileTail()` widened to the whole file on every update (62-174 ms; now 2-10 ms)
+- Intent queries (`intentSummary.ts`) back off 1 → 30 min after a failure; a usage limit used to start a new `claude` every few seconds
 - Subagent files skip read entirely if mtime > 10 minutes
 
 ## Performance-Critical Code Paths

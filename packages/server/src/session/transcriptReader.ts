@@ -78,7 +78,21 @@ function getJiraProjectRegex(): RegExp | null {
  *            call_id (Codex). A PR this session opened, or a branch it pushed,
  *            is its own work rather than a mention.
  */
-export function gatherScanSegments(last30: string[]): {
+export function gatherScanSegments(last30: string[]) {
+  return scanRecords(parseRecords(last30));
+}
+
+function* parseRecords(lines: string[]): Generator<object> {
+  for (const line of lines) {
+    if (!line) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record && typeof record === 'object') yield record;
+    } catch { /* Partial or malformed JSONL record. */ }
+  }
+}
+
+function scanRecords(records: Iterable<object>): {
   user: string[]; wide: string[]; created: string[]; prCreates: string[]; pushes: string[];
 } {
   const user: string[] = [];
@@ -97,13 +111,11 @@ export function gatherScanSegments(last30: string[]): {
     if (!kind) return;
     (kind === 'pr' ? prCreates : pushes).push(...texts);
   };
-  for (const line of last30) {
-    if (!line) continue;
-    let parsed: {
+  for (const record of records) {
+    const parsed = record as {
       type?: string; isMeta?: boolean; message?: { content?: unknown };
       payload?: { type?: string; call_id?: unknown; arguments?: unknown; output?: unknown };
     };
-    try { parsed = JSON.parse(line) as typeof parsed; } catch { continue; }
     if (parsed.type === 'response_item') {
       // Codex: the command sits in the call's JSON-encoded arguments.
       const p = parsed.payload;
@@ -373,6 +385,8 @@ interface TranscriptCache {
   // re-parsing the whole multi-MB tail window every 3s poll.
   parsedTailLines?: string[];
   parsedUpToBytes?: number;
+  /** Codex path: the decoded tail, see readCodexRecords. */
+  codexRecords?: object[];
   /** Pending `Bash(run_in_background: true)` commands, keyed by tool_use id.
    *  Sticky across parses: a background command can outlive the tail window, so
    *  entries are carried forward and dropped only on an observed
@@ -2132,7 +2146,7 @@ export function readTranscriptState(filePath: string): {
 /** Codex rollout lines → conversation feed (oldest first): a newest-first
  *  scan capped at `maxMessages` messages. Shared by the live tail and the
  *  "load older" page. */
-function codexFeed(lines: string[], maxMessages: number): {
+function codexFeed(records: object[], maxMessages: number): {
   activityFeed: ActivityItem[];
   lastMessage?: string;
   model?: string;
@@ -2150,9 +2164,9 @@ function codexFeed(lines: string[], maxMessages: number): {
   // actually returns, just like the Claude transcript path above.
   const completedCallIds = new Set<string>();
   const callOutputs = new Map<string, { text: string; wallMs?: number; isError: boolean }>();
-  for (const line of lines) {
+  for (const record of records) {
     try {
-      const parsed = JSON.parse(line) as {
+      const parsed = record as {
         type?: string;
         payload?: {
           type?: string;
@@ -2175,7 +2189,8 @@ function codexFeed(lines: string[], maxMessages: number): {
           && parsed.payload.call_id) {
         callOutputs.set(parsed.payload.call_id, codexOutputText(parsed.payload.output));
       }
-      if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count' && inputTokens === undefined) {
+      if (parsed.type === 'event_msg' && parsed.payload?.type === 'token_count') {
+        // The newest one wins: it is the context in use now.
         const usage = parsed.payload.info?.last_token_usage;
         if (usage) inputTokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0);
       }
@@ -2188,11 +2203,12 @@ function codexFeed(lines: string[], maxMessages: number): {
     }
   }
 
+  let messageCount = 0;
   const activeMonitors: ActiveMonitor[] = [];
   const seenMonitorCallIds = new Set<string>();
-  for (let i = lines.length - 1; i >= 0; i--) {
+  for (let i = records.length - 1; i >= 0; i--) {
     try {
-      const parsed = JSON.parse(lines[i]) as {
+      const parsed = records[i] as {
         timestamp?: string;
         type?: string;
         payload?: {
@@ -2227,6 +2243,7 @@ function codexFeed(lines: string[], maxMessages: number): {
           ...capMessage(text),
           timestamp: parsed.timestamp,
         });
+        messageCount++;
       } else if (parsed.type === 'response_item' && (parsed.payload?.type === 'function_call' || parsed.payload?.type === 'custom_tool_call') && parsed.payload.name) {
         const item: ActivityItem = {
           kind: 'tool',
@@ -2285,7 +2302,6 @@ function codexFeed(lines: string[], maxMessages: number): {
         lastMessage = stripAnswerMarker(parsed.payload.message).slice(0, 300);
       }
 
-      const messageCount = activityFeed.filter(item => item.kind === 'message').length;
       if (messageCount >= maxMessages) break;
     } catch {
       // skip
@@ -2364,6 +2380,69 @@ function readAntigravityTranscriptState(filePath: string): ReturnType<typeof rea
   }
 }
 
+/** Lines of a Codex rollout the feed is built from. */
+const CODEX_TAIL_LINES = 2000;
+
+/** Codex event_msg kinds that codexFeed / the state scan read. */
+const CODEX_USED_EVENTS = new Set(['exec_command_end', 'token_count', 'task_complete', 'agent_message']);
+
+/** Drop what no reader uses before a record is kept in memory: screenshots inside
+ *  tool outputs, encrypted reasoning, compaction snapshots. They make up most of
+ *  a rollout's bytes. Every record keeps its place, so line counts stay the same. */
+function slimCodexRecord(record: object): object {
+  const r = record as { type?: string; timestamp?: string; payload?: { type?: string; content?: unknown; output?: unknown } };
+  const p = r.payload;
+  const keepText = (v: unknown): unknown => (Array.isArray(v)
+    ? v.map(b => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text !== 'string' ? { type: (b as { type?: unknown }).type } : b))
+    : v);
+  if (r.type === 'session_meta') return r;
+  if (r.type === 'event_msg' && p?.type && CODEX_USED_EVENTS.has(p.type)) return r;
+  if (r.type === 'response_item' && p && p.type !== 'reasoning') {
+    if (Array.isArray(p.output)) return { ...r, payload: { ...p, output: keepText(p.output) } };
+    if (Array.isArray(p.content)) return { ...r, payload: { ...p, content: keepText(p.content) } };
+    return r;
+  }
+  return { type: r.type, timestamp: r.timestamp, payload: { type: p?.type } };
+}
+
+/**
+ * The decoded tail of a Codex rollout. When the file only grew, just the new bytes
+ * are read and decoded. A full read is expensive here: single tool outputs run to
+ * hundreds of KB, so readFileTail widens its window up to 32 MB to find enough
+ * lines — on every update, blocking the event loop that carries terminal bytes.
+ *
+ * Claude's readFileTailIncremental does not fit: it gives up when the 2 MB window
+ * holds under TARGET_LINES lines, which is the normal case for Codex.
+ */
+function readCodexRecords(filePath: string, fileSize: number, cached: TranscriptCache | undefined): {
+  records: object[]; parsedUpToBytes?: number;
+} {
+  const from = cached?.parsedUpToBytes;
+  if (cached && !cached.dirty && cached.codexRecords && from !== undefined && from > 0
+      && fileSize > from && fileSize >= cached.fileSize
+      // A long gap (server busy, session resumed) is cheaper to re-read in one go.
+      && fileSize - from <= MAX_TAIL_BYTES) {
+    const buf = Buffer.alloc(fileSize - from);
+    const fd = fs.openSync(filePath, 'r');
+    let bytes: number;
+    try { bytes = fs.readSync(fd, buf, 0, buf.length, from); } finally { fs.closeSync(fd); }
+    // A line still being written has no newline yet: leave it for the next read.
+    const end = buf.lastIndexOf(0x0a, bytes - 1) + 1;
+    const added = end > 0 ? Array.from(parseRecords(buf.toString('utf-8', 0, end).split('\n')), slimCodexRecord) : [];
+    _tailReadStatsForTest.incremental++;
+    return {
+      records: added.length > 0 ? cached.codexRecords.concat(added).slice(-CODEX_TAIL_LINES) : cached.codexRecords,
+      parsedUpToBytes: from + end,
+    };
+  }
+  _tailReadStatsForTest.full++;
+  const lines = readFileTail(filePath, fileSize).slice(-CODEX_TAIL_LINES);
+  return {
+    records: Array.from(parseRecords(lines), slimCodexRecord),
+    parsedUpToBytes: fileEndsWithNewline(filePath, fileSize) ? fileSize : undefined,
+  };
+}
+
 function readCodexTranscriptState(filePath: string): {
   state: WorkerState;
   lastActivity: string;
@@ -2409,17 +2488,17 @@ function readCodexTranscriptState(filePath: string): {
     const ageSec = (now - fileModifiedMs) / 1000;
     const MAX_FEED_MESSAGES = 100;
     const MAX_CONTENT_LENGTH = 10000;
-    const tailLines = readFileTail(filePath, stat.size);
-    const last30 = tailLines.slice(-(MAX_FEED_MESSAGES * 20));
-
-    const { lastMessage, activityFeed, model, inputTokens, activeMonitors } = codexFeed(last30, MAX_FEED_MESSAGES);
+    // Decode the bounded tail once per refresh. Repeated synchronous JSON parsing
+    // here delays PTY input for every live terminal on the server event loop.
+    const { records, parsedUpToBytes } = readCodexRecords(filePath, stat.size, cached);
+    const { lastMessage, activityFeed, model, inputTokens, activeMonitors } = codexFeed(records, MAX_FEED_MESSAGES);
     let stateHint: TranscriptCache['stateHint'] = 'none';
     let state: WorkerState = 'waiting';
 
 
-    for (let i = last30.length - 1; i >= 0; i--) {
+    for (let i = records.length - 1; i >= 0; i--) {
       try {
-        const parsed = JSON.parse(last30[i]) as {
+        const parsed = records[i] as {
           type?: string;
           payload?: { type?: string; role?: string; phase?: string };
         };
@@ -2458,7 +2537,7 @@ function readCodexTranscriptState(filePath: string): {
       }
     }
 
-    const codexSegments = gatherScanSegments(last30);
+    const codexSegments = scanRecords(records);
     const jiraKeys = extractJiraKeys([...codexSegments.user, ...codexSegments.created], getJiraProjectRegex());
     const prRefs = extractPrRefs(codexSegments.wide);
     const prRefsAuthored = extractPrRefs(codexSegments.prCreates);
@@ -2477,7 +2556,7 @@ function readCodexTranscriptState(filePath: string): {
       prRefsAuthored: prRefsAuthored.length > 0 ? prRefsAuthored : undefined,
       branches: branches.length > 0 ? branches : undefined,
     };
-    transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false });
+    transcriptCache.set(filePath, { mtimeMs: fileModifiedMs, fileSize: stat.size, fileModifiedMs, lastCheckedAt: now, stateHint, result, dirty: false, codexRecords: records, parsedUpToBytes });
     evictTranscriptCache(now);
     return result;
   } catch {
@@ -2921,7 +3000,7 @@ export function readActivityBefore(filePath: string, beforeTimestamp: string, li
   } catch { return { items: [], hasMore: false }; }
   if (window.length === 0) return { items: [], hasMore: false };
   if (isCodexTranscript(filePath)) {
-    const { activityFeed: items } = codexFeed(window, limit);
+    const { activityFeed: items } = codexFeed(Array.from(parseRecords(window)), limit);
     const messages = items.filter(it => it.kind === 'message').length;
     return { items, hasMore: hasMoreBefore || messages >= limit };
   }
