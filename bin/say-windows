@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# say-windows — macOS `say` for Windows (Git Bash), spoken by the system voices.
+# bin/say runs it when OVERLORD_REAL_SAY is not set; say-windows.ps1 makes the sound.
+#
+#   say-windows [-v VOICE] [-r WORDS_PER_MINUTE] [-o FILE.wav] [-f FILE | text…]
+#   say-windows -v '?'     list the voices, in the format of the macOS say
+#
+# Other macOS options are accepted and ignored. Exits 143 when the user mutes
+# agents' voice mid-sentence (bin/say then shows the text instead).
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+voice="" rate="" out="" file="" text=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --) shift; text="${text:+$text }$*"; break ;;
+    -v|--voice) voice=${2:-}; shift ;;
+    --voice=*) voice=${1#*=} ;;
+    -r|--rate) rate=${2:-}; shift ;;
+    --rate=*) rate=${1#*=} ;;
+    -o|--output-file) out=${2:-}; shift ;;
+    --output-file=*) out=${1#*=} ;;
+    -f|--input-file) file=${2:-}; shift ;;
+    --input-file=*) file=${1#*=} ;;
+    -a|--audio-device|--network-send|--file-format|--data-format|--channels|--bit-rate|--quality) shift ;;
+    -v?*) voice=${1#-v} ;;
+    -r?*) rate=${1#-r} ;;
+    -o?*) out=${1#-o} ;;
+    -f?*) file=${1#-f} ;;
+    -?*) ;;
+    *) text="${text:+$text }$1" ;;
+  esac
+  shift
+done
+
+if [ "$voice" != '?' ] && [ -z "$text" ]; then
+  if [ -n "$file" ] && [ "$file" != - ]; then text=$(cat "$file") || exit 1
+  else text=$(cat); fi
+fi
+# Embedded macOS speech commands ([[volm 0.5]]) would be read aloud.
+text=$(printf '%s' "$text" | sed -E 's/\[\[[^]]*\]\] ?//g')
+
+# Options go through the environment and the text through stdin (UTF-8): quotes,
+# dashes and Polish letters do not survive a PowerShell command line.
+export SAY_VOICE=$voice SAY_RATE=$rate SAY_OUT=""
+[ -n "$out" ] && SAY_OUT=$(cygpath -aw "$out")
+# exec: a signal to this process has to stop the voice itself.
+exec powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+  -File "$(cygpath -w "$DIR/say-windows.ps1")" <<<"$text"

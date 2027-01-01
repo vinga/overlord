@@ -37,6 +37,7 @@ npm-debug.log*
 **/*.ps1
 # ...except the injector daemon, which the Windows server runs (consoleInjector.ts)
 !packages/server/inject.ps1
+!bin/say-windows.ps1
 
 # Runtime state (notes, colors, etc.)
 packages/server/data/

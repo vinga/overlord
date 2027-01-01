@@ -632,12 +632,13 @@ claude ──stdio──▶ overlord-lazy-mcp ──(first tools/call)──▶ 
 
 ## Mute agents' voice
 
-Agents and skill scripts speak with macOS `say`. `bin/say` is a shim linked as
-`~/.local/bin/say` by `install-agent-defaults` (that dir must precede `/usr/bin` on
+Agents and skill scripts speak with `say`. `bin/say` is a shim linked as
+`~/.local/bin/say` by `install-agent-defaults` (on Windows a one-line script that runs the
+repo's file, since `ln -s` copies there; that dir must precede `/usr/bin` on
 PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-muted`
 (1 s timeout):
 
-- **not muted / server down** → runs `/usr/bin/say "$@"` as a child and waits (fail-open: an alert is never lost because Overlord is off);
+- **not muted / server down** → runs the real say (`OVERLORD_REAL_SAY`, else `/usr/bin/say`, on Windows `bin/say-windows`) with the same args as a child and waits (fail-open: an alert is never lost because Overlord is off);
 - **no `-v` and Polish text** (diacritics or common Polish words) → adds `-v <first pl_PL voice>`
   from `say -v '?'` (e.g. Zosia); the default voice is usually English. Other text keeps the default;
 - **`-o` / `--output-file`** → always the real `say` (renders a file, no audio);
@@ -651,7 +652,14 @@ PATH; the installer warns otherwise). Each call does `GET /api/speech/agent-mute
 - **muted mid-sentence** → muting (any path) fires `installStopSpeechOnMute`
   (`server/src/speech/stopAgentSpeech.ts`): `pkill -f '^(/usr/bin/)?say( |$)'` kills the
   real `say` at once. The shim runs as `bash …/say`, so it survives, sees its child die
-  (status > 128) with mute on, and swallows the text as above.
+  (status > 128) with mute on, and swallows the text as above. On Windows nothing is
+  killed: the voice asks for the mute every 0.5 s and exits 143 itself.
+
+**Windows voice.** `bin/say-windows` takes the macOS options and pipes the text (UTF-8) to
+`say-windows.ps1`, which speaks with the installed desktop voices (`System.Speech`; the newer
+OneCore-only voices are not visible to it). `-o` writes WAV. A voice that is not installed
+falls back to the default one, or to a Polish / English voice when the default has the other
+language. Tests: `sayWindows.test.ts` (`SAY_SILENT=1`, no sound).
 
 Toggle: `settings.agentSpeechMuted` — header speaker button, Settings → Voice, or
 `ovr mute on|off|status`. The default agent rules tell agents not to work around it.

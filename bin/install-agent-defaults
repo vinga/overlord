@@ -15,13 +15,21 @@ SETTINGS="$HOME/.claude/settings.json"
 APPLY=0; [ "${1:-}" = "--apply" ] && APPLY=1
 
 # 1. ovr-watch, ovr and the say shim on PATH (~/.local/bin must precede /usr/bin)
+# Windows: `ln -s` makes a copy there, which goes stale; a one-line script that
+# runs the repo's file does not.
+forwarder() { printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$BIN/$1"; }
+case ${OSTYPE:-} in msys*|cygwin*) FORWARD=1 ;; *) FORWARD=0 ;; esac
 for TOOL in ovr-watch ovr say; do
   LINK="$HOME/.local/bin/$TOOL"
   if [ "$(readlink "$LINK" 2>/dev/null)" = "$BIN/$TOOL" ]; then echo "ok   $TOOL already linked at $LINK"
+  elif [ $FORWARD = 1 ] && [ "$(cat "$LINK" 2>/dev/null)" = "$(forwarder "$TOOL")" ]; then echo "ok   $TOOL already runs from the repo at $LINK"
+  elif [ $FORWARD = 1 ] && [ $APPLY = 1 ]; then
+    mkdir -p "$(dirname "$LINK")"; rm -f "$LINK"; forwarder "$TOOL" > "$LINK"; chmod +x "$LINK"; echo "done $LINK runs $BIN/$TOOL"
   elif [ $APPLY = 1 ]; then mkdir -p "$(dirname "$LINK")"; ln -sf "$BIN/$TOOL" "$LINK"; echo "done linked $LINK"
   else echo "todo link $LINK -> $BIN/$TOOL"; fi
 done
-case ":$PATH:" in
+case "$FORWARD:$PATH:" in
+  1:*) ;; # Windows has no /usr/bin/say to get ahead of
   *":$HOME/.local/bin:"*":/usr/bin:"*) ;;
   *) echo "warn ~/.local/bin is not before /usr/bin on PATH — the say shim (mute) will be bypassed" ;;
 esac
